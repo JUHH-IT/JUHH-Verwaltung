@@ -1068,8 +1068,11 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
   // 0.43: Überblick der Mitgliederverwaltung, Listen mit Auswahl, Mitgliederakte, Regelwerk
   await page.click('[data-page=mv-overview]');
   await page.waitForSelector('.mu-page .ck-wochen');
-  check((await page.locator('.mu-page .kz-band').textContent()).includes('Aktive Mitglieder') && await page.locator('.mu-page .ck-wochen li').count() >= 4
-    && (await page.locator('.mu-page').textContent()).includes('Beitragsstichtag'), 'Cockpit: Kennzahlen und Termine aus dem Regelwerk');
+  // Welche Termine noch bevorstehen, hängt vom Tag ab (bis 0.60 fest „mindestens 4“ und „Beitragsstichtag“ – ab 1. Dezember falsch)
+  const ckTermine = await page.evaluate(async () => (await (await fetch('/api/regelwerk')).json()).termine.filter((t) => !t.vorbei).map((t) => t.label));
+  const ckText = await page.locator('.mu-page').textContent();
+  check((await page.locator('.mu-page .kz-band').textContent()).includes('Aktive Mitglieder') && ckTermine.length >= 2
+    && await page.locator('.mu-page .ck-wochen li').count() >= ckTermine.length && ckTermine.every((label) => ckText.includes(label)), 'Cockpit: Kennzahlen und Termine aus dem Regelwerk');
   check(/geändert|offen|erledigt/.test(await page.locator('.mu-page .blatt-aussage').textContent()) && await page.locator('.mu-page .ck-monate > div').count() === 12
     && await page.locator('.mu-page [data-kv]').count() >= 1, 'Cockpit: Lage in einem Satz, Bewegung je Monat, Kreisverbände');
   await shot('49-mitglieder-ueberblick');
@@ -1264,6 +1267,8 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
     + 'AU-1;Frau;;Erika;Austrittsprobe;31.12.2025;;0\nAU-2;Herr;;Jonas;Austrittsprobe;31.12.2025;;0\nZZ-404;Herr;;Niemand;Unbekannt;31.12.2024;;0\n'
     + 'AU-2;Herr;;Jonas;Austrittsprobe;31.01.2026;;0\n');
   await page.reload();
+  await page.waitForSelector('.sidebar');
+  await page.click('[data-page=members]');
   await page.waitForSelector('main [data-austritte]');
   await page.click('main [data-austritte]');
   await page.setInputFiles('#austritte-file', join(base, 'austritte.csv'));
