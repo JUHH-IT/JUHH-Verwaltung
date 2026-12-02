@@ -330,6 +330,27 @@ Jedes Mitglied hat einen von drei Status: **wahlberechtigt**, **nicht wahlberech
 
 Im geöffneten Mitglied **Austritt eintragen**: **Austrittsdatum** (Vorgabe heute; auch ein künftiges Datum – bis dahin bleibt das Mitglied aktiv; nie vor dem Eintritt, höchstens bis Ende des übernächsten Jahres) und optional ein **Grund** (z. B. Kündigung, Umzug, Altersgrenze). Hat das Mitglied offene Beiträge oder ein aktives SEPA-Mandat, weist der Dialog darauf hin – gespeichert wird trotzdem; das Mandat widerruft die Buchhaltung gesondert. Ab dem Austrittsdatum ist der Status „ausgetreten“. **Achtung:** Der Beitrag des Austrittsjahres ist danach „zu klären“ – auch bei einem Austritt, der erst in der Zukunft liegt. Bis die Buchhaltung ihn im Beitragskonto festlegt (Soll festlegen), gilt das Mitglied als **nicht wahlberechtigt** („Soll zu klären: 2027 (Austrittsjahr)“); der Dialog warnt davor, wenn für das Jahr noch kein Soll feststeht. Über denselben Knopf (dann **Austritt ändern**) lässt sich das Datum ändern oder der **Austritt zurücknehmen**. Jede Änderung steht mit Datum vorher/nachher im Protokoll (der Grund nicht); Speichern ohne Änderung erzeugt keinen Eintrag. Das Feld „Austritt“ im Formular „Bearbeiten“ bleibt und prüft ebenfalls, dass der Austritt nicht vor dem Eintritt liegt (die Obergrenze gilt nur im Dialog – Formular und Import übernehmen auch ferne Daten aus dem Bestand).
 
+### Austritte aus einer Datei abgleichen (ab 0.61)
+
+Für viele Austritte auf einmal: Seite **Mitglieder** → unter „Abgleichen“ **Austritte abgleichen** → Datei wählen (Excel .xlsx/.xls oder CSV, auch kennwortgeschützt). Die Datei braucht eine Kopfzeile mit **Mitgliedsnummer**, **Vorname**, **Nachname** und **Austrittsdatum** – so wie die Austrittsliste der Mitgliederverwaltung. Hat die Datei eine Spalte **Kontostand**, wird er mit übernommen. Alle anderen Spalten (Anrede, Titel, Inaktiv_Ab …) bleiben unbeachtet. **Eine Zeile ohne Austrittsdatum ist kein Austritt** – auch dann nicht, wenn „Inaktiv_Ab“ gefüllt ist.
+
+Das Programm sucht jedes Mitglied und zeigt eine Vorschau. Gespeichert wird erst mit **… Austritte eintragen**, und nur für die angewählten Zeilen:
+
+- das **Austrittsdatum**,
+- der **Kontostand** aus der Datei als „Kontostand Mitgliederverwaltung“ (eine leere Zelle lässt den bisherigen stehen; mit dem Austritt erlischt die Forderung, der Wert dient nur der Nachvollziehbarkeit),
+- der **Austrittsgrund für alle** aus dem Feld unter der Tabelle (Vorgabe „laut Austrittsliste vom …“, frei änderbar; Feld leeren = keiner). Er gilt nur, wo noch kein Austrittsgrund steht.
+
+| Prüfung | Bedeutung | Vorausgewählt |
+| --- | --- | --- |
+| **Austritt eintragen** | Mitgliedsnummer und Name stimmen, im Programm steht noch kein Austritt. | ja |
+| **Datum ändern** | Im Programm steht schon ein anderes Austrittsdatum (es wird genannt). Anwählen ersetzt es durch das Datum der Datei. | nein |
+| **bitte prüfen** | Der Treffer ist nicht sicher: Name weicht ab, Mitgliedsnummer nur ohne führende Nullen gleich, oder nur über den Namen gefunden. Links steht die Zeile der Datei, daneben das Mitglied im Programm. | nein |
+| **Fehler** | Austrittsdatum nicht lesbar, vor dem Eintritt oder zu weit in der Zukunft, Kontostand nicht lesbar, oder das Mitglied steht doppelt in der Datei. Nicht wählbar. | – |
+
+Darunter stehen eingeklappt die Zeilen **ohne Treffer im Programm** (sie werden nicht angelegt), die Mitglieder, bei denen der Austritt **schon mit diesem Datum** eingetragen ist, und die Zeilen **ohne Austrittsdatum**. An allen dreien ändert der Abgleich nichts. Das Kästchen im Tabellenkopf wählt alle sicheren Treffer an oder ab; einzelne Zeilen lassen sich jederzeit an- und abwählen.
+
+Vor dem Eintragen sichert das Programm die Datenbank (Sicherungen/Vor Änderungen) und fragt im Serverbetrieb nach dem Passwort. Die Übernahme gilt ganz oder gar nicht: Hat sich ein gewähltes Mitglied seit der Vorschau geändert, wird nichts eingetragen und die Datei ist neu einzulesen. Jeder Austritt steht danach im Verlauf des Mitglieds („Austritt zum … eingetragen (Abgleich der Austritte)“) und unter **Zur Kenntnis** als ein Sammelpunkt. Ein einzelner Austritt lässt sich im Mitglied wieder zurücknehmen.
+
 ### Zahlungen von Personen außerhalb der Mitgliederliste (ab 0.29)
 
 Zahlt jemand, der nicht (mehr) in der Mitgliederliste steht – z. B. ein ausgetretenes Mitglied, dessen Daten gelöscht sind –, oder geht eine Rückzahlung bzw. Rücklastschrift an so eine Person, lässt sich die Zahlung trotzdem auf 8100 buchen: In der Mitgliedersuche (Buchungsplatz, „Beiträge zuordnen“, SEPA-Datei) **Person nicht in der Mitgliederliste** aufklappen, **Name** (Vorgabe: Name laut Kontoauszug), **Mitgliedsnummer** (falls bekannt), **Kreisverband** (ohne Kreisverband: Landesverband) und **Grund** (Vorgabe „ausgetreten, nicht mehr in der Mitgliederliste“) angeben. Die Zahlung zählt im Haushalt (Einnahme bzw. Rückzahlung auf 8100) und für den 25-%-Anteil des gewählten Kreisverbands wie ein Mitgliedsbeitrag, bekommt aber **kein Beitragskonto**. Auch in Sammelzahlungen neben Mitgliedern möglich. Gehört die Nummer zu einem Mitglied der Liste, verlangt das Programm, das Mitglied auszuwählen. Die Kreisverbandsseite zeigt solche Eingänge mit „nicht in der Mitgliederliste“.

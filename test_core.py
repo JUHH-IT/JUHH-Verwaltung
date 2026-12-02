@@ -1,4 +1,5 @@
 import unittest, tempfile, sqlite3
+from datetime import date, timedelta
 from pathlib import Path
 from core import Store,money
 
@@ -84,7 +85,7 @@ class FinanceTests(unittest.TestCase):
         iid=self.dues();self.s.reverse_invoice(iid,'Test');self.assertEqual(self.s.invoices()[0]['status'],'cancelled')
         self.assertEqual(self.s.db.execute('SELECT SUM(debit-credit) FROM entries WHERE account="1500"').fetchone()[0],0)
     def test_normal_invoice_and_snapshot(self):
-        iid=self.s.issue_normal(dict(recipient='Test GmbH',address='Adresse 1',kv='LV',due='2026-12-01',lines=[dict(description='Teilnahme 01.11.2026',amount='100',account='8500')]),'Test')
+        iid=self.s.issue_normal(dict(recipient='Test GmbH',address='Adresse 1',kv='LV',due=(date.today()+timedelta(days=30)).isoformat(),lines=[dict(description='Teilnahme 01.11.2026',amount='100',account='8500')]),'Test')
         self.s.save_settings({'issuer':'Geändert'},'Test');self.assertIn('JU Test',self.s.invoices()[0]['snapshot'])
         import rechnung_pdf
         inv=rechnung_pdf.invoice_data(self.s,iid);pdf=rechnung_pdf.render([inv])

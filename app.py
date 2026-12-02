@@ -42,7 +42,7 @@ import geheimnis
 import zugang
 import keycloak
 
-VERSION='0.60'
+VERSION='0.61'
 APP_NAME='JU Hamburg Finanzen'
 ROOT=Path(__file__).resolve().parent
 # Datenordner: --data, Umgebungsvariable JU_FINANZEN_DATEN oder (Altbestand) Daten neben dem Programm.
@@ -60,7 +60,7 @@ NO_RIGHT='Dafür fehlt die Berechtigung. Rollen und Rechte vergibt die Verwaltun
 # Regel (AGENTS.md): alles, was alle Daten ausliefert, löscht, Zugänge/Rechte ändert oder Mail und Bankverbindung umlenken kann
 CONFIRM={('GET','/api/backup'),('GET','/api/pruefpaket.zip'),('GET','/api/op-listen.zip'),('GET','/api/sepa.xml'),
          ('POST','/api/benutzer'),('POST','/api/rolle'),('POST','/api/rolle-loeschen'),('POST','/api/settings'),('POST','/api/mail-password'),
-         ('POST','/api/member-delete'),('POST','/api/members-import'),('POST','/api/mitglieder-liste'),('POST','/api/zusammenfuehren'),('POST','/api/ov-abgleich'),('POST','/api/ortsverband-loeschen'),('POST','/api/rpj-projekt-loeschen'),
+         ('POST','/api/member-delete'),('POST','/api/members-import'),('POST','/api/austritte-uebernehmen'),('POST','/api/mitglieder-liste'),('POST','/api/zusammenfuehren'),('POST','/api/ov-abgleich'),('POST','/api/ortsverband-loeschen'),('POST','/api/rpj-projekt-loeschen'),
          ('POST','/api/rpj-abruf-loeschen'),('POST','/api/sepa-mandat-vergessen'),('POST','/api/kasse-loeschen'),
          ('POST','/api/benutzer-abgleichen'),('POST','/api/benutzer-startpasswort'),('POST','/api/benutzer-app-zuruecksetzen'),
          ('POST','/api/notfall-aus'),('POST','/api/wartung'),('POST','/api/sitzung-beenden'),('POST','/api/sperre-aufheben'),
@@ -935,6 +935,17 @@ class Handler(BaseHTTPRequestHandler):
                 if not p or p['kind']!='members' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
                 saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-mitgliederimport')
                 result={**mitglieder.apply(store,p['preview'],data.get('selected') or [],actor),'backup':saved.name};del PREVIEWS[str(data['token'])]
+            elif path=='/api/austritte-vorschau':   # Austritte aus einer Datei abgleichen (austritte.py, 0.61): nur Vorschau, nichts gespeichert
+                raw=base64.b64decode(data['content'],validate=True)
+                if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
+                preview=__import__('austritte').vorschau(store,raw,Path(data['filename']).name,data.get('password') or None);token=secrets.token_urlsafe(20)
+                PREVIEWS[token]={'kind':'austritte','actor':actor,'created':time.time(),'preview':preview}
+                result={**preview,'token':token,'rows':[{k:v for k,v in r.items() if k!='kontostand'} for r in preview['rows']]}   # Beträge bleiben auf dem Server
+            elif path=='/api/austritte-uebernehmen':
+                p=PREVIEWS.get(str(data.get('token','')))
+                if not p or p['kind']!='austritte' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
+                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-austritte')
+                result={**__import__('austritte').uebernehmen(store,p['preview'],data.get('selected'),actor,data.get('grund')),'backup':saved.name};del PREVIEWS[str(data['token'])]
             elif path=='/api/gliederung-vorschau':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')

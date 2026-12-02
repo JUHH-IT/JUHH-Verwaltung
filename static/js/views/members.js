@@ -16,6 +16,7 @@ import { matchMembers, sortName, pickMembers } from '../member-picker.js';
 import { listen, isActive, anschriftVollstaendig, gespeichert, speichern } from '../mitglieder-listen.js';
 import { doppelteDialog } from './doppelte.js';
 import { ovAbgleichDialog } from './ov-abgleich.js';
+import { austritteDialog } from './austritte.js';
 
 let search = '';
 let kvFilter = '';
@@ -712,7 +713,8 @@ export function members(main) {
           ${reihe('arbeit', 'Arbeitsvorrat', lists.filter((l) => l.arbeit).map(reiter))}
           ${saved.length ? reihe('eigene', 'Eigene Ansichten', saved.map((v, i) => html`<button type="button" role="tab" data-saved="${i}" aria-selected="${ansicht === v.name}">${v.name}</button>`)) : ''}
           <span>Abgleichen</span><div><button type="button" class="blatt-link" data-doubles>Doppelte prüfen</button>
-            <button type="button" class="blatt-link" data-ov-abgleich>Ortsverbände abgleichen</button></div>
+            <button type="button" class="blatt-link" data-ov-abgleich>Ortsverbände abgleichen</button>
+            ${write ? html`<button type="button" class="blatt-link" data-austritte>Austritte abgleichen</button>` : ''}</div>
         </div>
         ${cases ? html`<p class="ml-hinweis"><span class="punkt" aria-hidden="true"></span><span>${cases} ${cases === 1 ? 'Beitragszahlung wartet' : 'Beitragszahlungen warten'} auf Klärung, zu wem sie gehören.
           <button type="button" class="blatt-link" data-go-cases>Klärfälle öffnen</button></span></p>` : ''}
@@ -757,6 +759,7 @@ export function members(main) {
   main.querySelector('[data-import]')?.addEventListener('click', importMembersDialog);
   main.querySelector('[data-doubles]').onclick = () => doppelteDialog();
   main.querySelector('[data-ov-abgleich]').onclick = () => ovAbgleichDialog();
+  main.querySelector('[data-austritte]')?.addEventListener('click', austritteDialog);
   main.querySelector('[data-go-cases]')?.addEventListener('click', () => go('cases'));
   main.querySelectorAll('[data-liste]').forEach((b) => (b.onclick = () => { liste = b.dataset.liste; ansicht = ''; redraw(); }));
   main.querySelectorAll('[data-saved]').forEach((b) => (b.onclick = () => {

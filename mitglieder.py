@@ -176,6 +176,24 @@ def left_day(value, joined):
     return left
 
 
+def austritt_tag(value, joined):
+    """Austrittsdatum für „Austritt eintragen“ und den Abgleich der Austritte (austritte.py): wie `left_day`, dazu die Obergrenze
+    (Tippfehler wie „2207“ fallen so auf) – Formular und Import nehmen weiter auch ferne Daten aus dem Bestand an."""
+    left = left_day(value, joined)
+    if left and left > f'{date.today().year + 2}-12-31':
+        raise ValueError(f'Austritt {left} liegt zu weit in der Zukunft (höchstens Ende {date.today().year + 2}) – Datum prüfen.')
+    return left
+
+
+def austritt_schreiben(store, m, left, reason, actor, grund=None):
+    """Austritt und Grund speichern und protokollieren – ohne eigene Transaktion (Aufrufer: `austritt`, `austritte.uebernehmen`).
+    Das Protokoll nennt die Daten, nicht den Austrittsgrund; `grund` = Herkunft der Änderung (wie bei „Mitglied geändert“)."""
+    store.db.execute('UPDATE members SET left_on=?,left_reason=? WHERE id=?', (left, reason, m['id']))
+    store.audit(actor, 'Austritt eingetragen' if left else 'Austritt zurückgenommen',
+                {'id': m['id'], 'number': m['number'], 'vorher': {'austritt': m['left_on'], 'grund': bool(m['left_reason'])},
+                 'nachher': {'austritt': left, 'grund': bool(reason)}, **({'grund': grund} if grund else {})})
+
+
 def austritt(store, member_id, left_on, reason, actor):
     """Austritt eintragen bzw. ändern (left_on = Datum, Grund optional) oder zurücknehmen (left_on leer) – ab 0.37.
     Ändert nur Austritt und Grund; der Status (wahlrecht.py) ergibt sich daraus. Das Protokoll nennt die Daten, nicht den Grund."""
@@ -186,10 +204,7 @@ def austritt(store, member_id, left_on, reason, actor):
     m = store.db.execute('SELECT id,number,joined,left_on,left_reason FROM members WHERE id=?', (member_id,)).fetchone()
     if not m:
         raise ValueError('Mitglied nicht gefunden.')
-    left = left_day(left_on, m['joined'])
-    # Obergrenze nur hier (Tippfehler wie „2207“ fallen so auf) – Formular und Import nehmen weiter auch ferne Daten aus dem Bestand an
-    if left and left > f'{date.today().year + 2}-12-31':
-        raise ValueError(f'Austritt {left} liegt zu weit in der Zukunft (höchstens Ende {date.today().year + 2}) – Datum prüfen.')
+    left = austritt_tag(left_on, m['joined'])
     reason = (_clean(reason) or None) if left else None
     if reason and len(reason) > MAX_TEXT:
         raise ValueError(f'Austrittsgrund: höchstens {MAX_TEXT} Zeichen.')
@@ -198,10 +213,7 @@ def austritt(store, member_id, left_on, reason, actor):
     if (left, reason) == (m['left_on'], m['left_reason']):
         return m['id']                                              # nichts geändert: kein Protokolleintrag
     with store.db:
-        store.db.execute('UPDATE members SET left_on=?,left_reason=? WHERE id=?', (left, reason, m['id']))
-        store.audit(actor, 'Austritt eingetragen' if left else 'Austritt zurückgenommen',
-                    {'id': m['id'], 'number': m['number'], 'vorher': {'austritt': m['left_on'], 'grund': bool(m['left_reason'])},
-                     'nachher': {'austritt': left, 'grund': bool(reason)}})
+        austritt_schreiben(store, m, left, reason, actor)
     notizen_bereinigen(store)   # Austritt heute oder früher: die Notiz entfällt sofort
     return m['id']
 
@@ -263,7 +275,7 @@ def verlauf(store, member_id, limit=50):
         if action == 'Mitglied geändert' and detail.get('fields'):
             text = 'Geändert: ' + ', '.join(LABELS.get(f, f) for f in detail['fields']) + (f" ({detail['grund']})" if detail.get('grund') else '')
         elif action == 'Austritt eingetragen' and (detail.get('nachher') or {}).get('austritt'):
-            text = f"Austritt zum {german_date(detail['nachher']['austritt'])} eingetragen"
+            text = f"Austritt zum {german_date(detail['nachher']['austritt'])} eingetragen" + (f" ({detail['grund']})" if detail.get('grund') else '')
         elif action == 'Notiz zum Mitglied geändert':
             text = 'Notiz gelöscht' if detail.get('leer') else 'Notiz geändert'
         elif action == 'Mitglieder zusammengeführt':

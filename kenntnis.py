@@ -22,8 +22,9 @@ AUSLOESER = 'mitglied_aenderung_v2'   # bei geänderter Feldliste hochzählen �
 ANLASS = {'Mitglied angelegt': 'hand', 'Mitglied geändert': 'hand', 'Austritt eingetragen': 'hand', 'Austritt zurückgenommen': 'hand',
           'Mitgliederliste importiert': 'import', 'Mitglieder zusammengeführt': 'zusammen',
           'Mitglied gelöscht': 'hand'}   # Löschen nimmt bei den Geworbenen den Verweis „geworben von“ weg
-SAMMEL = {'import': 'Import der Mitgliederliste', 'abgleich': 'Abgleich der Ortsverbände'}   # viele Mitglieder auf einmal: ein Sammelpunkt
-HERKUNFT = {'hand': 'von Hand', 'import': 'Import der Mitgliederliste', 'abgleich': 'Abgleich der Ortsverbände', 'zusammen': 'Zusammenführen',
+SAMMEL = {'import': 'Import der Mitgliederliste', 'abgleich': 'Abgleich der Ortsverbände', 'austritte': 'Abgleich der Austritte'}   # viele Mitglieder auf einmal: ein Sammelpunkt
+GRUND = {'Ortsverband nach Adresse': 'abgleich', 'Abgleich der Austritte': 'austritte'}   # Herkunft im Protokoll (detail.grund) → Anlass; austritte.GRUND
+HERKUNFT = {'hand': 'von Hand', 'import': 'Import der Mitgliederliste', 'abgleich': 'Abgleich der Ortsverbände', 'austritte': 'Abgleich der Austritte', 'zusammen': 'Zusammenführen',
             'programm': 'Programm'}
 FRIST = 30          # Tage, die Abgehaktes sichtbar bleibt
 MAX_AUSWAHL = 5000
@@ -83,8 +84,8 @@ def zuordnen(db, actor, action, detail=None):
     anlass = ANLASS.get(action)
     if not anlass or not db.execute('SELECT 1 FROM mitglied_aenderungen WHERE actor IS NULL LIMIT 1').fetchone():
         return
-    if isinstance(detail, dict) and detail.get('grund') == 'Ortsverband nach Adresse':
-        anlass = 'abgleich'
+    if isinstance(detail, dict):
+        anlass = GRUND.get(detail.get('grund'), anlass)
     eigen = db.execute("SELECT value FROM settings WHERE key='kenntnis_eigene'").fetchone()
     gesehen = None
     if eigen and eigen[0] == 'yes':   # eigene Änderungen der Mitgliederverwaltung gelten als gesehen

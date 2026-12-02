@@ -350,7 +350,7 @@ try {
   await page.click('[data-normal]');
   await page.fill('[data-line="0"][data-key=description]', 'Teilnahme 01.11.2026');
   await page.fill('[data-line="0"][data-key=amount]', '100');
-  await page.fill('input[name=due]', '2026-12-01');
+  await page.fill('input[name=due]', new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10));   // nie in der Vergangenheit (bis 0.60 fest 01.12.2026)
   await page.check('#modal [data-member]');
   await page.click('[data-rtab=others]');
   await page.fill('[data-other="0"][data-key=name]', 'Test GmbH');
@@ -1068,8 +1068,11 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
   // 0.43: Überblick der Mitgliederverwaltung, Listen mit Auswahl, Mitgliederakte, Regelwerk
   await page.click('[data-page=mv-overview]');
   await page.waitForSelector('.mu-page .ck-wochen');
-  check((await page.locator('.mu-page .kz-band').textContent()).includes('Aktive Mitglieder') && await page.locator('.mu-page .ck-wochen li').count() >= 4
-    && (await page.locator('.mu-page').textContent()).includes('Beitragsstichtag'), 'Cockpit: Kennzahlen und Termine aus dem Regelwerk');
+  // Welche Termine noch bevorstehen, hängt vom Tag ab (bis 0.60 fest „mindestens 4“ und „Beitragsstichtag“ – ab 1. Dezember falsch)
+  const ckTermine = await page.evaluate(async () => (await (await fetch('/api/regelwerk')).json()).termine.filter((t) => !t.vorbei).map((t) => t.label));
+  const ckText = await page.locator('.mu-page').textContent();
+  check((await page.locator('.mu-page .kz-band').textContent()).includes('Aktive Mitglieder') && ckTermine.length >= 2
+    && await page.locator('.mu-page .ck-wochen li').count() >= ckTermine.length && ckTermine.every((label) => ckText.includes(label)), 'Cockpit: Kennzahlen und Termine aus dem Regelwerk');
   check(/geändert|offen|erledigt/.test(await page.locator('.mu-page .blatt-aussage').textContent()) && await page.locator('.mu-page .ck-monate > div').count() === 12
     && await page.locator('.mu-page [data-kv]').count() >= 1, 'Cockpit: Lage in einem Satz, Bewegung je Monat, Kreisverbände');
   await shot('49-mitglieder-ueberblick');
@@ -1251,6 +1254,48 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
   const [excel] = await Promise.all([page.waitForEvent('download'), page.click('main .ml-bar [data-excel]')]);
   check(/\.(zip|xlsx)$/.test(excel.suggestedFilename()) && readFileSync(await excel.path()).subarray(0, 2).toString() === 'PK', 'Auswahl als Excel je Kreisverband (mehrere als ZIP)');
   await page.click('main .ml-bar [data-unpick]');
+
+  // 0.61: Austritte aus einer Datei abgleichen – Treffer ansehen, einen abwählen, nur der Rest wird eingetragen
+  const auIds = await page.evaluate(async () => {
+    const { csrf } = await (await fetch('/api/status')).json();
+    const add = async (number, first) => (await (await fetch('/api/member', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ number, first_name: first, last_name: 'Austrittsprobe', birth: '2001-03-04', joined: '2022-01-01', kv: '5100',
+        street: 'Abschiedsweg 1', zip: '20095', city: 'Hamburg' }) })).json()).id;
+    return [await add('AU-1', 'Erika'), await add('AU-2', 'Jonas')];
+  });
+  writeFileSync(join(base, 'austritte.csv'), 'Mitgliedsnummer;Anrede;Titel;Vorname;Nachname;Austrittsdatum;Inaktiv_Ab;Kontostand\n'
+    + 'AU-1;Frau;;Erika;Austrittsprobe;31.12.2025;;0\nAU-2;Herr;;Jonas;Austrittsprobe;31.12.2025;;0\nZZ-404;Herr;;Niemand;Unbekannt;31.12.2024;;0\n'
+    + 'AU-2;Herr;;Jonas;Austrittsprobe;31.01.2026;;0\nAU-2;Herr;;Jonas;Austrittsprobe;;01.02.2026;0\n');
+  await page.reload();
+  await page.waitForSelector('.sidebar');
+  await page.click('[data-page=members]');
+  await page.waitForSelector('main [data-austritte]');
+  await page.click('main [data-austritte]');
+  await page.setInputFiles('#austritte-file', join(base, 'austritte.csv'));
+  await page.waitForSelector('#austritte-confirm');
+  const auZahlen = await page.locator('#modal [data-austritte-zahlen]').textContent();
+  check(auZahlen.includes('2 sicher gefunden') && auZahlen.includes('1 nicht im Programm') && auZahlen.includes('1 mit Fehler')
+    && await page.locator('#modal .austritte-check:checked').count() === 2 && await page.locator('#modal tr[data-state=fehler] .austritte-check').isDisabled()
+    && (await page.locator('#modal [data-austritte-fehlt]').textContent()).includes('Niemand Unbekannt') && auZahlen.includes('1 ohne Austrittsdatum')
+    && (await page.inputValue('#austritte-grund')).startsWith('laut Austrittsliste vom ')
+    && (await page.locator('#austritte-confirm').textContent()).trim() === '2 Austritte eintragen', 'Austritte abgleichen: Vorschau mit Treffern, ohne Treffer und Fehler');
+  await shot('54-austritte-abgleichen');
+  await page.locator('#modal tr', { hasText: 'Jonas Austrittsprobe' }).first().locator('.austritte-check').uncheck();
+  check((await page.locator('#austritte-confirm').textContent()).trim() === '1 Austritt eintragen', 'Austritte abgleichen: einzelner Treffer abgewählt');
+  await clearToast();
+  await page.click('#austritte-confirm');
+  check((await toast()).includes('1 Austritt eingetragen'), 'Austritte abgleichen: Auswahl eingetragen');
+  const auDanach = await page.evaluate(async (ids) => {
+    const { csrf } = await (await fetch('/api/status')).json();
+    const members = (await (await fetch(`/api/data?year=${new Date().getFullYear()}`)).json()).members;
+    const left = ids.map((id) => members.find((m) => m.id === id)?.left_on || null);
+    const weg = [];   // die beiden Probe-Mitglieder wieder löschen: die folgenden Abläufe zählen Mitglieder
+    for (const id of ids) weg.push((await fetch('/api/member-delete', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ id, arrears_ok: true }) })).status);
+    return { left, weg };
+  }, auIds);
+  check(auDanach.left[0] === '2025-12-31' && auDanach.left[1] === null && auDanach.weg.every((x) => x === 200), 'Austritte abgleichen: nur das gewählte Mitglied ist ausgetreten');
+  await page.reload();
+  await page.waitForSelector('.sidebar');
 
   // 0.29: Auswertung der Mitgliederdaten; 0.54: ein Blatt mit Abschnitten, jeder beginnt mit einer Aussage aus den Zahlen
   await page.click('[data-page=auswertung]');
