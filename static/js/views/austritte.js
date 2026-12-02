@@ -1,9 +1,11 @@
 // Austritte aus einer Datei abgleichen (0.61, Wunsch Lennert Gust 02.12.2026): der Server (austritte.py) sucht je Zeile das Mitglied
 // (Mitgliedsnummer, dann Name) und zeigt eine Vorschau. Vorausgewählt ist nur, was sicher ist (Nummer und Name stimmen, noch kein
-// Austritt im Programm); abweichende Daten und unsichere Treffer wählt man selbst an. Eingetragen wird nur das Austrittsdatum.
+// Austritt im Programm); abweichende Daten und unsichere Treffer wählt man selbst an. Eingetragen werden Austrittsdatum, Kontostand der
+// Mitgliederverwaltung (falls die Datei die Spalte hat) und auf Wunsch ein Austrittsgrund, wo noch keiner steht. Eine Zeile ohne
+// Austrittsdatum ist kein Austritt (Entscheidungen Lennert Gust 02.12.2026).
 import { api } from '../api.js';
 import { html, mount } from '../html.js';
-import { date } from '../format.js';
+import { date, todayIso } from '../format.js';
 import { kvName, refresh } from '../store.js';
 import { dialog, badge, safe, toast, table, uploadProtected } from '../ui.js';
 
@@ -16,8 +18,9 @@ export function austritteDialog() {
     <div class="filebox"><label class="field">Excel (.xlsx, .xls) oder CSV
       <input id="austritte-file" type="file" accept=".xlsx,.xls,.csv,.txt"></label>
       <p class="small muted">Liste mit Mitgliedsnummer, Vorname, Nachname und Austrittsdatum – auch kennwortgeschützt. Das Programm sucht jedes
-        Mitglied und zeigt die Treffer; eingetragen wird erst nach „Auswahl übernehmen“ und nur das Austrittsdatum. Alle anderen Spalten
-        der Datei bleiben unbeachtet. Vorher wird automatisch gesichert, die Datei selbst wird nicht gespeichert.</p></div>
+        Mitglied und zeigt die Treffer; eingetragen wird erst nach „Auswahl übernehmen“: das Austrittsdatum, der Kontostand (falls die
+        Datei die Spalte hat) und auf Wunsch ein Austrittsgrund. Eine Zeile ohne Austrittsdatum ist kein Austritt. Alle anderen Spalten
+        bleiben unbeachtet. Vorher wird automatisch gesichert, die Datei selbst wird nicht gespeichert.</p></div>
     <div id="austritte-preview"></div>`, { wide: true });
   el.querySelector('#austritte-file').onchange = (e) => safe(async () => {
     const file = e.target.files[0];
@@ -32,7 +35,8 @@ export function austritteDialog() {
     const c = p.counts;
     mount(box, html`<h3>Vorschau „${p.filename}“ · ${zeilen(p.rows.length)}</h3>
       <p class="muted" data-austritte-zahlen>${c.eintragen} sicher gefunden · ${c.pruefen + c.aendern} zu prüfen · ${c.gleich} schon eingetragen ·
-        ${c.fehlt} nicht im Programm · ${c.fehler} mit Fehler. Vorausgewählt ist nur, was sicher ist.</p>
+        ${c.fehlt} nicht im Programm · ${c.ohne} ohne Austrittsdatum · ${c.fehler} mit Fehler. Vorausgewählt ist nur, was sicher ist.
+        ${p.kontostand ? 'Der Kontostand aus der Datei wird mit übernommen.' : ''}</p>
       ${rows.length ? table([{ label: html`<input type="checkbox" data-austritte-alle aria-label="Alle sicheren Treffer an- oder abwählen" ${c.eintragen ? 'checked' : 'disabled'}>` },
         'Zeile', 'Laut Datei', 'Im Programm', 'Austritt', 'Prüfung'], rows.map((r) => html`<tr data-state="${r.state}">
         <td><input class="austritte-check" type="checkbox" value="${r.row_no}" ${r.state === 'eintragen' ? 'checked' : r.state === 'fehler' ? 'disabled' : ''}
@@ -45,6 +49,11 @@ export function austritteDialog() {
         <p class="small">${rest('fehlt').map((r, i) => html`${i ? ' · ' : ''}${r.name || '—'} (${r.number || 'ohne Nummer'}${r.hinweis ? `, ${r.hinweis}` : ''})`)}</p></details>` : ''}
       ${c.gleich ? html`<details class="notice" data-austritte-gleich><summary>${zeilen(c.gleich)}: Austritt steht schon mit diesem Datum im Programm.</summary>
         <p class="small">${rest('gleich').map((r, i) => html`${i ? ' · ' : ''}${r.member.name} (${r.member.number})`)}</p></details>` : ''}
+      ${c.ohne ? html`<details class="notice" data-austritte-ohne><summary>${zeilen(c.ohne)} ohne Austrittsdatum – kein Austritt, daran ändert der Abgleich nichts.</summary>
+        <p class="small">${rest('ohne').map((r, i) => html`${i ? ' · ' : ''}${r.name || '—'} (${r.number || 'ohne Nummer'})`)}</p></details>` : ''}
+      ${waehlbar ? html`<label class="field">Austrittsgrund für alle gewählten Mitglieder (freiwillig)
+        <input id="austritte-grund" maxlength="200" autocomplete="off" value="laut Austrittsliste vom ${date(todayIso())}">
+        <span class="small muted">Gilt nur, wo noch kein Austrittsgrund steht. Feld leeren, wenn keiner eingetragen werden soll.</span></label>` : ''}
       <div class="form-actions"><button type="button" class="btn primary" id="austritte-confirm" ${waehlbar ? '' : 'disabled'}>Auswahl übernehmen</button></div>`);
     const confirm = el.querySelector('#austritte-confirm');
     const checks = () => [...el.querySelectorAll('.austritte-check:checked')];
@@ -64,7 +73,8 @@ export function austritteDialog() {
       if (confirm.disabled) return;
       confirm.disabled = true;
       try {
-        const result = await api('/api/austritte-uebernehmen', { token: p.token, selected: checks().map((b) => Number(b.value)) });
+        const result = await api('/api/austritte-uebernehmen', { token: p.token, selected: checks().map((b) => Number(b.value)),
+          grund: el.querySelector('#austritte-grund')?.value || '' });
         el.close();
         await refresh();
         toast(`${result.eingetragen} ${result.eingetragen === 1 ? 'Austritt' : 'Austritte'} eingetragen${result.geaendert ? `, ${result.geaendert} geändert` : ''}. Sicherung: ${result.backup}`);

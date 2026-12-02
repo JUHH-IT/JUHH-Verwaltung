@@ -940,12 +940,12 @@ class Handler(BaseHTTPRequestHandler):
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
                 preview=__import__('austritte').vorschau(store,raw,Path(data['filename']).name,data.get('password') or None);token=secrets.token_urlsafe(20)
                 PREVIEWS[token]={'kind':'austritte','actor':actor,'created':time.time(),'preview':preview}
-                result={**preview,'token':token}
+                result={**preview,'token':token,'rows':[{k:v for k,v in r.items() if k!='kontostand'} for r in preview['rows']]}   # Beträge bleiben auf dem Server
             elif path=='/api/austritte-uebernehmen':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='austritte' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
                 saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-austritte')
-                result={**__import__('austritte').uebernehmen(store,p['preview'],data.get('selected'),actor),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                result={**__import__('austritte').uebernehmen(store,p['preview'],data.get('selected'),actor,data.get('grund')),'backup':saved.name};del PREVIEWS[str(data['token'])]
             elif path=='/api/gliederung-vorschau':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')

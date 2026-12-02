@@ -342,8 +342,8 @@ Austritte aus einer Datei abgleichen (ab 0.61, REGELN Nr. 41).
 
 Tests: test_austritte.py
 
-- `vorschau(store, raw, filename, password=…)` – Vorschau des Abgleichs: je Zeile eintragen / aendern / pruefen / gleich / fehlt / fehler – nichts wird gespeichert.
-- `uebernehmen(store, prev, selected, actor)` – Ausgewählte Zeilen der Vorschau eintragen – alles oder nichts. Jede Zeile muss noch so im Programm stehen wie in der Vorschau.
+- `vorschau(store, raw, filename, password=…)` – Vorschau des Abgleichs: je Zeile eintragen / aendern / pruefen / gleich / fehlt / ohne / fehler – nichts wird gespeichert.
+- `uebernehmen(store, prev, selected, actor, grund=…)` – Ausgewählte Zeilen der Vorschau eintragen – alles oder nichts. Jede Zeile muss noch so im Programm stehen wie in der Vorschau.
 
 ### doppelte.py
 

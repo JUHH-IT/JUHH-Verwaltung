@@ -65,17 +65,18 @@ class VorschauTests(Basis):
                           '1004;Frau;;Dora;Schon;31.12.2024;;0',                # 5 schon eingetragen
                           '9999;Herr;;Emil;Fremd;31.12.2023;;0',                # 6 nicht im Programm
                           '1001;Frau;;Anna;Beispiel;31.01.2026;;0',             # 7 doppelt in der Datei
-                          '8888;Frau;;Clara;Probe;;;0')                         # 8 kein Datum
+                          '1003;Frau;;Clara;Probe;;01.02.2026;0')               # 8 kein Austrittsdatum (Inaktiv_Ab zählt nicht)
         self.assertEqual([(r['row_no'], r['state']) for r in p['rows']],
-                         [(2, 'eintragen'), (3, 'pruefen'), (4, 'pruefen'), (5, 'gleich'), (6, 'fehlt'), (7, 'fehler'), (8, 'fehler')])
-        self.assertEqual(p['counts'], {'eintragen': 1, 'aendern': 0, 'pruefen': 2, 'gleich': 1, 'fehlt': 1, 'fehler': 2})
+                         [(2, 'eintragen'), (3, 'pruefen'), (4, 'pruefen'), (5, 'gleich'), (6, 'fehlt'), (7, 'fehler'), (8, 'ohne')])
+        self.assertEqual(p['counts'], {'eintragen': 1, 'aendern': 0, 'pruefen': 2, 'gleich': 1, 'fehlt': 1, 'ohne': 1, 'fehler': 1})
         self.assertEqual((self.zeile(p, 2)['left'], self.zeile(p, 2)['member']), ('2025-12-31', {'number': '1001', 'name': 'Anna Beispiel', 'kv': '5100'}))
         self.assertEqual(self.zeile(p, 3)['member_id'], self.bernd)
         self.assertIn('führende Nullen', self.zeile(p, 3)['hinweis'])
         self.assertIn('Nachname weicht ab', self.zeile(p, 4)['hinweis'])
         self.assertIsNone(self.zeile(p, 6)['member'])
         self.assertIn('Zeile 2', self.zeile(p, 7)['hinweis'])
-        self.assertIn('Austrittsdatum fehlt', self.zeile(p, 8)['hinweis'])
+        self.assertEqual((self.zeile(p, 8)['left'], self.zeile(p, 8)['member_id']), ('', None))   # kein Austritt, auch nicht zum Anwählen
+        self.assertTrue(p['kontostand'])
         self.assertIsNone(self.m(self.anna)['left_on'])                         # die Vorschau speichert nichts
 
     def test_anderes_datum_ist_nicht_vorausgewaehlt(self):
@@ -118,16 +119,40 @@ class VorschauTests(Basis):
 
 
 class UebernehmenTests(Basis):
-    def test_traegt_nur_das_datum_der_auswahl_ein(self):
-        p = self.vorschau('1001;Herr;Prof.;Anna;Beispiel;31.12.2025;;99', '1003;Frau;;Clara;Probe;31.12.2025;;77', '1004;Frau;;Dora;Schon;30.06.2025;;0')
-        self.assertEqual(austritte.uebernehmen(self.s, p, [3, 4], 'Lena'), {'eingetragen': 1, 'geaendert': 1})
-        self.assertIsNone(self.m(self.anna)['left_on'])                         # abgewählt
+    def test_traegt_datum_kontostand_und_grund_der_auswahl_ein(self):
+        p = self.vorschau('1001;Herr;Prof.;Anna;Beispiel;31.12.2025;;99', '1003;Frau;;Clara;Probe;31.12.2025;;-24,50', '1004;Frau;;Dora;Schon;30.06.2025;;0')
+        self.assertEqual(austritte.uebernehmen(self.s, p, [3, 4], 'Lena', ' laut Liste  vom 18.11.2026 '), {'eingetragen': 1, 'geaendert': 1, 'kontostand': 2})
+        anna = self.m(self.anna)
+        self.assertEqual((anna['left_on'], anna['external_balance'], anna['title']), (None, None, None))   # abgewählt: nichts aus der Datei
         clara = self.m(self.clara)
-        self.assertEqual((clara['left_on'], clara['title'], clara['external_balance'], clara['salutation']), ('2025-12-31', 'Dr.', 1200, None))
-        self.assertEqual((self.m(self.dora)['left_on'], self.m(self.dora)['left_reason']), ('2025-06-30', 'Umzug'))   # der Grund bleibt
+        self.assertEqual((clara['left_on'], clara['left_reason'], clara['external_balance']), ('2025-12-31', 'laut Liste vom 18.11.2026', -2450))
+        self.assertEqual((clara['title'], clara['salutation']), ('Dr.', None))  # Anrede und Titel der Datei bleiben unbeachtet
+        dora = self.m(self.dora)
+        self.assertEqual((dora['left_on'], dora['left_reason'], dora['external_balance']), ('2025-06-30', 'Umzug', 0))   # vorhandener Grund bleibt
         self.assertEqual(mitglieder.verlauf(self.s, self.clara)[0]['text'], 'Austritt zum 31.12.2025 eingetragen (Abgleich der Austritte)')
         zeile = self.s.db.execute("SELECT actor,detail FROM audit WHERE action='Austritte abgeglichen'").fetchone()
-        self.assertEqual((zeile[0], json.loads(zeile[1])), ('Lena', {'datei': 'austritte.csv', 'eingetragen': 1, 'geaendert': 1}))
+        self.assertEqual((zeile[0], json.loads(zeile[1])),
+                         ('Lena', {'datei': 'austritte.csv', 'eingetragen': 1, 'geaendert': 1, 'kontostand': 2, 'grund': True}))
+
+    def test_ohne_grund_und_ohne_spalte_kontostand_bleibt_beides(self):
+        p = austritte.vorschau(self.s, 'Mitgliedsnummer;Vorname;Nachname;Austrittsdatum\n1003;Clara;Probe;31.12.2025'.encode(), 'kurz.csv')
+        self.assertFalse(p['kontostand'])
+        self.assertEqual(austritte.uebernehmen(self.s, p, [2], 'Lena', ''), {'eingetragen': 1, 'geaendert': 0, 'kontostand': 0})
+        self.assertEqual((self.m(self.clara)['left_reason'], self.m(self.clara)['external_balance']), (None, 1200))
+
+    def test_leere_zelle_laesst_den_kontostand_und_unlesbarer_ist_ein_fehler(self):
+        p = self.vorschau('1003;Frau;;Clara;Probe;31.12.2025;;', '1001;Frau;;Anna;Beispiel;31.12.2025;;viel')
+        self.assertEqual([(r['state'], r['kontostand']) for r in p['rows']], [('eintragen', None), ('fehler', None)])
+        self.assertIn('Kontostand: ', p['rows'][1]['hinweis'])
+        austritte.uebernehmen(self.s, p, [2], 'Lena')
+        self.assertEqual(self.m(self.clara)['external_balance'], 1200)
+
+    def test_grund_wird_geprueft(self):
+        p = self.vorschau('1001;Frau;;Anna;Beispiel;31.12.2025;;0')
+        for grund, text in ((7, 'als Text'), (['x'], 'als Text'), ('x' * 201, 'höchstens 200')):
+            with self.assertRaisesRegex(ValueError, text):
+                austritte.uebernehmen(self.s, p, [2], 'Lena', grund)
+        self.assertIsNone(self.m(self.anna)['left_on'])
 
     def test_ein_sammelpunkt_zur_kenntnis(self):
         stand = kenntnis.liste(self.s)
@@ -200,17 +225,19 @@ class ServerTests(unittest.TestCase):
         csrf = request('/api/login', {'name': 'Schatzmeisterin Test', 'password': test_server.PASSWORT})['csrf']
         self.assertEqual(fehler('/api/austritte-vorschau', datei)[0], 403)                 # ohne CSRF-Token
         p = request('/api/austritte-vorschau', datei, csrf)
-        self.assertEqual((p['counts']['eintragen'], p['rows'][0]['member']['name']), (1, 'Anna Beispiel'))
+        self.assertEqual((p['counts']['eintragen'], p['rows'][0]['member']['name'], p['kontostand']), (1, 'Anna Beispiel', True))
+        self.assertNotIn('kontostand', p['rows'][0])                                        # Beträge bleiben auf dem Server
         self.assertEqual(fehler('/api/austritte-uebernehmen', {'token': p['token'], 'selected': [2]}, csrf)[0], 428)   # viele Mitglieder auf einmal: nur mit frischer Bestätigung
         request('/api/bestaetigen', {'password': test_server.PASSWORT}, csrf)
         self.assertEqual(fehler('/api/austritte-uebernehmen', {'token': 'falsch', 'selected': [2]}, csrf)[1], 'Vorschau abgelaufen. Datei erneut auswählen.')
-        result = request('/api/austritte-uebernehmen', {'token': p['token'], 'selected': [2]}, csrf)
-        self.assertEqual((result['eingetragen'], result['geaendert']), (1, 0))
+        result = request('/api/austritte-uebernehmen', {'token': p['token'], 'selected': [2], 'grund': 'laut Liste'}, csrf)
+        self.assertEqual((result['eingetragen'], result['geaendert'], result['kontostand']), (1, 0, 1))
         self.assertTrue((app.backups_dir() / 'Vor Änderungen' / result['backup']).exists())
         self.assertEqual(fehler('/api/austritte-uebernehmen', {'token': p['token'], 'selected': [2]}, csrf)[1], 'Vorschau abgelaufen. Datei erneut auswählen.')
         store = Store(app.DB)
         try:
-            self.assertEqual(store.db.execute('SELECT left_on FROM members WHERE id=?', (self.anna,)).fetchone()[0], '2025-12-31')
+            self.assertEqual(store.db.execute('SELECT left_on,left_reason,external_balance FROM members WHERE id=?', (self.anna,)).fetchone()[:],
+                             ('2025-12-31', 'laut Liste', 0))
         finally:
             store.db.close()
 

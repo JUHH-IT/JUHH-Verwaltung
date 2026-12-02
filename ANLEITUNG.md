@@ -332,18 +332,22 @@ Im geöffneten Mitglied **Austritt eintragen**: **Austrittsdatum** (Vorgabe heut
 
 ### Austritte aus einer Datei abgleichen (ab 0.61)
 
-Für viele Austritte auf einmal: Seite **Mitglieder** → unter „Abgleichen“ **Austritte abgleichen** → Datei wählen (Excel .xlsx/.xls oder CSV, auch kennwortgeschützt). Die Datei braucht eine Kopfzeile mit **Mitgliedsnummer**, **Vorname**, **Nachname** und **Austrittsdatum** – so wie die Austrittsliste der Mitgliederverwaltung. Alle anderen Spalten (Anrede, Titel, Inaktiv_Ab, Kontostand …) bleiben unbeachtet.
+Für viele Austritte auf einmal: Seite **Mitglieder** → unter „Abgleichen“ **Austritte abgleichen** → Datei wählen (Excel .xlsx/.xls oder CSV, auch kennwortgeschützt). Die Datei braucht eine Kopfzeile mit **Mitgliedsnummer**, **Vorname**, **Nachname** und **Austrittsdatum** – so wie die Austrittsliste der Mitgliederverwaltung. Hat die Datei eine Spalte **Kontostand**, wird er mit übernommen. Alle anderen Spalten (Anrede, Titel, Inaktiv_Ab …) bleiben unbeachtet. **Eine Zeile ohne Austrittsdatum ist kein Austritt** – auch dann nicht, wenn „Inaktiv_Ab“ gefüllt ist.
 
-Das Programm sucht jedes Mitglied und zeigt eine Vorschau. Gespeichert wird erst mit **… Austritte eintragen** und nur das Austrittsdatum; ein schon eingetragener Austrittsgrund bleibt stehen.
+Das Programm sucht jedes Mitglied und zeigt eine Vorschau. Gespeichert wird erst mit **… Austritte eintragen**, und nur für die angewählten Zeilen:
+
+- das **Austrittsdatum**,
+- der **Kontostand** aus der Datei als „Kontostand Mitgliederverwaltung“ (eine leere Zelle lässt den bisherigen stehen; mit dem Austritt erlischt die Forderung, der Wert dient nur der Nachvollziehbarkeit),
+- der **Austrittsgrund für alle** aus dem Feld unter der Tabelle (Vorgabe „laut Austrittsliste vom …“, frei änderbar; Feld leeren = keiner). Er gilt nur, wo noch kein Austrittsgrund steht.
 
 | Prüfung | Bedeutung | Vorausgewählt |
 | --- | --- | --- |
 | **Austritt eintragen** | Mitgliedsnummer und Name stimmen, im Programm steht noch kein Austritt. | ja |
 | **Datum ändern** | Im Programm steht schon ein anderes Austrittsdatum (es wird genannt). Anwählen ersetzt es durch das Datum der Datei. | nein |
 | **bitte prüfen** | Der Treffer ist nicht sicher: Name weicht ab, Mitgliedsnummer nur ohne führende Nullen gleich, oder nur über den Namen gefunden. Links steht die Zeile der Datei, daneben das Mitglied im Programm. | nein |
-| **Fehler** | Austrittsdatum fehlt oder ist nicht lesbar, liegt vor dem Eintritt oder zu weit in der Zukunft, oder das Mitglied steht doppelt in der Datei. Nicht wählbar. | – |
+| **Fehler** | Austrittsdatum nicht lesbar, vor dem Eintritt oder zu weit in der Zukunft, Kontostand nicht lesbar, oder das Mitglied steht doppelt in der Datei. Nicht wählbar. | – |
 
-Darunter stehen eingeklappt die Zeilen **ohne Treffer im Programm** (daran ändert der Abgleich nichts) und die Mitglieder, bei denen der Austritt **schon mit diesem Datum** eingetragen ist. Das Kästchen im Tabellenkopf wählt alle sicheren Treffer an oder ab; einzelne Zeilen lassen sich jederzeit an- und abwählen.
+Darunter stehen eingeklappt die Zeilen **ohne Treffer im Programm** (sie werden nicht angelegt), die Mitglieder, bei denen der Austritt **schon mit diesem Datum** eingetragen ist, und die Zeilen **ohne Austrittsdatum**. An allen dreien ändert der Abgleich nichts. Das Kästchen im Tabellenkopf wählt alle sicheren Treffer an oder ab; einzelne Zeilen lassen sich jederzeit an- und abwählen.
 
 Vor dem Eintragen sichert das Programm die Datenbank (Sicherungen/Vor Änderungen) und fragt im Serverbetrieb nach dem Passwort. Die Übernahme gilt ganz oder gar nicht: Hat sich ein gewähltes Mitglied seit der Vorschau geändert, wird nichts eingetragen und die Datei ist neu einzulesen. Jeder Austritt steht danach im Verlauf des Mitglieds („Austritt zum … eingetragen (Abgleich der Austritte)“) und unter **Zur Kenntnis** als ein Sammelpunkt. Ein einzelner Austritt lässt sich im Mitglied wieder zurücknehmen.
 

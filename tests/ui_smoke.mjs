@@ -1265,7 +1265,7 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
   });
   writeFileSync(join(base, 'austritte.csv'), 'Mitgliedsnummer;Anrede;Titel;Vorname;Nachname;Austrittsdatum;Inaktiv_Ab;Kontostand\n'
     + 'AU-1;Frau;;Erika;Austrittsprobe;31.12.2025;;0\nAU-2;Herr;;Jonas;Austrittsprobe;31.12.2025;;0\nZZ-404;Herr;;Niemand;Unbekannt;31.12.2024;;0\n'
-    + 'AU-2;Herr;;Jonas;Austrittsprobe;31.01.2026;;0\n');
+    + 'AU-2;Herr;;Jonas;Austrittsprobe;31.01.2026;;0\nAU-2;Herr;;Jonas;Austrittsprobe;;01.02.2026;0\n');
   await page.reload();
   await page.waitForSelector('.sidebar');
   await page.click('[data-page=members]');
@@ -1276,7 +1276,8 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
   const auZahlen = await page.locator('#modal [data-austritte-zahlen]').textContent();
   check(auZahlen.includes('2 sicher gefunden') && auZahlen.includes('1 nicht im Programm') && auZahlen.includes('1 mit Fehler')
     && await page.locator('#modal .austritte-check:checked').count() === 2 && await page.locator('#modal tr[data-state=fehler] .austritte-check').isDisabled()
-    && (await page.locator('#modal [data-austritte-fehlt]').textContent()).includes('Niemand Unbekannt')
+    && (await page.locator('#modal [data-austritte-fehlt]').textContent()).includes('Niemand Unbekannt') && auZahlen.includes('1 ohne Austrittsdatum')
+    && (await page.inputValue('#austritte-grund')).startsWith('laut Austrittsliste vom ')
     && (await page.locator('#austritte-confirm').textContent()).trim() === '2 Austritte eintragen', 'Austritte abgleichen: Vorschau mit Treffern, ohne Treffer und Fehler');
   await shot('54-austritte-abgleichen');
   await page.locator('#modal tr', { hasText: 'Jonas Austrittsprobe' }).first().locator('.austritte-check').uncheck();
@@ -1289,7 +1290,7 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
     const members = (await (await fetch(`/api/data?year=${new Date().getFullYear()}`)).json()).members;
     const left = ids.map((id) => members.find((m) => m.id === id)?.left_on || null);
     const weg = [];   // die beiden Probe-Mitglieder wieder löschen: die folgenden Abläufe zählen Mitglieder
-    for (const id of ids) weg.push((await fetch('/api/member-delete', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ id }) })).status);
+    for (const id of ids) weg.push((await fetch('/api/member-delete', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ id, arrears_ok: true }) })).status);
     return { left, weg };
   }, auIds);
   check(auDanach.left[0] === '2025-12-31' && auDanach.left[1] === null && auDanach.weg.every((x) => x === 200), 'Austritte abgleichen: nur das gewählte Mitglied ist ausgetreten');
