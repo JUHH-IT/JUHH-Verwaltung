@@ -106,7 +106,7 @@ POST = {
         '/api/kv-transfer-reverse', '/api/budget')},
     **{path: _w(_V, _B) for path in ('/api/rpj-zuordnen', '/api/rpj-zuordnen-mehrere', '/api/cash-donation')},
     **{path: _w(_M) for path in (
-        '/api/member', '/api/members-preview', '/api/members-import', '/api/gliederung-vorschau', '/api/gliederung-import',
+        '/api/member', '/api/members-preview', '/api/members-import', '/api/austritte-vorschau', '/api/austritte-uebernehmen', '/api/gliederung-vorschau', '/api/gliederung-import',
         '/api/ortsverband', '/api/ortsverband-status', '/api/ortsverband-loeschen', '/api/kv-nummern', '/api/klaerfall-klaeren',
         '/api/klaerfall-notiz', '/api/member-update', '/api/member-delete', '/api/member-austritt', '/api/member-notiz', '/api/kein-duplikat', '/api/zusammenfuehren')},
     '/api/adresse-pruefen': _r(_M), '/api/strassen-suche': _r(_M), '/api/mitglieder-liste': _r(_M), '/api/zusammenfuehren-vorschau': _r(_M),
