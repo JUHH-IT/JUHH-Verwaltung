@@ -1,7 +1,9 @@
 """Ortsverband nach Adresse und „geworben von“ (0.52) – nur erfundene Adressen und Mitglieder, kein Netzzugriff."""
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import adressen
 import doppelte
@@ -181,6 +183,34 @@ class AbgleichTests(Basis):
     def test_kreisverbandswechsel_des_ortsverbands_leert_das_gebiet(self):
         gliederung.save_ov(self.s, {'kv': '5300', 'number': 0, 'name': 'West'}, 'Test', self.west)
         self.assertNotIn(self.west, ovabgleich.gebiete(self.s.db))
+
+    def nebenher(self, sql, *args):
+        """Während der Adressprüfung schreibt eine andere Anfrage einmal – ohne zu warten (timeout=0)."""
+        lookup, offen = adressen.Index.lookup, [True]
+
+        def mit_schreiben(ix, *a):
+            if offen:
+                offen.clear()
+                db = sqlite3.connect(self.dir / 't.db', timeout=0)
+                try:
+                    with db:
+                        db.execute(sql, args)
+                finally:
+                    db.close()
+            return lookup(ix, *a)
+        return mock.patch.object(adressen.Index, 'lookup', mit_schreiben)
+
+    def test_adresspruefung_ohne_schreibsperre(self):
+        # Audit 0.61: die Adressprüfung lief unter BEGIN IMMEDIATE – andere Schreibzugriffe scheiterten so lange mit „database is locked“
+        a, b = self.member('Westweg 3', '20001', ov_id=self.ost), self.member('Westweg 5', '20001', ov_id=self.ost)
+        wahl = [{'id': m, 'ov': self.west, 'ov_alt': self.ost, 'kv_alt': '5100'} for m in (a, b)]
+        with self.nebenher("UPDATE members SET street='Ostweg 1',zip='20002' WHERE id=?", b):
+            r = ovabgleich.uebernehmen(self.s, self.dir, wahl, [], 'Test', today='2026-11-22')
+        self.assertEqual(r, {'geaendert': 1, 'fest': 0, 'uebersprungen': 1})       # b ist inzwischen umgezogen: nicht anfassen
+        self.assertEqual((self.m(a)['ov_id'], self.m(b)['ov_id'], self.m(b)['street']), (self.west, self.ost, 'Ostweg 1'))
+        with self.nebenher('DELETE FROM ortsverband_gebiete WHERE ov_id=?', self.west), self.assertRaisesRegex(ValueError, 'neu abgleichen'):
+            ovabgleich.uebernehmen(self.s, self.dir, [], [b], 'Test', today='2026-11-22')
+        self.assertEqual(self.m(b)['ov_fest'], 0)
 
 
 class WerberTests(Basis):
