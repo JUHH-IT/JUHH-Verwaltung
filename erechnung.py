@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
+import sepadatei
 from formate import euro, german_date, iban_compact, iban_valid
 
 CII = 'urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100'
@@ -130,8 +131,7 @@ def parse(xml):
     """Angaben aus der XML (CII oder UBL). Wirft ValueError mit verständlichem Grund."""
     if len(xml) > MAX:
         raise ValueError('E-Rechnung ist zu groß.')
-    if re.search(rb'<!(DOCTYPE|ENTITY)', xml, re.I):
-        raise ValueError('E-Rechnung enthält eine DOCTYPE-Angabe und wird aus Sicherheitsgründen nicht gelesen.')
+    sepadatei._check_xml(xml, 'E-Rechnung')  # DOCTYPE/ENTITY mit expat – gleich in welcher Zeichenkodierung
     try:
         root = ET.fromstring(xml)
     except ET.ParseError:
@@ -241,8 +241,7 @@ def check(raw):
     if raw[:4] == b'%PDF':
         raise ValueError('Das ist eine PDF – bitte mit der Endung .pdf anhängen.')
     xml = extract(raw)
-    if re.search(rb'<!(DOCTYPE|ENTITY)', xml, re.I):
-        raise ValueError('XML mit DOCTYPE-Angabe wird aus Sicherheitsgründen nicht angenommen.')
+    sepadatei._check_xml(xml, 'Beleg')
     try:
         root = ET.fromstring(xml)
     except ET.ParseError:

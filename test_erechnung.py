@@ -110,6 +110,24 @@ class ParseTests(unittest.TestCase):
             with self.subTest(name), self.assertRaises(ValueError):
                 e.read(raw)
 
+    def test_doctype_refused_in_any_encoding(self):
+        """Audit: DOCTYPE/ENTITY wird in jeder Zeichenkodierung abgelehnt – XML (UTF-16 ohne BOM) und eingebettet in der PDF."""
+        text = cii().decode().replace('>Druckerei Muster GmbH<', '>&n;<')
+        decl, body = text.split('?>', 1)
+        doctype = '<!DOCTYPE x [<!ENTITY n "Druckerei Muster GmbH">]>'
+        utf16 = (decl.replace('UTF-8', 'UTF-16') + '?>' + doctype + body).encode('utf-16-le')
+        bare = (doctype + body).encode('utf-16-le')                                          # ohne XML-Deklaration
+        pdf = zugferd_pdf('<!--'.encode('utf-16-le') + b'CrossIndustryInvoice' + '-->'.encode('utf-16-le') + bare)   # Kennung als ASCII im Kommentar
+        for name, raw, funcs in (('utf16', utf16, (e.read, e.check)), ('bare', bare, (e.read, e.check)), ('pdf', pdf, (e.read,))):
+            for f in funcs:
+                with self.subTest(name, f=f.__name__):
+                    with self.assertRaises(ValueError) as cm:
+                        f(raw)
+                    self.assertIn('DOCTYPE', str(cm.exception))
+        clean = cii().decode().replace('UTF-8', 'UTF-16').encode('utf-16-le')
+        self.assertEqual(e.read(clean)['creditor'], 'Druckerei Muster GmbH')                 # UTF-16 ohne DOCTYPE bleibt lesbar
+        e.check(clean)
+
     def test_credit_notes_in_both_syntaxes(self):
         for code in ('381', '261', '396'):
             with self.subTest(cii=code), self.assertRaises(ValueError):
