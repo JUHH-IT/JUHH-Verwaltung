@@ -71,6 +71,7 @@ CONFIRM_SECONDS=300
 SPERRE_FREI_POST=('/api/logout','/api/bestaetigen','/api/notfall-an')
 PUBLIC_PATHS=('/api/login',)   # ohne Sitzung erreichbar
 UPLOAD_PATHS=('/api/members-preview','/api/gliederung-vorschau','/api/sepa-vorschau','/api/sepa-begleitzettel','/api/rpj-import-vorschau','/api/einvoice','/api/bill','/api/kasse-beleg','/api/umsatz-beleg','/api/preview-bank','/api/preview-master','/api/preview-kv-master')
+MAX_JSON_WERTE=100_000   # Strukturzeichen { [ , je Anfrage: leere Objekte brauchen in json.loads rund 25 Byte je Byte (größte echte Liste ~30 000)
 TAILNET=[ipaddress.ip_network('100.64.0.0/10'),ipaddress.ip_network('fd7a:115c:a1e0::/48')]
 SESSION_HOURS=8        # höchstens so lange gilt eine Anmeldung
 IDLE_MINUTES=120       # Servermodus: Abmeldung nach so langer Untätigkeit
@@ -878,19 +879,28 @@ class Handler(BaseHTTPRequestHandler):
             s=self.session()
             if not s: return self.send(401,{'error':'Bitte anmelden.'})
             if not secrets.compare_digest(self.headers.get('X-CSRF-Token',''),s['csrf']): return self.send(403,{'error':'Sitzung ungültig. Bitte neu anmelden.'})
-        limit=15_000_000 if path in UPLOAD_PATHS else 8_192 if path in PUBLIC_PATHS else 2_000_000
-        try: size=int(self.headers.get('Content-Length','0'))
-        except ValueError: size=-1
-        if not 0<=size<=limit:
-            self.close_connection=True
-            return self.send(413 if size>limit else 400,{'error':'Datei zu groß (maximal 10 MB Rohdaten).' if size>limit and path in UPLOAD_PATHS else 'Ungültige Anfragedaten.'})
-        self.frist.bis=time.monotonic()+self.frist_kopf+size/self.mindestrate   # Inhalt mit Mindestrate statt nur Zeitgrenze je Lesevorgang
-        try: data=json.loads(self.rfile.read(size))
-        except Exception: return self.send(400,{'error':'Ungültige Anfragedaten.'})
-        if not isinstance(data,dict): return self.send(400,{'error':'Ungültige Anfragedaten.'})
-        if s is None and self.abwehr(data): return   # Angriffsmuster im Inhalt nur ohne Anmeldung – Angemeldete dürfen jeden Text speichern
         store=Store(DB)
         try:
+            if s is not None:   # auch Recht, Sperre und Bestätigung vor dem Lesen – abgewiesen bleibt der Inhalt ungelesen, die Verbindung endet
+                rights=self.rights(store)
+                if not rollen.allowed(rights,rollen.required('POST',path)): self.close_connection=True;return self.verweigert(store,path)
+                if self.gesperrt(store,rights,'POST',path) or self.braucht_bestaetigung('POST',path): self.close_connection=True;return
+                if path in ('/api/mail-send','/api/mail-test') and (sicherheit.sperre(store.db) or {}).get('art')=='notfall':
+                    self.close_connection=True;return self.send(503,{'error':'Notfallmodus: Der E-Mail-Versand ist angehalten.'})
+            limit=15_000_000 if path in UPLOAD_PATHS else 8_192 if path in PUBLIC_PATHS else 2_000_000
+            try: size=int(self.headers.get('Content-Length','0'))
+            except ValueError: size=-1
+            if not 0<=size<=limit:
+                self.close_connection=True
+                return self.send(413 if size>limit else 400,{'error':'Datei zu groß (maximal 10 MB Rohdaten).' if size>limit and path in UPLOAD_PATHS else 'Ungültige Anfragedaten.'})
+            self.frist.bis=time.monotonic()+self.frist_kopf+size/self.mindestrate   # Inhalt mit Mindestrate statt nur Zeitgrenze je Lesevorgang
+            try: raw=self.rfile.read(size)
+            except OSError: return self.send(400,{'error':'Ungültige Anfragedaten.'})   # Frist abgelaufen oder Verbindung abgebrochen
+            if raw.count(b'{')+raw.count(b'[')+raw.count(b',')>MAX_JSON_WERTE: return self.send(413,{'error':'Zu viele Angaben in einer Anfrage.'})
+            try: data=json.loads(raw)
+            except Exception: return self.send(400,{'error':'Ungültige Anfragedaten.'})
+            if not isinstance(data,dict): return self.send(400,{'error':'Ungültige Anfragedaten.'})
+            if s is None and self.abwehr(data): return   # Angriffsmuster im Inhalt nur ohne Anmeldung – Angemeldete dürfen jeden Text speichern
             if path=='/api/login':
                 # Benutzername und Passwort; Sperre nur je Gerät (Versuch wird vorgemerkt) – fremde Fehlversuche sperren niemanden aus,
                 # Fehlanmeldungen je Name meldet sicherheit; neue Sitzung am geprüften Stand
@@ -908,11 +918,6 @@ class Handler(BaseHTTPRequestHandler):
                 sicherheit.ereignis(store.db,'notzugang' if keycloak_mode() else 'anmeldung',actor,self.device())
                 sid,s=self.new_session(actor,fp);return self.send(200,{'csrf':s['csrf'],'user':actor},cookie=self.cookie(sid))
             actor=s['actor'];result={'ok':True}
-            rights=self.rights(store)
-            if not rollen.allowed(rights,rollen.required('POST',path)): return self.verweigert(store,path)
-            if self.gesperrt(store,rights,'POST',path) or self.braucht_bestaetigung('POST',path): return
-            if path in ('/api/mail-send','/api/mail-test') and (sicherheit.sperre(store.db) or {}).get('art')=='notfall':
-                return self.send(503,{'error':'Notfallmodus: Der E-Mail-Versand ist angehalten.'})
             if path=='/api/logout':
                 for k,v in list(SESSIONS.items()):
                     if v is s: del SESSIONS[k]
