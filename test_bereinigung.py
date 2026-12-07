@@ -206,6 +206,16 @@ class PurgeTests(unittest.TestCase):
             bereinigung.purge_before(self.s, '2025-01-01', 'Test')
         self.assertIn('vor dem Stichtag', str(cm.exception))
 
+    def test_purge_names_cash_receipt_files(self):
+        """Prüfbefund 0.61: Kassenbelege vor dem Stichtag gehen mit – ihre Dateien nennt das Ergebnis zum Löschen von Hand."""
+        import kasse
+        kasse.set_opening(self.s, '2024-03-01', '0', 'Test')                              # Anfangsbestand 0: keine Buchung, die die Bereinigung sperrt
+        beleg = kasse.create(self.s, {'kind': 'in', 'amount': '20', 'day': '2024-03-06', 'text': 'Spende Test'}, 'Test', '.pdf')
+        kasse.create(self.s, {'kind': 'in', 'amount': '5', 'day': '2024-03-07', 'text': 'ohne Datei'}, 'Test')
+        result = bereinigung.purge_before(self.s, '2025-01-01', 'Test')
+        self.assertEqual(result['kassenbelege_von_hand_loeschen'], [beleg['filename']])
+        self.assertEqual(self.s.db.execute('SELECT COUNT(*) FROM bank').fetchone()[0], 0)
+
     def test_blocked_by_other_old_data(self):
         self.bank('2024-12-30', '-1', 'Alt')
         self.s.db.execute("INSERT INTO cash_donations(received_on,donor,amount,kv,receiver1,receiver2,receipt,created) VALUES('2024-12-01','Spender',100,'LV','A','B','Q1','x')")
