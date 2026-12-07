@@ -764,10 +764,8 @@ def _header(cells):
 def _table(raw):
     if raw[:2] == b'PK':
         import openpyxl
-        try:
-            book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-        except Exception:
-            raise ValueError('Excel-Datei (.xlsx) konnte nicht gelesen werden.') from None
+        import tabellen
+        book = tabellen.xlsx(raw)
         sheets = [[list(r) for r in s.iter_rows(values_only=True, max_row=MAX_ROWS + 20)] for s in book.worksheets]
         if _never_calculated(raw):   # z. B. von einem Programm erzeugt und nie in Excel gespeichert: Formeln stehen ohne Wert da
             try:

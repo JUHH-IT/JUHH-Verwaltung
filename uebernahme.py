@@ -21,7 +21,6 @@ gleichen Betrag, Datum ±5 Tage und den ähnlichsten Verwendungszweck – nur be
 eindeutig gefunden wird, wird nicht angelegt (Status „fehlt“) und bleibt für den Buchungsplatz.
 """
 import hashlib
-import io
 import json
 import re
 from datetime import date, datetime, timedelta
@@ -103,11 +102,8 @@ def _kst_matches(code, kst):
 
 
 def parse(raw):
-    import openpyxl
-    try:
-        book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-    except Exception:
-        raise ValueError('Excel-Datei (.xlsx) konnte nicht gelesen werden.')
+    import tabellen
+    book = tabellen.xlsx(raw)
     rows, sheets, ignored = [], [], []
     for sheet in book.worksheets:
         match = SHEET.match(sheet.title)

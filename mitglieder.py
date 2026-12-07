@@ -619,12 +619,8 @@ def read_table(raw, filename, mapper, password=None, missing='Kopfzeile nicht er
                 return index, mapping, [(index + 2 + n, r) for n, r in enumerate(rows[index + 1:]) if any(_clean(c) for c in r)]
         return None
     if raw[:2] == b'PK':
-        import openpyxl
-        try:
-            book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-        except Exception:
-            raise ValueError('Excel-Datei (.xlsx) konnte nicht gelesen werden.') from None
-        for sheet in book.worksheets:
+        import tabellen
+        for sheet in tabellen.xlsx(raw).worksheets:
             found = scan([list(r) for r in sheet.iter_rows(values_only=True, max_row=MAX_ROWS + 20)])
             if found:
                 return found

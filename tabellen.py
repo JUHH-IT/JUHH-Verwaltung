@@ -12,6 +12,7 @@ import zlib
 MAX_SPALTEN = 60               # gelesene Spalten (breiteste Vorlage: Export der Mitgliederverwaltung, 37 Spalten)
 MAX_TEILE = 1000               # Dateien im ZIP einer .xlsx
 MAX_ENTPACKT = 50_000_000      # alle Teile zusammen, tatsächlich entpackt gezählt (Angaben im Verzeichnis können falsch sein)
+MAX_TEIL = 10_000_000          # je Teil, den openpyxl ganz einliest (alles außer Tabellenblättern und sharedStrings, z. B. das Theme)
 MAX_ELEMENTE = 200_000         # XML-Elemente außerhalb der Tabellenzeilen und Texte (openpyxl: je Element etwa 600 Byte)
 MAX_ZEILEN = 1_000_000         # Tabellenzeilen und Texte (sharedStrings) zusammen (je etwa 100 Byte)
 MAX_JE_ZEILE = 16_384          # Elemente in einer Zeile bzw. einem Text (Excel: höchstens 16 384 Spalten)
@@ -72,10 +73,11 @@ def _pruefen(raw):
             frei = MAX_ENTPACKT
             for info in teile:
                 parser = _xml_pruefen(zaehler)
+                teil = MAX_ENTPACKT if info.filename.startswith(('xl/worksheets/', 'xl/sharedStrings')) else MAX_TEIL
                 with z.open(info) as f:
                     while daten := f.read(1 << 16):
-                        frei -= len(daten)
-                        if frei < 0:
+                        frei, teil = frei - len(daten), teil - len(daten)
+                        if frei < 0 or teil < 0:
                             raise _Abbruch(ZU_GROSS)
                         if parser is not None:
                             try:

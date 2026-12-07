@@ -1,14 +1,21 @@
 """Begrenztes Lesen von Tabellendateien (tabellen.py) über die echten Importe – nur kleine, erfundene Dateien.
 
 Speicher wird mit tracemalloc gemessen; ohne die Grenzen belegen dieselben Dateien ein Vielfaches."""
+import io
 import struct
 import tracemalloc
 import unittest
+import zipfile
 from unittest import mock
 
+import openpyxl
+
 import bankimport
+import kvabgleich
 import mitglieder
+import rpj
 import tabellen
+import uebernahme
 
 
 def _rec(code, data=b''):
@@ -104,6 +111,58 @@ class XlsTests(unittest.TestCase):
         with mock.patch.object(bankimport, 'MAX_ROWS', 3):
             with self.assertRaisesRegex(ValueError, 'Zu viele Zeilen'):
                 bank_xls(xls(zeilen))
+
+
+def mappe(**teile):
+    """Kleine .xlsx (2 × 2) mit ersetzten Teilen: {Name: Funktion(alter Text) -> neuer Text}."""
+    buf = io.BytesIO()
+    book = openpyxl.Workbook()
+    book.active.append(['a', 'b'])
+    book.active.append([1, 2])
+    book.save(buf)
+    alt, neu = zipfile.ZipFile(io.BytesIO(buf.getvalue())), io.BytesIO()
+    with zipfile.ZipFile(neu, 'w', zipfile.ZIP_DEFLATED) as z:
+        for info in alt.infolist():
+            daten = alt.read(info).decode()
+            z.writestr(info.filename, teile[info.filename](daten) if info.filename in teile else daten)
+    return neu.getvalue()
+
+
+LESER = (lambda raw: mitglieder.read_table(raw, 'x.xlsx', mitglieder.map_header), uebernahme.parse, kvabgleich.parse, rpj._table)
+BLATT = 'xl/worksheets/sheet1.xml'
+
+
+class XlsxTests(unittest.TestCase):
+    def abgelehnt(self, raw, meldung, mib=5):
+        for lesen in LESER:
+            out, spitze_mib = spitze(lesen, raw)
+            self.assertIn(meldung, out)
+            self.assertLess(spitze_mib, mib)
+
+    def test_theme_ganz_gelesen(self):
+        raw = mappe(**{'xl/theme/theme1.xml': lambda t: t.replace('?>', '?><!--' + ' ' * 30_000_000 + '-->', 1)})
+        self.assertLess(len(raw), 60_000)
+        self.abgelehnt(raw, 'zu groß', mib=30)                           # Abbruch nach 10 MB; ohne Prüfung rund 70 MiB je Aufruf
+
+    def test_doctype_und_entitaeten(self):
+        kern = lambda t: '<!DOCTYPE x [<!ENTITY a "aaaaaaaaaa">]>' + t.replace('</dc:creator>', '&a;</dc:creator>', 1)
+        self.abgelehnt(mappe(**{'docProps/core.xml': kern}), 'DOCTYPE')
+
+    def test_zu_viele_elemente(self):
+        stile = lambda t: t.replace('</styleSheet>', '<extLst>' + '<x/>' * 2000 + '</extLst></styleSheet>')
+        with mock.patch.object(tabellen, 'MAX_ELEMENTE', 1000):
+            self.abgelehnt(mappe(**{'xl/styles.xml': stile}), 'zu groß')
+        zeilen = lambda t: t.replace('</sheetData>', '<row/>' * 50 + '</sheetData>')
+        with mock.patch.object(tabellen, 'MAX_ZEILEN', 20):
+            self.abgelehnt(mappe(**{BLATT: zeilen}), 'zu groß')
+
+    def test_zu_viele_zellen_in_einer_zeile(self):
+        breit = lambda t: t.replace('</row>', '<c><v>1</v></c>' * (tabellen.MAX_JE_ZEILE + 1) + '</row>', 1)
+        self.abgelehnt(mappe(**{BLATT: breit}), 'zu groß')              # openpyxl legte je Zelle ein Wörterbuch an
+
+    def test_normale_mappe_bleibt_lesbar(self):
+        rows = [list(r) for r in tabellen.xlsx(mappe()).active.iter_rows(values_only=True)]
+        self.assertEqual(rows, [['a', 'b'], [1, 2]])
 
 
 if __name__ == '__main__':
