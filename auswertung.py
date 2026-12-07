@@ -28,6 +28,9 @@ BANDS = ((0, 17, 'unter 18'), (18, 24, '18–24'), (25, 200, 'ab 25'))   # Alter
 LEFT_GROUPS = ((0, 0, 'im 1. Jahr'), (1, 2, 'im 2. oder 3. Jahr'), (3, 5, 'im 4. bis 6. Jahr'), (6, 200, 'später'))   # Mitgliedsdauer beim Austritt
 COHORT_YEARS, KEPT_YEARS, AHEAD_YEARS = 7, 5, 5   # Bindung: Eintrittsjahre, Jahre danach; Altersgrenze: Vorschau in Jahren
 SMALL = 3   # Gruppen unter 3 Personen: kein Durchschnittsalter, Merkmale im PDF/CSV nur als „< 3“ (sonst erkennbar, Prüfbefund 0.29)
+# Merkmale einer Kreis-/Ortsverbandszeile; eine verdeckte Zeile (_suppress) behält nur Bezeichnung, Mitglieder, Ein-/Austritte und Beiträge
+PERSON = ('avg_age', 'w', 'm', 'x', 'women_share', 'band_n', 'bands', 'with_email', 'with_ov', 'with_mandate', 'complete', 'guests', 'mandates')
+KEEP = ('active', 'joined_year', 'left_year', 'net_year')   # was eine verdeckte Auswahl in den Kennzahlen behält
 
 
 def _years(born, day):
@@ -194,8 +197,44 @@ def _filter(store, kv, ov):
     return kv or None, (ov if ov not in ('',) else None)
 
 
+def _cover(sizes, hide=()):
+    """Gruppen unter SMALL verdecken und dazu die kleinsten Geschwister, bis die verdeckten zusammen 0 oder mindestens SMALL Personen
+    sind – sonst ergäbe Elternzeile minus sichtbare Geschwister die verdeckte Gruppe (komplementäre Unterdrückung)."""
+    hide = set(hide) | {g for g, n in sizes.items() if 0 < n < SMALL}
+    rest = sorted((n, str(g), g) for g, n in sizes.items() if g not in hide and n)
+    while 0 < sum(sizes.get(g, 0) for g in hide) < SMALL and rest:
+        hide.add(rest.pop(0)[2])
+    return hide
+
+
+def _hidden(every, ovs, names, day, kv, ov):
+    """Verdeckte Kreisverbände, verdeckte Ortsverbandszeilen (Schlüssel wie in report: id oder ('ohne', kv)) und ob die Auswahl kv/ov selbst
+    verdeckt ist – am Tag über alle Mitglieder, nicht nur die Auswahl, damit jede Auswahl dieselbe Entscheidung trifft. Mitglieder ohne
+    Kreisverbandszeile (Landesverband) gelten als verdeckt: sonst nennte „Ganzes minus Kreisverbände“ sie. Ein verdeckter Kreisverband
+    verdeckt alle seine Ortsverbände."""
+    row_kv = lambda code: code if code in names and code != 'LV' else None
+    kv_n, ov_n, parent = {}, {}, {}
+    for m in every:
+        if _active(m, day):
+            k = row_kv(m['kv'])
+            kv_n[k] = kv_n.get(k, 0) + 1
+            g = m['ov_id'] or ('ohne', m['kv'])
+            parent[g] = row_kv(ovs[m['ov_id']]['kv']) if m['ov_id'] in ovs else k
+            ov_n[g] = ov_n.get(g, 0) + 1
+    hidden_kv = _cover(kv_n, {None})
+    hidden_ov = {g for g in ov_n if parent[g] in hidden_kv}
+    for k in set(parent.values()):
+        hidden_ov |= _cover({g: n for g, n in ov_n.items() if parent[g] == k})
+    if ov == 'none':
+        small = any(isinstance(g, tuple) and (not kv or g[1] == kv) for g in hidden_ov)
+    else:
+        small = ov in hidden_ov if ov is not None else bool(kv) and kv in hidden_kv
+    return hidden_kv, hidden_ov, small
+
+
 def report(store, stichtag=None, kv=None, ov=None, today=None):
-    """Auswertung zum Stichtag (JJJJ-MM-TT); kv: Kostenstelle, ov: id oder 'none' (ohne Ortsverband)."""
+    """Auswertung zum Stichtag (JJJJ-MM-TT); kv: Kostenstelle, ov: id oder 'none' (ohne Ortsverband). `schutz` sagt, was ohne
+    Mitgliederrecht und im PDF/CSV verdeckt wird (_suppress) – nur für redact/pdf/csv, nie in einer Antwort."""
     import gliederung
     import mitgliederkonto
     from core import KVS
@@ -306,7 +345,10 @@ def report(store, stichtag=None, kv=None, ov=None, today=None):
     months_left = [sum(1 for m in left_year if _day(m['left_on']).month == k) for k in range(1, day.month + 1)]
 
     lists = _lists(active, pool, ages, tenure, day, mandates)
-    return {'stichtag': day.isoformat(), 'year': year, 'kv': kv, 'ov': ov, 'cards': cards, 'development': development, 'kv_rows': by_kv,
+    hidden_kv, hidden_ov, small = _hidden(every, ovs, names, day, kv, ov)
+    schutz = {'kv': hidden_kv, 'ov': hidden_ov, 'small': small or n < SMALL,
+              'before': _hidden(every, ovs, names, before, kv, ov)[2] or earlier['active'] < SMALL}   # Vergleich: Entscheidung für seinen Tag
+    return {'stichtag': day.isoformat(), 'year': year, 'kv': kv, 'ov': ov, 'schutz': schutz, 'cards': cards, 'development': development, 'kv_rows': by_kv,
             'ov_rows': ov_rows, 'ages': age_rows, 'age_stats': age_stats, 'entry_ages': _groups(entry, AGE_GROUPS),
             'tenure': _groups(list(tenure.values()), TENURE_GROUPS), 'months': months, 'months_left': months_left, 'joined_gender': _split(joined_year),
             'gender': sorted(({'label': k, 'count': v} for k, v in genders.items()), key=lambda x: -x['count']),
@@ -321,8 +363,9 @@ def redact(r, amounts=True, names=True):
     keine Listen mit Namen und in den Kreuztabellen nach Geschlecht (Alter, Kreis- und Ortsverband, Eintritte, unter/ab 25), beim Alter je
     Ortsverband, bei Geschlecht und Vereinigungen sowie bei Austritten nach Dauer, Altersgrenze der nächsten Jahre und geworbenen Eintritten
     keine Werte, die auf weniger als SMALL Personen beruhen (None = „< 3“ – sonst verriete „2027 wird 1 Mitglied 35“ in einem kleinen
-    Ortsverband das Alter einer Person). Kohorten und der Vergleich mit dem Vorjahr bleiben; die Kohorten nennen von sich aus keinen
-    Anteil unter SMALL Eintritten. `amounts` in der Antwort sagt der Oberfläche, ob Beträge enthalten sind."""
+    Ortsverband das Alter einer Person). Danach verdeckt _suppress kleine Gruppen ganz (auch als Differenz) und den Vergleich, wenn die
+    Auswahl am Vorjahrestag klein ist; die Kohorten bleiben, sie nennen von sich aus keinen Anteil unter SMALL Eintritten. `amounts` in der
+    Antwort sagt der Oberfläche, ob Beträge enthalten sind."""
     r = {**r, 'amounts': bool(amounts)}
     if not amounts:
         r['kv_rows'] = [{**k, 'soll': 0, 'paid': 0, 'paid_share': None, 'arrears': 0, 'arrears_count': 0} for k in r['kv_rows']]
@@ -341,6 +384,29 @@ def redact(r, amounts=True, names=True):
         r['kv_rows'] = [{**k, 'women_share': _women(k['w'], k['m'])} for k in (veil(k, 'wmx') for k in r['kv_rows'])]
         r['ov_rows'] = [{**o, 'women_share': _women(o['w'], o['m']), 'avg_age': _age(o['active'], o['avg_age']), 'bands': _bands(n, True),
                          'band_n': [None if 0 < k < SMALL else k for k in n]} for o, n in ((veil(o, 'wmx'), o['band_n']) for o in r['ov_rows'])]
+        r = _suppress(r)                                    # nach den Zellschleiern: die rechnen mit Zahlen, verdeckte Zeilen haben None
+    r.pop('schutz', None)
+    return r
+
+
+def _suppress(r):
+    """Kleine Gruppen verdecken – ohne Mitgliederrecht und immer im PDF/CSV (Prüfbefund 0.61): verdeckte Kreis-/Ortsverbandszeilen (_hidden)
+    behalten nur Mitglieder, Ein-/Austritte und Beiträge; eine verdeckte Auswahl (Gruppe verdeckt oder unter SMALL) nur Bestand, Ein- und
+    Austritte, Entwicklung und Kohorten – keine Merkmale, Verteilungen oder Bezeichnungen (schon „RCDS“ nennte das Merkmal). Der Vergleich
+    folgt derselben Entscheidung für seinen Tag. Form bleibt für die Oberfläche, Werte None. Ergebnis ohne `schutz`."""
+    s, r = r['schutz'], {k: v for k, v in r.items() if k != 'schutz'}
+    whole = lambda row: {k: ([None] * len(v) if isinstance(v, list) else None) if k in PERSON else v for k, v in row.items()}
+    blank = lambda x: [blank(y) for y in x] if isinstance(x, list) else {
+        k: v if k in ('label', 'key', 'year') else blank(v) if isinstance(v, (list, dict)) else None for k, v in x.items()}
+    r['kv_rows'] = [whole(k) if s['small'] or k['code'] in s['kv'] else k for k in r['kv_rows']]
+    r['ov_rows'] = [whole(o) if s['small'] or (o['id'] or ('ohne', o['kv'])) in s['ov'] else o for o in r['ov_rows']]
+    if s['before']:
+        r['vergleich'] = {k: v if k in ('stichtag', *KEEP) else None for k, v in r['vergleich'].items()}
+    if s['small']:
+        r['cards'] = {k: v if k in KEEP else None for k, v in r['cards'].items()}
+        for key in ('ages', 'entry_ages', 'tenure', 'women_age', 'age_stats', 'age_limit_ahead', 'left_tenure', 'recruited', 'joined_gender'):
+            r[key] = blank(r[key])
+        r['gender'], r['clubs'], r['payment'] = [], [], []
     return r
 
 
@@ -397,7 +463,7 @@ def _age(n, value):
 
 
 def _few(count):
-    return f'< {SMALL}' if 0 < count < SMALL else count
+    return None if count is None else f'< {SMALL}' if 0 < count < SMALL else count   # None: verdeckte Gruppe (_suppress)
 
 
 @exclusive
@@ -405,19 +471,21 @@ def pdf(store, stichtag=None, kv=None, ov=None, amounts=True):
     """Mitgliederstatistik als PDF – nur Zahlen, keine Namen (für Vorstand und Gremien); `amounts=False`: ohne Beitragsbeträge."""
     import berichte
     r = report(store, stichtag, kv, ov)
+    shown = not r['schutz']['small']                              # Auswahl nicht verdeckt: Verteilungen und Hinweise
+    r = _suppress(r)                                              # immer: das PDF geht an Vorstand und Gremien
     st, cfg, c = berichte._styles(), store.config(), r['cards']
     p = berichte._para(st)
     num = lambda v: '—' if v is None else f'{v}'.replace('.', ',')
     story = [p('Mitgliederstatistik', 'title'),
              p(f"{cfg.get('issuer') or 'Junge Union Hamburg'} · {_scope(store, r)} · Stichtag {german_date(r['stichtag'])}", 'small'),
              berichte._table([['Mitglieder', f"Eintritte {r['year']}", f"Austritte {r['year']}", 'Ø Alter', 'Gäste', 'mit E-Mail', 'mit SEPA-Mandat'],
-                              [c['active'], c['joined_year'], c['left_year'], num(_age(c['active'], c['avg_age'])), c['guests'], _pct(c['with_email']), _pct(c['with_mandate'])]],
+                              [c['active'], c['joined_year'], c['left_year'], num(_age(c['active'], c['avg_age'])), num(c['guests']), _pct(c['with_email']), _pct(c['with_mandate'])]],
                              [62, 62, 62, 52, 45, 62, 75], st, numeric=(0, 1, 2, 3, 4, 5, 6)),
              p('Entwicklung', 'h2'),
              berichte._table([['Jahr', 'Eintritte', 'Austritte', 'Bestand']] + [[d['year'], d['joined'], d['left'], f"{d['end']} (Stand {german_date(d['until'])})"]
                                                                                 for d in r['development']], [60, 70, 70, 160], st, numeric=(1, 2))]
-    shown = c['active'] >= SMALL
-    sexes = lambda row: [_few(row['w']), _few(row['m']), _few(row['count'] - row['w'] - row['m'])]   # weiblich, männlich, divers/ohne Angabe
+    # weiblich, männlich, divers/ohne Angabe; Zeilen der Altersgruppen haben kein 'x'
+    sexes = lambda row: [num(_few(v)) for v in (row['w'], row['m'], row['x'] if 'x' in row else row['count'] - row['w'] - row['m'])]
     if len(r['months']) > 1:
         story += [p(f"Ein- und Austritte {r['year']} je Monat", 'h2'),
                   berichte._table([['', *MONTHS[:len(r['months'])]], ['Eintritte', *r['months']], ['Austritte', *r['months_left']]],
@@ -430,7 +498,7 @@ def pdf(store, stichtag=None, kv=None, ov=None, amounts=True):
                                    for k in r['kv_rows']],
                                   [88, 48, 38, 38, 42, 44, 36, 62, 62, 40], st, numeric=tuple(range(1, 10)), pad=3)]
     if r['ov_rows']:
-        band = lambda n, part: _few(n) if 0 < n < SMALL else _pct(part)
+        band = lambda n, part: num(_few(n)) if n is None or 0 < n < SMALL else _pct(part)
         story += [p('Ortsverbände', 'h2'),
                   berichte._table([['Ortsverband', 'Kreisverband', 'Mitglieder', 'Frauenanteil', 'Ø Alter', *(b[2] for b in BANDS)]] +
                                   [[o['label'], r['kv_names'].get(o['kv'], o['kv']), o['active'], _pct(_women(o['w'], o['m'], True)), num(_age(o['active'], o['avg_age'])),
@@ -451,9 +519,9 @@ def pdf(store, stichtag=None, kv=None, ov=None, amounts=True):
                   berichte._table([['', 'Mitglieder', 'Ø Alter', 'Median']] +
                                   [[a['label'], _few(a['count']), num(a['avg_age']), num(a['median_age'])] for a in r['age_stats']] +
                                   [['gesamt', c['active'], num(c['avg_age']), num(c['median_age'])]], [150, 55, 55, 55], st, numeric=(1, 2, 3))]
-    if c['active'] < SMALL:
-        story.append(p(f'Weniger als {SMALL} Mitglieder in der Auswahl: Verteilungen nach Alter, Eintrittsalter, Dauer, Geschlecht, Vereinigungen und Zahlweg '
-                       'sind ausgeblendet (sonst wären einzelne Personen erkennbar).', 'body'))
+    if not shown:
+        story.append(p(f'Weniger als {SMALL} Mitglieder in der Auswahl oder eine kleine Gruppe zu schützen: Verteilungen nach Alter, Eintrittsalter, Dauer, '
+                       'Geschlecht, Vereinigungen und Zahlweg sowie die Hinweise sind ausgeblendet (sonst wären einzelne Personen erkennbar).', 'body'))
     for title, key in (('Eintrittsalter (Alter beim Eintritt)', 'entry_ages'), ('Mitgliedsdauer', 'tenure'), ('Geschlecht', 'gender'), ('Vereinigungen', 'clubs'), ('Zahlweg', 'payment')):
         if r[key] and shown:
             small = key in ('gender', 'clubs')                # Merkmale einzelner Personen
@@ -461,17 +529,20 @@ def pdf(store, stichtag=None, kv=None, ov=None, amounts=True):
                 [x['label'], _few(x['count']) if small else x['count'], '' if small and 0 < x['count'] < SMALL else _pct(x['count'] / c['active'] if c['active'] else 0)]
                 for x in r[key]], [190, 60, 60], st, numeric=(1, 2))]
     lists = r['lists']
-    story += [p('Hinweise', 'h2'), berichte._table([['', 'Anzahl']] + [
-        [f'Altersgrenze (Satzung § 2 Abs. 1 Nr. 4) erreicht', sum(1 for x in lists['age_limit'] if x['reached'])],
-        ['Altersgrenze in den nächsten 12 Monaten', sum(1 for x in lists['age_limit'] if not x['reached'])],
-        [f"Jubiläen {r['year']} ({', '.join(str(j) for j in JUBILEES)} Jahre)", len(lists['jubilees'])],
-        ['ohne E-Mail-Adresse', lists['gaps']['no_email']['count']], ['ohne Ortsverband', lists['gaps']['no_ov']['count']],
-        ['ohne Telefon/Handy', lists['gaps']['no_phone']['count']], ['Postausschluss', lists['gaps']['no_mail']['count']]], [250, 60], st, numeric=(1,)),
+    if shown:                                                     # sonst datierte z. B. „Altersgrenze in den nächsten 12 Monaten: 1“ einen Geburtstag
+        story += [p('Hinweise', 'h2'), berichte._table([['', 'Anzahl']] + [
+            [f'Altersgrenze (Satzung § 2 Abs. 1 Nr. 4) erreicht', sum(1 for x in lists['age_limit'] if x['reached'])],
+            ['Altersgrenze in den nächsten 12 Monaten', sum(1 for x in lists['age_limit'] if not x['reached'])],
+            [f"Jubiläen {r['year']} ({', '.join(str(j) for j in JUBILEES)} Jahre)", len(lists['jubilees'])],
+            ['ohne E-Mail-Adresse', lists['gaps']['no_email']['count']], ['ohne Ortsverband', lists['gaps']['no_ov']['count']],
+            ['ohne Telefon/Handy', lists['gaps']['no_phone']['count']], ['Postausschluss', lists['gaps']['no_mail']['count']]], [250, 60], st, numeric=(1,))]
+    story += [
         p('Mitglied am Stichtag: eingetreten bis zum Stichtag und nicht vorher ausgetreten. Alter in vollendeten Jahren am Stichtag. Frauenanteil: weiblich im Verhältnis zu weiblich + männlich '
           f'(divers/ohne Angabe zählt nicht mit; kein Anteil unter {SMALL} Personen). Unter 18 / 18–24 / ab 25: Anteil an den Mitgliedern des Ortsverbands. Beiträge laut '
           'Mitgliederbuchhaltung (Soll nach Rechnung, Festlegung oder Staffel; gezahlt = zugeordnete Zahlungen des Jahres). Enthält keine '
           f'Namen; Gruppen unter {SMALL} Personen ohne Durchschnittsalter und Beitragsbeträge, Geschlecht und Vereinigungen dann nur als „< {SMALL}“ '
-          '(auch je Altersgruppe, Kreis- und Ortsverband).', 'small')]
+          f'(auch je Altersgruppe, Kreis- und Ortsverband). Kreis- und Ortsverbände unter {SMALL} Personen – und so viele weitere, dass sich keiner '
+          'aus den anderen Zeilen zurückrechnen lässt – stehen ohne Merkmale („—“).', 'small')]
     return berichte._pdf(story, 'Mitgliederstatistik')
 
 
@@ -480,7 +551,9 @@ def csv(store, stichtag=None, kv=None, ov=None, amounts=True):
     `amounts=False`: ohne Beitragsbeträge."""
     import berichte
     r = report(store, stichtag, kv, ov)
-    c, shown = r['cards'], r['cards']['active'] >= SMALL
+    shown = not r['schutz']['small']
+    r = _suppress(r)                                                               # wie im PDF: immer
+    c = r['cards']
     sexes = lambda w, m, x: [_few(w), _few(m), _few(x)]
     part = lambda v: None if v is None else int(v * 1000 + 0.5) / 10             # Anteil in Prozent, gerundet wie in der Oberfläche
     women = lambda w, m: part(_women(w, m, True))
@@ -489,7 +562,7 @@ def csv(store, stichtag=None, kv=None, ov=None, amounts=True):
                 *((berichte._eur(k['soll']), berichte._eur(k['paid']), berichte._eur(k['arrears'])) if k['active'] >= SMALL and amounts else ('', '', '')),
                 k['net_year'], *(sexes(k['w'], k['m'], k['x']) + [women(k['w'], k['m'])] if shown else ())) for k in r['kv_rows']]
     rows += [row('Ortsverband', r['kv_names'].get(o['kv'], o['kv']), o['label'], o['active'], _age(o['active'], o['avg_age']), '', '', '', '', '', '', '', '',
-                 *sexes(o['w'], o['m'], o['x']), women(o['w'], o['m']), *(_few(n) if 0 < n < SMALL else part(v) for n, v in zip(o['band_n'], o['bands'])))
+                 *sexes(o['w'], o['m'], o['x']), women(o['w'], o['m']), *(_few(n) if n is None or 0 < n < SMALL else part(v) for n, v in zip(o['band_n'], o['bands'])))
              for o in r['ov_rows']]
     rows += [row(f"Monat {r['year']}-{i + 1:02d}", '', '', '', '', n, r['months_left'][i]) for i, n in enumerate(r['months'])]
     if shown:                                                                      # wie im PDF: unter SMALL Mitgliedern keine Verteilungen
