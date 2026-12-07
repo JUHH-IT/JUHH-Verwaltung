@@ -90,8 +90,11 @@ def find_user(db, name):
     return db.execute('SELECT * FROM users WHERE lower(name)=lower(?)', (name,)).fetchone()
 
 
-def check_login(db, name, password):
-    """Name des Benutzers bei richtigem Passwort, sonst None – in jedem Fall mit einer vollen scrypt-Prüfung."""
+def check_login(db, name, password, fingerabdruck=False):
+    """Name des Benutzers bei richtigem Passwort, sonst None – in jedem Fall mit einer vollen scrypt-Prüfung.
+
+    `fingerabdruck=True`: (Name, Fingerabdruck der geprüften Zeile) – eine neue Sitzung hängt an genau dem geprüften Stand,
+    nie an einem danach gelesenen (sonst überlebte sie einen Passwortwechsel, der während der Prüfung festgeschrieben wird)."""
     user = find_user(db, name)
     usable = isinstance(password, str) and 0 < len(password) <= MAX_LENGTH
     import rollen
@@ -100,16 +103,23 @@ def check_login(db, name, password):
     if not user or not active or not is_set(user['password']) or not usable:
         burn_time(password)
         return None
-    return user['name'] if verify(password, user['password']) else None
+    if not verify(password, user['password']):
+        return None
+    return (user['name'], fingerprint(user['password'], user['sitzung_stand'])) if fingerabdruck else user['name']
 
 
-def fingerprint(stored):
-    """Kurzer Fingerabdruck des gespeicherten Hashes: Sitzungen enden, sobald das Passwort neu gesetzt wird."""
-    return hashlib.sha256(str(stored or '').encode()).hexdigest()[:16]
+def fingerprint(password, stand):
+    """Kurzer Fingerabdruck aus Passwort-Hash und Sitzungsstand: Sitzungen enden, sobald das Passwort neu gesetzt wird
+    oder `rollen.sitzungen_beenden` den Stand hochzählt."""
+    return hashlib.sha256(f'{password}#{stand}'.encode()).hexdigest()[:16]
 
 
-def set_password(db, name, password, actor=None, create=False):
-    """Passwort setzen (Benutzer ggf. anlegen); schreibt einen Eintrag ins Änderungsprotokoll ohne das Passwort."""
+def set_password(db, name, password, actor=None, create=False, vorher=None):
+    """Passwort setzen (Benutzer ggf. anlegen); schreibt einen Eintrag ins Änderungsprotokoll ohne das Passwort.
+
+    `vorher` (eigener Wechsel): Fingerabdruck des Stands, an dem die Sitzung hängt. Hat sich der Stand seitdem geändert
+    (anderer Wechsel, Sitzungen beendet), ValueError statt Überschreiben; sonst Rückgabe des Fingerabdrucks des
+    geschriebenen Stands – nie neu gelesen, damit eine spätere Änderung auch diese Sitzung beendet."""
     clean = ' '.join(str(name or '').split())
     if not clean or len(clean) > 80 or any(c in clean for c in '<>"\'\\'):
         raise ValueError('Ungültiger Benutzername.')
@@ -117,6 +127,8 @@ def set_password(db, name, password, actor=None, create=False):
     with db:
         db.execute('BEGIN IMMEDIATE')
         user = find_user(db, clean)
+        if vorher is not None and not (user and fingerprint(user['password'], user['sitzung_stand']) == vorher):
+            raise ValueError('Die Anmeldung wurde inzwischen beendet oder das Passwort geändert. Bitte neu anmelden.')
         if user:
             db.execute('UPDATE users SET password=? WHERE id=?', (hashed, user['id']))
             clean = user['name']
@@ -131,7 +143,7 @@ def set_password(db, name, password, actor=None, create=False):
         if create:   # nur über den Verwaltungsbefehl auf dem Server: die erste Person, die sich anmelden kann, bekommt alle Rechte
             import rollen
             rollen.on_user_created(db, user['id'] if user else created)   # in derselben Transaktion wie das Anlegen
-    return clean
+    return fingerprint(hashed, user['sitzung_stand']) if vorher is not None else clean
 
 
 class Throttle:

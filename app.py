@@ -170,7 +170,7 @@ def user_fingerprint(name):
         try: row=con.execute(f'SELECT password,sitzung_stand FROM users WHERE name=? AND {rollen.GILT}',(name,)).fetchone()
         finally: con.close()
     except sqlite3.Error: return None
-    return zugang.fingerprint(f'{row[0]}#{row[1]}') if row else None   # deaktiviert oder abgelaufen: keine gültige Sitzung mehr
+    return zugang.fingerprint(row[0],row[1]) if row else None   # deaktiviert oder abgelaufen: keine gültige Sitzung mehr
 
 def log(text): print(time.strftime('%Y-%m-%d %H:%M:%S')+' '+text,flush=True)
 
@@ -374,9 +374,11 @@ class Handler(BaseHTTPRequestHandler):
         if wait: return fehler('gesperrt')
         try: info=keycloak.anmeldung_abschliessen(KEYCLOAK,vorgang,query)
         except keycloak.KeycloakFehler: return fehler('abgebrochen' if query.get('error')==['access_denied'] else 'fehler',grund='keycloak')
-        row=store.db.execute(f'SELECT id,name,totp_pflicht,{rollen.GILT} AS gilt FROM users WHERE keycloak_id=?',(info['sub'],)).fetchone()
+        row=store.db.execute(f'SELECT id,name,totp_pflicht,password,sitzung_stand,sitzung_beendet_am,{rollen.GILT} AS gilt FROM users WHERE keycloak_id=?',(info['sub'],)).fetchone()
         if not row: return fehler('kein-zugang',grund='unbekannt')
         if not row['gilt']: return fehler('kein-zugang',row['name'],'inaktiv')
+        if row['sitzung_beendet_am']>=vorgang['erstellt']: return fehler('kein-zugang',row['name'],'beendet')   # überall abgemeldet, nachdem der Vorgang begann
+        fp=zugang.fingerprint(row['password'],row['sitzung_stand'])   # Sitzung hängt am hier gelesenen Stand – ein Abmelden danach beendet auch sie
         try: ohne_app=bool(row['totp_pflicht']) and not KC_ADMIN.hat_app(info['sub'])
         except keycloak.KeycloakFehler: return fehler('fehler',row['name'],'keycloak')
         if ohne_app: return fehler('app',row['name'],'app')
@@ -388,11 +390,12 @@ class Handler(BaseHTTPRequestHandler):
         THROTTLE.succeeded(keys)
         if vorgang['aktion']=='passwort' and query.get('kc_action_status')==['success']:   # neues Passwort: andere Sitzungen enden
             rollen.sitzungen_beenden(store.db,row['id']);log(f'Passwort über Keycloak geändert: {row["name"]}, andere Sitzungen beendet')
+            fp=zugang.fingerprint(row['password'],row['sitzung_stand']+1)   # geschriebener Stand; ein weiteres Hochzählen beendet auch diese Sitzung
         for k,v in list(SESSIONS.items()):   # eine ältere Sitzung dieses Browsers endet
             if s is not None and v is s: SESSIONS.pop(k,None)
         log(f'Angemeldet über Keycloak: {row["name"]} ({self.who()})')
         sicherheit.ereignis(store.db,'anmeldung',row['name'],self.device(),{'keycloak':True})
-        sid,_=self.new_session(row['name'])
+        sid,_=self.new_session(row['name'],fp)
         return self.redirect('/',[*weg,self.cookie(sid)])
     def session(self):
         if hasattr(self,'_session'): return self._session
@@ -402,12 +405,13 @@ class Handler(BaseHTTPRequestHandler):
         if s: s['seen']=now
         self._session=s
         return s
-    def new_session(self,actor):
+    def new_session(self,actor,fp):
+        """Neue Sitzung, gebunden an den Fingerabdruck `fp` des Stands, den die Anmeldung geprüft hat (nie neu gelesen)."""
         now=time.time()
         for k,v in list(SESSIONS.items()):   # abgelaufene Sitzungen aufräumen
             if v['expires']<=now or now-v['seen']>IDLE_MINUTES*60: SESSIONS.pop(k,None)
         sid=secrets.token_urlsafe(32);SESSIONS[sid]={'actor':actor,'csrf':secrets.token_urlsafe(32),'expires':now+SESSION_HOURS*3600,'seen':now,
-                                                     'fp':user_fingerprint(actor),'created':now,'geraet':self.device()}
+                                                     'fp':fp,'created':now,'geraet':self.device()}
         self._session=SESSIONS[sid]
         return sid,SESSIONS[sid]
     def sitzungen(self):
@@ -794,11 +798,11 @@ class Handler(BaseHTTPRequestHandler):
         store=Store(DB)
         try:
             if path=='/api/login':
-                # Benutzername und Passwort; Sperre je Gerät und Benutzername (Versuch wird vorgemerkt), neue Sitzung
+                # Benutzername und Passwort; Sperre je Gerät und Benutzername (Versuch wird vorgemerkt), neue Sitzung am geprüften Stand
                 keys=('geraet:'+self.device(),'name:'+' '.join(str(data.get('name') or '').split()).lower()[:80])
                 wait=THROTTLE.attempt(keys)
                 if wait: return self.send(429,{'error':f'Zu viele Fehlversuche. Bitte {wait_text(wait)} warten.','wait':wait})
-                actor=zugang.check_login(store.db,data.get('name'),data.get('password'))
+                actor,fp=zugang.check_login(store.db,data.get('name'),data.get('password'),fingerabdruck=True) or (None,None)
                 if actor and keycloak_mode() and not notzugang(store.db,actor): actor=None   # Keycloak-Betrieb: Passwort nur als Notzugang
                 if not actor:
                     log('Anmeldung fehlgeschlagen ('+self.who()+')')
@@ -807,7 +811,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(401,{'error':'Benutzername oder Passwort ist falsch.'})
                 THROTTLE.succeeded(keys);log(f'Angemeldet: {actor} ({self.who()})')
                 sicherheit.ereignis(store.db,'notzugang' if keycloak_mode() else 'anmeldung',actor,self.device())
-                sid,s=self.new_session(actor);return self.send(200,{'csrf':s['csrf'],'user':actor},cookie=self.cookie(sid))
+                sid,s=self.new_session(actor,fp);return self.send(200,{'csrf':s['csrf'],'user':actor},cookie=self.cookie(sid))
             actor=s['actor'];result={'ok':True}
             rights=self.rights(store)
             if not rollen.allowed(rights,rollen.required('POST',path)): return self.verweigert(store,path)
@@ -830,10 +834,10 @@ class Handler(BaseHTTPRequestHandler):
                 THROTTLE.succeeded(keys)
                 if data.get('new')!=data.get('repeat'): raise ValueError('Die beiden neuen Passwörter stimmen nicht überein.')
                 if data.get('new')==data.get('current'): raise ValueError('Bitte ein anderes Passwort als bisher wählen.')
-                zugang.set_password(store.db,actor,data.get('new'),actor)
+                fp=zugang.set_password(store.db,actor,data.get('new'),actor,vorher=s['fp'])   # nur vom Stand dieser Sitzung aus
                 for k,v in list(SESSIONS.items()):
                     if v['actor']==actor and v is not s: SESSIONS.pop(k,None)
-                s['fp']=user_fingerprint(actor)   # eigene Sitzung bleibt gültig
+                s['fp']=fp   # eigene Sitzung bleibt gültig – geschriebener Stand, nicht neu gelesen
                 log(f'Passwort geändert: {actor}')
             elif path in ('/api/benutzer-abgleichen','/api/benutzer-startpasswort','/api/benutzer-app-zuruecksetzen') and not keycloak_mode():
                 return self.send(404,{'error':'Nur bei Anmeldung über Keycloak.'})
@@ -889,7 +893,7 @@ class Handler(BaseHTTPRequestHandler):
                 result.update(r)
             elif path in ('/api/benutzer-startpasswort','/api/benutzer-app-zuruecksetzen'):
                 # neues Startpasswort bzw. Authenticator-App entfernen; danach überall abmelden (Programm und Keycloak)
-                uid=rollen._id(data.get('id'));u=store.db.execute('SELECT name,keycloak_id FROM users WHERE id=?',(uid,)).fetchone()
+                uid=rollen._id(data.get('id'));u=store.db.execute('SELECT name,keycloak_id,password,sitzung_stand FROM users WHERE id=?',(uid,)).fetchone()
                 if not u: raise ValueError('Person nicht gefunden.')
                 if not u['keycloak_id']: raise ValueError('Die Person ist noch nicht mit Keycloak verbunden – bitte zuerst „Mit Keycloak abgleichen“.')
                 if path=='/api/benutzer-startpasswort':
@@ -897,7 +901,8 @@ class Handler(BaseHTTPRequestHandler):
                 else: KC_ADMIN.app_zuruecksetzen(u['keycloak_id'])
                 with store.db: rollen._audit(store.db,actor,'Startpasswort neu vergeben' if path.endswith('startpasswort') else 'Authenticator-App zurückgesetzt',{'benutzer':u['name']})
                 rollen.sitzungen_beenden(store.db,uid);kc_abmelden(store.db,u['name'])
-                if u['name']==actor: s['fp']=user_fingerprint(actor)   # die eigene, gerade bestätigte Sitzung bleibt
+                if u['name']==actor and s['fp']==zugang.fingerprint(u['password'],u['sitzung_stand']):   # die eigene, gerade bestätigte Sitzung bleibt
+                    s['fp']=zugang.fingerprint(u['password'],u['sitzung_stand']+1)   # gelesener Stand + 1 statt neu lesen: eine Änderung dazwischen beendet auch sie
             elif path=='/api/rolle': result['id']=rollen.save_role(store.db,data,actor)
             elif path=='/api/rolle-loeschen': rollen.delete_role(store.db,data.get('id') or 0,actor)
             elif path=='/api/settings': store.save_settings(data,actor)

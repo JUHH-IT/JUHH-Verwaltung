@@ -6,6 +6,7 @@ import io
 import json
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 import unittest.mock
@@ -281,6 +282,56 @@ class KeycloakAppTests(unittest.TestCase):
         neu = passwort('success')
         self.assertIsNone(self.get(alt, '/api/status')[1]['user'])
         self.assertEqual(self.get(neu, '/api/status')[1]['user'], 'anna.test')        # die eigene, neue Sitzung bleibt
+
+    def test_rueckkehr_waehrend_ueberall_abmelden_ohne_sitzung(self):
+        """Eine Rückkehr, die vor „überall abmelden“ begonnen hat, ergibt keine gültige Sitzung."""
+        self.anlegen('anna.test', 'Landesvorsitzender', totp_pflicht=True)
+        kid, uid = self.kid('anna.test'), self.uid('anna.test')
+        self.fake.users[kid]['credentials'].append({'id': uuid.uuid4().hex, 'type': 'otp'})
+        verteilen, erreicht, weiter, ergebnis = self.fake.verteilen, threading.Event(), threading.Event(), []
+
+        def angehalten(h, methode):   # Antwort auf hat_app bleibt unterwegs (Code schon eingelöst)
+            if methode == 'GET' and h.path.endswith(f'/users/{kid}/credentials') and not erreicht.is_set():
+                erreicht.set()
+                weiter.wait(10)
+            return verteilen(h, methode)
+        self.fake.verteilen = angehalten
+        location, vid, _ = self.starten()
+        t = threading.Thread(target=lambda: ergebnis.append(self.zurueck(location, vid, sub=kid)))
+        t.start()
+        self.assertTrue(erreicht.wait(10))
+        self.assertEqual(self.post(self.chefin, '/api/benutzer-startpasswort', {'id': uid})[0], 200)
+        weiter.set()
+        t.join(10)
+        status, ziel, jar, _ = ergebnis[0]
+        self.assertEqual((status, ziel), (302, '/'))
+        self.assertIsNone(self.get({'cookie': jar['__Host-ju_session']}, '/api/status')[1]['user'])
+        self.assertEqual(self.get({'cookie': jar['__Host-ju_session']}, '/api/data?year=2026')[0], 401)
+        # Vorgang vor dem Abmelden begonnen, Rückkehr danach: abgelehnt
+        location, vid, _ = self.starten()
+        self.assertEqual(self.post(self.chefin, '/api/benutzer-app-zuruecksetzen', {'id': uid})[0], 200)
+        self.fake.users[kid]['credentials'].append({'id': uuid.uuid4().hex, 'type': 'otp'})
+        self.assertEqual(self.zurueck(location, vid, sub=kid)[1], '/?anmeldung=kein-zugang')
+        self.assertEqual(self.ereignisse('anmeldung_fehl')[-1], {'person': 'anna.test', 'detail': '{"keycloak": "beendet"}'})
+        location, vid, _ = self.starten()                                              # neuer Vorgang danach: wieder möglich
+        self.assertEqual(self.zurueck(location, vid, sub=kid)[1], '/')
+
+    def test_eigenes_startpasswort_haelt_kein_abmelden_dazwischen_auf(self):
+        """Wird die Person während ihres eigenen Startpasswort-Wechsels anderswo überall abgemeldet, endet auch die eigene Sitzung."""
+        self.db("UPDATE users SET keycloak_id=? WHERE name='Chefin'", 'chefin-kc')
+        self.fake.users['chefin-kc'] = {'id': 'chefin-kc', 'username': 'chefin', 'requiredActions': [], 'credentials': []}
+        setzen = app.KC_ADMIN.startpasswort_setzen
+
+        def dazwischen(*args):
+            store = Store(app.DB)
+            try:
+                rollen.sitzungen_beenden(store.db, self.uid('Chefin'))
+            finally:
+                store.db.close()
+            return setzen(*args)
+        with unittest.mock.patch.object(app.KC_ADMIN, 'startpasswort_setzen', dazwischen):
+            self.assertEqual(self.post(self.chefin, '/api/benutzer-startpasswort', {'id': self.uid('Chefin')})[0], 200)
+        self.assertEqual(self.get(self.chefin, '/api/data?year=2026')[0], 401)
 
     def test_sitzung_beenden_meldet_auch_bei_keycloak_ab(self):
         self.anlegen('anna.test')

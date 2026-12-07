@@ -56,7 +56,7 @@ GILT = "(active=1 AND (gueltig_bis IS NULL OR gueltig_bis>=date('now','localtime
 USER_COLUMNS = (('active', 'INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))'), ('vorname', 'TEXT'), ('nachname', 'TEXT'), ('email', 'TEXT'),
                 ('telefon', 'TEXT'), ('funktion', 'TEXT'), ('kreisverband', 'TEXT'), ('gueltig_bis', 'TEXT'),
                 ('totp_pflicht', 'INTEGER NOT NULL DEFAULT 1 CHECK(totp_pflicht IN (0,1))'), ('keycloak_id', 'TEXT'),
-                ('sitzung_stand', 'INTEGER NOT NULL DEFAULT 0'))
+                ('sitzung_stand', 'INTEGER NOT NULL DEFAULT 0'), ('sitzung_beendet_am', 'REAL NOT NULL DEFAULT 0'))
 USERNAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{1,39}')   # Benutzername neuer Personen (bestehende Namen bleiben gültig)
 PHONE = re.compile(r'[+0-9 /()-]{1,30}')
 FIELDS = ('vorname', 'nachname', 'email', 'telefon', 'funktion', 'kreisverband', 'gueltig_bis')   # Angaben zur Person (Oberfläche, Protokoll)
@@ -386,9 +386,10 @@ def _person(db, data):
 
 
 def sitzungen_beenden(db, user_id):
-    """Alle Sitzungen einer Person beenden (auch ohne lokales Passwort): `app.user_fingerprint` enthält `sitzung_stand`."""
+    """Alle Sitzungen einer Person beenden (auch ohne lokales Passwort): `app.user_fingerprint` enthält `sitzung_stand`.
+    `sitzung_beendet_am` (Sekunden seit 1970) lässt `app.keycloak_rueckkehr` Anmeldungen ablehnen, die vorher begonnen haben."""
     inside = db.in_transaction
-    db.execute('UPDATE users SET sitzung_stand=sitzung_stand+1 WHERE id=?', (_id(user_id),))
+    db.execute('UPDATE users SET sitzung_stand=sitzung_stand+1,sitzung_beendet_am=? WHERE id=?', (datetime.now().timestamp(), _id(user_id)))
     if not inside:
         db.commit()
 
