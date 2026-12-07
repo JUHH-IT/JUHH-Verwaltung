@@ -813,7 +813,9 @@ def _never_calculated(raw):
             for name in z.namelist():
                 if not re.fullmatch(r'xl/worksheets/sheet\d+\.xml', name):
                     continue
-                for attrs, value in re.findall(rb'<c\b([^>]*)>\s*<f\b[^>]*(?:/>|>.*?</f>)\s*(?:<v>(.*?)</v>)?', z.read(name), re.S):
+                # [^<>]* statt .*?: jeder Versuch endet am nächsten Tag (linear); die Größe begrenzt vorher tabellen.xlsx
+                for m in re.finditer(rb'<c\b([^<>]*)>\s*<f\b[^<>]*(?:/>|>[^<]*</f>)\s*(?:<v>([^<]*)</v>)?', z.read(name)):
+                    attrs, value = m.groups()
                     found = True
                     if value or re.search(rb'\bt="(?:str|e|b|s)"', attrs):
                         computed = True
