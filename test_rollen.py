@@ -454,6 +454,28 @@ class RollenHttpTests(unittest.TestCase):
             s['fp'] = None
         self.assertEqual(self.get(self.chefin, '/api/data?year=2026')[0], 401)
 
+    def rolle(self, name, rights):
+        status, body = self.post(self.chefin, '/api/rolle', {'name': name, 'rights': rights})
+        self.assertEqual(status, 200, body)
+        self.roles[name] = body['id']
+
+    def test_verband_only_sees_budgets_without_member_payments(self):
+        """Beitragseingänge je Mitglied (Name, Nummer, Betrag) gehören zur Buchhaltung – „Verband“ sieht Budget und Kennzahlen."""
+        store = Store(app.DB)
+        try:
+            mid, kv = store.db.execute('SELECT id,kv FROM members LIMIT 1').fetchone()
+            store.book(1, [{'amount': '48,00', 'account': '8100', 'members': [{'member_id': mid}]}], 'Chefin', confirm_no_bill=True)
+        finally:
+            store.db.close()
+        url = f'/api/kv-detail?kv={kv}&year=2026'
+        status, full = self.get(self.chefin, url)
+        self.assertEqual((status, [p['name'] for p in full['payments']]), (200, ['Erika Muster']))
+        self.rolle('Nur Verband', {'verband': 'lesen'})
+        status, d = self.get(self.person('Verband-Person', 'Nur Verband'), url)
+        self.assertEqual((status, d['payments']), (200, []))                                     # gleiche Form, kein Inhalt
+        self.assertEqual({k: v for k, v in d.items() if k != 'payments'}, {k: v for k, v in full.items() if k != 'payments'})
+        self.assertNotIn('Erika', json.dumps(d))
+
     def test_last_admin_is_protected_over_http(self):
         status, overview = self.get(self.chefin, '/api/benutzer')
         me = next(u for u in overview['users'] if u['name'] == 'Chefin')

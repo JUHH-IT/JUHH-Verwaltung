@@ -718,7 +718,10 @@ class Handler(BaseHTTPRequestHandler):
                     year=int(query['year'][0]);kv=query.get('kv',[''])[0] or None
                     if kv and kv not in dict(KVS): raise ValueError('Unbekannter Kreisverband.')
                     return self.send(200,mitgliederkonto.overview_csv(store,year,kv),'text/csv; charset=utf-8',attachment=f"Mitgliederkonten-{year}{'-'+kv if kv else ''}.csv")
-                if path=='/api/kv-detail': return self.send(200,kvbudget.detail(store,query['kv'][0],int(query['year'][0])))
+                if path=='/api/kv-detail':
+                    d=kvbudget.detail(store,query['kv'][0],int(query['year'][0]))
+                    if not rollen.can(rights,'buchhaltung'): d['payments']=[]   # Beitragseingänge je Mitglied gehören zur Buchhaltung (rollen.AREAS)
+                    return self.send(200,d)
                 if path=='/api/donations':
                     year=int(query['year'][0])
                     return self.send(200,{'donations':kvbudget.donations(store,year),'cash':kvbudget.cash_list(store),'closings':kvbudget.closings(store),'closing_due':kvbudget.closing_due(store)})
