@@ -20,9 +20,11 @@ Lastschriftdatei hat eine Spalte „Zahler“ (das Mitglied), die in der XML feh
 zusätzlich eingelesen werden (`add_payers`, nur Text über pypdf). Bestätigte Zuordnungen werden je Mandatsreferenz gemerkt
 (`sepa_mandates`); dieselbe Referenz in einer späteren Datei gilt dann als sicher.
 """
+import bisect
 import hashlib
 import io
 import re
+import time
 import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
@@ -39,7 +41,8 @@ MAX_CENTS = 99_999_999_999     # wie formate (höchstens 999 Mio. €)
 MAX_PDF = 5_000_000            # Begleitzettel
 MAX_PDF_PAGES = 300
 MAX_PDF_STREAM = 1_000_000     # entpackter Inhalt je Datenstrom (pypdf-Standard 75 MB; echte Seite einige 10 KB)
-MAX_PDF_SECONDS = 15           # Lesezeit des Begleitzettels insgesamt (je Seite höchstens etwa 3 s)
+MAX_PDF_SECONDS = 15           # Lesezeit des Begleitzettels insgesamt, mit Abgleich (je Seite höchstens etwa 3 s)
+MAX_PDF_LINE = 200             # Textstücke einer Zeile des Begleitzettels (echte Zeile etwa 10); mehr = keine Tabellenzeile
 BEFORE, AFTER = 3, 10          # Tage um das Datum der Datei, in denen die Sammelbuchung im Kontoauszug stehen darf
 
 
@@ -477,11 +480,10 @@ def preview(store, raw, filename):
 _PAYER = re.compile(r'^[^\d,;]{2,80}, [^\d,;]{2,80}$')      # „Nachname, Vorname“ wie in der Spalte „Zahler“
 
 
-def _pdf_pieces(raw):
+def _pdf_pieces(raw, deadline):
     """Textstücke des Begleitzettels mit Position je Seite: [[(x, y, text)]]. Grenzen gegen präparierte PDFs: Größe, Seiten, entpackter
-    Inhalt je Datenstrom, gesamte Lesezeit; ein Inhalt, den mehrere Seiten teilen, wird nur einmal gelesen."""
+    Inhalt je Datenstrom, Lesezeit bis deadline (time.monotonic); ein Inhalt, den mehrere Seiten teilen, wird nur einmal gelesen."""
     import logging
-    import time
     import pypdf
     logging.getLogger('pypdf').setLevel(logging.ERROR)   # Warnungen zu kleinen Formfehlern nicht ins Protokoll
     if b'%PDF-' not in raw[:1024]:
@@ -491,7 +493,6 @@ def _pdf_pieces(raw):
     limits = dict(zlib_maximum_output_length=MAX_PDF_STREAM, lzw_maximum_output_length=MAX_PDF_STREAM, run_length_maximum_output_length=MAX_PDF_STREAM,
                   maximum_declared_stream_length=MAX_PDF, array_based_stream_maximum_output_length=MAX_PDF_STREAM,
                   brotli_maximum_output_length=MAX_PDF_STREAM, jbig2_maximum_output_length=MAX_PDF_STREAM)
-    deadline = time.monotonic() + MAX_PDF_SECONDS
     pages, seen = [], set()
     try:
         with pypdf.apply_configuration(**limits):
@@ -544,18 +545,26 @@ def payers_in_pdf(raw, items):
     Namen oft in mehrere Stücke oder kleben sie an die Nachbarspalte. Leere Zahler-Zellen bleiben leer, Kontoinhaber (links davon) zählt nie."""
     by_e2e = {i['e2e']: i for i in items if i['e2e']}
     found, column = {}, None
-    for pieces in _pdf_pieces(raw):
+    deadline = time.monotonic() + MAX_PDF_SECONDS                # Lesen und Abgleich zusammen
+    for pieces in _pdf_pieces(raw, deadline):
         head = next(((x, y) for x, y, t in pieces if t == 'Zahler'), None)
         if head is not None:
             right = [x for x, y, t in pieces if abs(y - head[1]) < 3 and x > head[0] + 1]
             column = (head[0] - 3, min(right) - 1 if right else 10_000)
         if column is None:
             continue
+        rows = sorted(pieces, key=lambda p: p[1])                 # nach Höhe: Stücke einer Zeile liegen beieinander (bisect statt alle)
+        heights = [p[1] for p in rows]
         for _x, y, t in pieces:
             item = by_e2e.get(t)
             if not item or item['e2e'] in found:
                 continue
-            line = sorted((x2, t2) for x2, y2, t2 in pieces if abs(y2 - y) <= 1.5)
+            if time.monotonic() > deadline:
+                raise ValueError('Begleitzettel: Lesen dauert zu lange – Datei prüfen.')
+            lo, hi = bisect.bisect_left(heights, y - 2), bisect.bisect_right(heights, y + 2)
+            if hi - lo > MAX_PDF_LINE:                            # keine Tabellenzeile: Aufwand je Stück begrenzt
+                continue
+            line = sorted((x2, t2) for x2, y2, t2 in rows[lo:hi] if abs(y2 - y) <= 1.5)
             if item['mandate'] and item['mandate'] not in ' '.join(t2 for _x2, t2 in line):
                 continue
             stop = {v for v in (item.get('bic'), item.get('iban'), (item.get('mandate') or '').upper()) if v}
