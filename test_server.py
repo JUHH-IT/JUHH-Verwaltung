@@ -3,6 +3,7 @@ import os
 import io
 import json
 import re
+import socket
 import sqlite3
 import stat
 import subprocess
@@ -159,6 +160,92 @@ class ServerHttpTests(unittest.TestCase):
         cookie = headers.get('Set-Cookie', '')
         sid = cookie.split(';')[0].split('=', 1)[1] if status == 200 else None
         return status, body, sid, cookie
+
+    def lokaler_server(self):
+        server = app.LocalServer(('127.0.0.1', 0), app.Handler)   # wie im Betrieb: begrenzte Plätze
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return server
+
+    @staticmethod
+    def geschlossen(sock):
+        """Hat der Server die Verbindung beendet (statt sie offen zu halten)?"""
+        try:
+            return sock.recv(1) == b''
+        except ConnectionResetError:
+            return True
+        except socket.timeout:
+            return False
+
+    def test_langsame_verbindungen_belegen_keine_plaetze(self):
+        # Befund global-connection-slots-without-request-deadline: Kopf und Inhalt haben eine feste Frist (nicht 30 s je Byte),
+        # sonst halten 48 halbe oder tröpfelnde Anfragen alle Plätze und niemand bekommt eine Antwort
+        with unittest.mock.patch.object(app.Handler, 'frist_kopf', 1, create=True):
+            port = self.lokaler_server().server_port
+            offen = []
+            self.addCleanup(lambda: [s.close() for s in offen])
+            for _ in range(app.LocalServer.MAX_CONNECTIONS - 1):
+                offen.append(socket.create_connection(('127.0.0.1', port)))
+                offen[-1].sendall(b'GET /api/status HTTP/1.0\r\n')                  # Kopf nie fertig
+            tropf = socket.create_connection(('127.0.0.1', port))
+            offen.append(tropf)
+            tropf.settimeout(0.2)
+            start, zu = time.monotonic(), False
+            while not zu and time.monotonic() - start < 15:
+                try:
+                    tropf.sendall(b'X')                                                    # alle 0,2 s ein Byte
+                except OSError:
+                    zu = True
+                zu = zu or self.geschlossen(tropf)
+            self.assertTrue(zu)                                                            # ohne Frist: offen, solange Bytes kommen
+            self.assertLess(time.monotonic() - start, 10)
+            with urllib.request.urlopen(f'http://127.0.0.1:{port}/api/status', timeout=10) as r:
+                self.assertEqual(r.status, 200)                                            # die Plätze sind wieder frei
+            login = socket.create_connection(('127.0.0.1', port))
+            offen.append(login)
+            login.sendall(f'POST /api/login HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\n'
+                          'Content-Type: application/json\r\nContent-Length: 200\r\n\r\n{'.encode())
+            login.settimeout(0.2)
+            start, antwort = time.monotonic(), b''
+            while time.monotonic() - start < 15:   # Inhalt tröpfelt: Antwort nach der Frist (1 s + 200 B / Mindestrate), nicht erst nach 40 s
+                try:
+                    login.sendall(b' ')
+                    teil = login.recv(4096)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                if not teil:
+                    break
+                antwort += teil
+            self.assertTrue(antwort.startswith(b'HTTP/1.0 400'), antwort[:40])
+            self.assertLess(time.monotonic() - start, 10)
+
+    def test_je_gegenstelle_nur_ein_teil_der_plaetze(self):
+        # eine Gegenstelle (außer lokal, also hinter Tailscale Serve) belegt höchstens JE_ADRESSE der MAX_CONNECTIONS Plätze
+        if hasattr(app.LocalServer, 'gegenstelle'):
+            self.assertEqual([app.LocalServer.gegenstelle((a, 1)) for a in ('127.0.0.1', '::1', '::ffff:127.0.0.1', '100.64.0.7', '::ffff:100.64.0.7')],
+                             [None, None, None, '100.64.0.7', '100.64.0.7'])
+        tailnet = staticmethod(lambda a: None if a[0] == '127.0.0.1' else '100.64.0.7')   # 127.0.0.2 steht für ein Gerät im Tailnet
+        with unittest.mock.patch.object(app.LocalServer, 'gegenstelle', tailnet, create=True):
+            port = self.lokaler_server().server_port
+            fremd = []
+            self.addCleanup(lambda: [s.close() for s in fremd])
+            for _ in range(getattr(app.LocalServer, 'JE_ADRESSE', 8) + 1):
+                s = socket.socket()
+                fremd.append(s)
+                s.settimeout(2)
+                try:
+                    s.bind(('127.0.0.2', 0))
+                except OSError:
+                    self.skipTest('127.0.0.2 ist hier keine Adresse des Rechners')
+                s.connect(('127.0.0.1', port))
+            self.assertTrue(self.geschlossen(fremd[-1]))                               # die neunte wird sofort geschlossen
+            fremd[0].settimeout(0.3)
+            self.assertFalse(self.geschlossen(fremd[0]))                               # die ersten acht bleiben bis zur Frist
+            with urllib.request.urlopen(f'http://127.0.0.1:{port}/api/status', timeout=10) as r:
+                self.assertEqual(r.status, 200)                                        # andere bekommen weiter Antwort
 
     def test_status_and_unconfigured(self):
         app.DB.unlink(missing_ok=True)

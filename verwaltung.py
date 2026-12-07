@@ -308,7 +308,7 @@ def cmd_sicherung(args):
     db = data / 'finanzen.sqlite3'
     if not db.exists():
         raise SystemExit(f'Keine Datenbank gefunden: {db}')
-    target = sicherung.named_backup(db, backups / 'Manuell', 'sicherung')
+    target = sicherung.named_backup(db, backups / 'Manuell', 'sicherung', keep=None)   # von Hand: nie automatisch löschen
     check = sqlite3.connect(target)
     try:
         ok = check.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'

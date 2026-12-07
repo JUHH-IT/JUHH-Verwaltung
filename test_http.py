@@ -334,6 +334,90 @@ class HttpTests(unittest.TestCase):
         request('/api/logout',{},csrf)
         with self.assertRaises(urllib.error.HTTPError) as cm:request('/api/data')
         self.assertEqual(cm.exception.code,401)
+    def test_importvorschauen_begrenzt(self):
+        # Importvorschauen im Arbeitsspeicher: höchstens PREVIEWS_PER_ACTOR je Person und PREVIEWS_MAX insgesamt, Abgelaufenes fällt bei
+        # jedem Einfügen, Abmelden der letzten Sitzung räumt die eigenen auf – egal welcher der neun Vorschau-Wege sie anlegt
+        import base64
+        jar=http.cookiejar.CookieJar();client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        def request(path,data=None,csrf=None):
+            headers={'Origin':self.url,**({'Content-Type':'application/json'} if data is not None else {}),**({'X-CSRF-Token':csrf} if csrf else {})}
+            return client.open(urllib.request.Request(self.url+path,json.dumps(data).encode() if data is not None else None,headers))
+        app.PREVIEWS.clear();app.SESSIONS.clear()
+        csrf=anmelden(request)
+        datei={'filename':'vorschau.csv','content':base64.b64encode('Datum;Betrag;Name;Verwendungszweck\n02.11.2026;-1,00;Erfundener Lieferant;Vorschau\n'.encode()).decode()}
+        mine=lambda: sorted(k for k,v in app.PREVIEWS.items() if v['actor']==NAME)
+        tokens=[json.load(request('/api/preview-bank',datei,csrf))['token'] for _ in range(5)]
+        self.assertEqual(mine(),sorted(tokens[-app.PREVIEWS_PER_ACTOR:]))           # die neueste verdrängt die älteste eigene
+        for v in app.PREVIEWS.values(): v['created']-=3600
+        last=json.load(request('/api/preview-bank',datei,csrf))['token']
+        self.assertEqual(mine(),[last])                                               # Abgelaufenes fällt beim Einfügen
+        try:
+            for i in range(app.PREVIEWS_MAX-1): app.keep_preview(f'Erfundene Person {i}',kind='bank',preview={},raw=b'')
+            with self.assertRaises(urllib.error.HTTPError) as cm: request('/api/preview-bank',datei,csrf)
+            self.assertEqual(cm.exception.code,400)                                   # insgesamt voll: ablehnen statt fremde verdrängen
+            self.assertEqual(len(app.PREVIEWS),app.PREVIEWS_MAX)
+            request('/api/logout',{},csrf)
+            self.assertEqual((mine(),len(app.PREVIEWS)),([],app.PREVIEWS_MAX-1))       # nur die eigenen gehen mit der Abmeldung
+        finally: app.PREVIEWS.clear()
+    def test_sicherung_vor_aenderung_nur_wenn_sich_etwas_aendert(self):
+        # Sicherungen „Vor Änderungen“ rotieren je Anlass (sicherung.named_backup) – deshalb legen Anfragen, die nichts ändern, keine an:
+        # leere oder unpassende Auswahl wird vor der Sicherung abgewiesen (Vorschau bleibt), die Vorschau wird vor der Sicherung
+        # verbraucht, und eine Sicherung zu einer Änderung, die nichts geschrieben hat, wird wieder gelöscht
+        import base64
+        jar=http.cookiejar.CookieJar();client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        def request(path,data=None,csrf=None):
+            headers={'Origin':self.url,**({'Content-Type':'application/json'} if data is not None else {}),**({'X-CSRF-Token':csrf} if csrf else {})}
+            return client.open(urllib.request.Request(self.url+path,json.dumps(data).encode() if data is not None else None,headers))
+        def fehler(path,data):
+            with self.assertRaises(urllib.error.HTTPError) as cm: request(path,data,csrf)
+            self.assertEqual(cm.exception.code,400);return json.load(cm.exception)['error']
+        folder=app.backups_dir()/'Vor Änderungen'
+        anzahl=lambda label: len(list(folder.glob(label+'-*.sqlite3')))
+        csrf=anmelden(request);y=date.today().year
+        request('/api/rpj-jahr',{'year':y,'contingent':'5000','notice_on':f'{y}-01-15'},csrf)
+        raw=f'Jahr;Nr.;Veranstaltung;Quartal;a) Raummiete;i) Teilnahmebeiträge\n{y};9;Sicherungsprobe;Q3;400;\n'.encode()
+        prev=json.load(request('/api/rpj-import-vorschau',{'filename':'rpj.csv','content':base64.b64encode(raw).decode()},csrf))
+        vorher=anzahl('vor-rpj-import')
+        for sel in ([],[99],[True],['2'],None):
+            self.assertEqual(fehler('/api/rpj-import',{'token':prev['token'],'selected':sel}),'Keine neuen oder geänderten Projekte ausgewählt.')
+        self.assertEqual(anzahl('vor-rpj-import'),vorher)                      # abgewiesen vor der Sicherung
+        self.assertIn(prev['token'],app.PREVIEWS)                              # die Vorschau bleibt für die richtige Auswahl
+        fehler('/api/rpj-import',{'token':prev['token'],'selected':[2,'x']})   # rpj.apply_import lehnt ab, bevor es schreibt
+        self.assertEqual(anzahl('vor-rpj-import'),vorher)                      # Sicherung wieder gelöscht
+        self.assertNotIn(prev['token'],app.PREVIEWS)                           # Vorschau verbraucht: höchstens eine Sicherung je Vorschau
+        prev=json.load(request('/api/rpj-import-vorschau',{'filename':'rpj.csv','content':base64.b64encode(raw).decode()},csrf))
+        done=json.load(request('/api/rpj-import',{'token':prev['token'],'selected':[2]},csrf))
+        self.assertEqual((done['new'],anzahl('vor-rpj-import')),(1,vorher+1));self.assertTrue((folder/done['backup']).exists())
+        vorher=anzahl('vor-ov-abgleich')
+        for _ in range(2):   # unbekanntes Mitglied: übersprungen, nichts geändert
+            r=json.load(request('/api/ov-abgleich',{'aendern':[{'id':999999,'ov':1,'ov_alt':None,'kv_alt':'x'}],'fest':[]},csrf))
+            self.assertEqual((r['geaendert'],r['fest'],r['backup']),(0,0,None))
+        self.assertEqual(anzahl('vor-ov-abgleich'),vorher)
+    def test_original_nur_bei_erfolgreichem_import(self):
+        # Daten/Importe hält nur Originale mit Eintrag in imports: ein gescheiterter Kontoauszug- oder Masterdatei-Import lässt keine Datei zurück
+        import base64, test_uebernahme
+        jar=http.cookiejar.CookieJar();client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        def request(path,data=None,csrf=None):
+            headers={'Origin':self.url,**({'Content-Type':'application/json'} if data is not None else {}),**({'X-CSRF-Token':csrf} if csrf else {})}
+            return client.open(urllib.request.Request(self.url+path,json.dumps(data).encode() if data is not None else None,headers))
+        csrf=anmelden(request)
+        importe=lambda: set(f.name for f in (app.DATA/'Importe').iterdir())
+        sicherungen=lambda: len(list((app.backups_dir()/'Vor Änderungen').glob('vor-excel-uebernahme-*')))
+        vorher=importe()
+        raw='Datum;Betrag;Name;Verwendungszweck\n03.11.2026;-2,00;Erfundener Händler;Original-Probe\nkein Datum;x;Erfunden;\n'.encode()
+        pv=json.load(request('/api/preview-bank',{'filename':'original.csv','content':base64.b64encode(raw).decode()},csrf))
+        bad=[r['row_no'] for r in pv['rows'] if r['error']];self.assertTrue(bad)
+        for sel in ([],bad):
+            with self.assertRaises(urllib.error.HTTPError) as cm: request('/api/import-bank',{'token':pv['token'],'selected':sel},csrf)
+            self.assertEqual(cm.exception.code,400)
+        self.assertEqual(importe(),vorher)                                            # gescheitert: kein Original
+        master=json.load(request('/api/preview-master',{'filename':'master.xlsx','content':base64.b64encode(test_uebernahme.master_xlsx()).decode()},csrf))
+        request('/api/import-bank',{'token':pv['token'],'selected':[2]},csrf)        # danach ändern sich die Bankumsätze
+        neu=importe()-vorher;self.assertEqual([n[-4:] for n in neu],['.csv'])        # gelungen: genau ein Original
+        zahl=sicherungen()
+        with self.assertRaises(urllib.error.HTTPError) as cm: request('/api/import-master',{'token':master['token']},csrf)
+        self.assertIn('Bankumsätze geändert',json.load(cm.exception)['error'])
+        self.assertEqual((importe()-vorher,sicherungen()),(neu,zahl))                # keine .xlsx ohne Übernahme, keine Sicherung ohne Änderung
     def test_rpj_endpoints(self):
         # 0.26: RPJ-Mittel – Jahr, Projekt, Mittelabruf, Import mit Vorschau-Schlüssel, PDF/CSV, Zuordnung; ohne Sitzung gesperrt
         import base64

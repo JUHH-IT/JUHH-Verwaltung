@@ -193,27 +193,70 @@ def static_file(path):
     if STATIC.resolve() not in target.parents or target.suffix not in STATIC_TYPES or not target.is_file(): return None
     return target
 
-def keep_original(preview,raw):
-    (DATA/'Importe').mkdir(exist_ok=True)
-    suffix=Path(preview['filename']).suffix.lower()
-    (DATA/'Importe'/(preview['hash']+(suffix if suffix in IMPORT_SUFFIXES else '.csv'))).write_bytes(raw)
+IMPORT_LOCK=threading.Lock()   # Original und Import zusammen: ein gescheiterter Versuch löscht nie das Original eines parallelen Imports
+
+def keep_original(store,p,run):
+    """Import `run()` mit dem Original in Daten/Importe; scheitert er, bleibt keine Datei ohne Eintrag in imports zurück."""
+    with IMPORT_LOCK:
+        (DATA/'Importe').mkdir(exist_ok=True)
+        suffix=Path(p['preview']['filename']).suffix.lower()
+        target=DATA/'Importe'/(p['preview']['hash']+(suffix if suffix in IMPORT_SUFFIXES else '.csv'))
+        target.write_bytes(p['raw'])
+        try: return run()
+        except BaseException:
+            # zurückgerollt; ein Eintrag in imports gehört zu einer früheren, gültigen Übernahme derselben Datei
+            if not store.db.execute('SELECT 1 FROM imports WHERE hash=?',(p['preview']['hash'],)).fetchone(): target.unlink(missing_ok=True)
+            raise
+
+class Frist(io.RawIOBase):
+    """Lesen der Anfrage mit fester Frist `bis` (time.monotonic): die Zeitgrenze je Lesevorgang allein ließe eine Verbindung, die
+    alle paar Sekunden ein Byte schickt, beliebig lange einen der Plätze belegen. Außerhalb des Lesens gilt die Zeitgrenze `normal`."""
+    def __init__(self,raw,sock,bis):
+        self.raw,self.sock,self.bis,self.normal=raw,sock,bis,sock.gettimeout()
+    def readable(self): return True
+    def readinto(self,b):
+        rest=self.bis-time.monotonic()
+        if rest<=0: raise TimeoutError('Frist zum Lesen der Anfrage abgelaufen.')
+        self.sock.settimeout(rest if self.normal is None else min(rest,self.normal))
+        try: return self.raw.readinto(b)
+        finally: self.sock.settimeout(self.normal)
+    def close(self):
+        self.raw.close();super().close()
 
 class LocalServer(ThreadingHTTPServer):
     allow_reuse_address = True   # verhindert „Port belegt“ direkt nach dem Beenden (unter Linux sicher, anders als unter Windows)
     daemon_threads = True
     MAX_CONNECTIONS = 48   # gleichzeitige Verbindungen; weitere werden sofort geschlossen (Schutz vor Überlastung)
+    JE_ADRESSE = 8         # davon je Gegenstelle – außer lokal: hinter Tailscale Serve kommen alle von 127.0.0.1 (dort hilft die Frist in Handler)
     def __init__(self,*args,**kwargs):
         self.slots=threading.BoundedSemaphore(self.MAX_CONNECTIONS)
+        self.je_adresse={};self.zaehler=threading.Lock()
         super().__init__(*args,**kwargs)
+    @staticmethod
+    def gegenstelle(client_address):
+        """Schlüssel für die Plätze je Gegenstelle (vor den Kopfzeilen: schutz.aufrufer nur mit der Verbindung); None = lokal."""
+        ip=schutz.aufrufer(client_address[0])
+        return None if ip is None or ip.is_loopback else str(ip)
     def process_request(self,request,client_address):
-        if not self.slots.acquire(blocking=False):
+        peer=self.gegenstelle(client_address)
+        with self.zaehler:
+            frei=(peer is None or self.je_adresse.get(peer,0)<self.JE_ADRESSE) and self.slots.acquire(blocking=False)
+            if frei and peer: self.je_adresse[peer]=self.je_adresse.get(peer,0)+1
+        if not frei:
             self.shutdown_request(request);return
         try: super().process_request(request,client_address)
         except Exception:
-            self.slots.release();raise
+            self.freigeben(peer);raise
     def process_request_thread(self,request,client_address):
         try: super().process_request_thread(request,client_address)
-        finally: self.slots.release()
+        finally: self.freigeben(self.gegenstelle(client_address))
+    def freigeben(self,peer):
+        """Platz einer beendeten Verbindung zurückgeben (insgesamt und je Gegenstelle)."""
+        with self.zaehler:
+            self.slots.release()
+            if peer:
+                self.je_adresse[peer]-=1
+                if not self.je_adresse[peer]: del self.je_adresse[peer]
     def server_bind(self):
         if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -270,9 +313,48 @@ def mail_preview_page(cfg,inv):
     head=f'<div style="font:13px Helvetica,Arial,sans-serif;background:#fff;padding:12px 16px;border-bottom:1px solid #d5dde8"><table>{meta}</table></div>'
     return page.replace('<body style="margin:0;padding:0;background:#f4f6f9">','<body style="margin:0;padding:0;background:#f4f6f9">'+head,1)
 
+PREVIEWS_PER_ACTOR=3   # offene Importvorschauen je Person – eine neue verdrängt die älteste eigene
+PREVIEWS_MAX=12        # alle zusammen (eine Bankvorschau hält bis ~30 MB, weit unter MemoryMax=768M): darüber neue ablehnen statt fremde verdrängen
+PREVIEW_LOCK=threading.Lock()
+
 def prune_previews():
     for k,v in list(PREVIEWS.items()):
         if time.time()-v['created']>1800: PREVIEWS.pop(k,None)
+
+def keep_preview(actor,**entry):
+    """Einzige Stelle, die PREVIEWS füllt: erst Abgelaufenes entfernen, dann Obergrenze je Person und insgesamt; liefert den Schlüssel."""
+    with PREVIEW_LOCK:
+        prune_previews()
+        own=sorted((v['created'],k) for k,v in PREVIEWS.items() if v['actor']==actor)
+        for _,k in own[:max(0,len(own)-PREVIEWS_PER_ACTOR+1)]: PREVIEWS.pop(k,None)
+        if len(PREVIEWS)>=PREVIEWS_MAX: raise ValueError('Gerade sind zu viele Importvorschauen offen. Bitte in einigen Minuten erneut versuchen.')
+        token=secrets.token_urlsafe(20);PREVIEWS[token]={**entry,'actor':actor,'created':time.time()}
+        return token
+
+def drop_previews(actor):
+    """Offene Vorschauen einer Person verwerfen (beim Abmelden der letzten Sitzung)."""
+    with PREVIEW_LOCK:
+        for k,v in list(PREVIEWS.items()):
+            if v['actor']==actor: PREVIEWS.pop(k,None)
+
+def auswahl_pruefen(rows,selected,feld,erlaubt,meldung):
+    """Vor der Sicherung: die Auswahl trifft mindestens eine übernehmbare Zeile der Vorschau – sonst Fehler, keine Sicherung, die Vorschau bleibt."""
+    chosen={n for n in selected if type(n) is int} if isinstance(selected,list) else set()
+    if not any(r['row_no'] in chosen and r.get(feld) in erlaubt for r in rows): raise ValueError(meldung)
+
+def vor_aenderung(store,label,aendern,token=None,nichts=None):
+    """Sicherung unter „Vor Änderungen“, dann `aendern()`; liefert (Sicherung oder None, Ergebnis). `token`: die Vorschau wird vorher
+    verbraucht – höchstens eine Sicherung je Vorschau. Scheitert die Änderung, bevor sie etwas geschrieben hat, oder meldet
+    `nichts(ergebnis)`, dass nichts geändert wurde, wird die Sicherung wieder gelöscht: sie verdrängte sonst mit der Rotation
+    (sicherung.named_backup) einen echten Stand."""
+    if token is not None and PREVIEWS.pop(str(token),None) is None: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
+    saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen',label);vorher=store.db.total_changes
+    try: result=aendern()
+    except BaseException:
+        if store.db.total_changes==vorher: saved.unlink(missing_ok=True)   # nichts geschrieben: die Datenbank ist unverändert
+        raise
+    if nichts and nichts(result): saved.unlink(missing_ok=True);return None,result
+    return saved,result
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
@@ -303,6 +385,12 @@ class Handler(BaseHTTPRequestHandler):
         if inline: self.send_header('Content-Disposition',f'inline; filename="{inline}"')
         self.end_headers()
     timeout=30    # Sekunden je Lese-/Schreibvorgang: hängende Verbindungen belegen keinen Thread auf Dauer
+    frist_kopf=10          # Sekunden für Anfragezeile und Kopfzeilen zusammen (vor jeder Anmeldung) – feste Frist, siehe Frist
+    mindestrate=20_000     # Bytes je Sekunde für den Inhalt: 15 MB dürfen rund 13 Minuten brauchen (langsame Uploads über Tailscale)
+    def setup(self):
+        super().setup()   # eine Anfrage je Verbindung (HTTP/1.0): die Frist beginnt mit der Verbindung
+        self.frist=Frist(self.rfile.detach(),self.connection,time.monotonic()+self.frist_kopf)
+        self.rfile=io.BufferedReader(self.frist)
     server_version='JU-Finanzen';sys_version=''   # keine Python-Version im Kopf der Antworten
     def valid_host(self): return (self.headers.get('Host') or '').lower() in allowed_hosts(self.server.server_port)
     def via_https(self):
@@ -796,6 +884,7 @@ class Handler(BaseHTTPRequestHandler):
         if not 0<=size<=limit:
             self.close_connection=True
             return self.send(413 if size>limit else 400,{'error':'Datei zu groß (maximal 10 MB Rohdaten).' if size>limit and path in UPLOAD_PATHS else 'Ungültige Anfragedaten.'})
+        self.frist.bis=time.monotonic()+self.frist_kopf+size/self.mindestrate   # Inhalt mit Mindestrate statt nur Zeitgrenze je Lesevorgang
         try: data=json.loads(self.rfile.read(size))
         except Exception: return self.send(400,{'error':'Ungültige Anfragedaten.'})
         if not isinstance(data,dict): return self.send(400,{'error':'Ungültige Anfragedaten.'})
@@ -827,6 +916,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/logout':
                 for k,v in list(SESSIONS.items()):
                     if v is s: del SESSIONS[k]
+                if not any(v['actor']==actor for v in SESSIONS.values()): drop_previews(actor)   # offene Importvorschauen nicht im Speicher halten
                 kc_abmelden(store.db,actor)   # auch bei Keycloak abmelden (Keycloak-Betrieb)
                 return self.send(200,result,cookie=self.cookie())
             elif path=='/api/password':
@@ -928,57 +1018,59 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/ov-gebiet': result={'stadtteile':__import__('ovabgleich').gebiet_speichern(store,DATA,data.get('id'),data.get('stadtteile'),actor)}
             elif path=='/api/ov-abgleich':   # ausgewählte Vorschläge übernehmen – vorher sichern (viele Mitglieder auf einmal)
                 __import__('ovabgleich').auswahl(data.get('aendern',[]),data.get('fest',[]))   # ungültige oder leere Auswahl: keine Sicherung
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-ov-abgleich')
-                result={**__import__('ovabgleich').uebernehmen(store,DATA,data.get('aendern',[]),data.get('fest',[]),actor),'backup':saved.name}
+                saved,res=vor_aenderung(store,'vor-ov-abgleich',lambda: __import__('ovabgleich').uebernehmen(store,DATA,data.get('aendern',[]),data.get('fest',[]),actor),
+                                        nichts=lambda r: not (r['geaendert'] or r['fest']))   # alles übersprungen: keine Sicherung behalten
+                result={**res,'backup':saved.name if saved else None}
             elif path=='/api/mitglieder-liste':   # Auswahl als CSV, Etiketten oder Anschreiben (mitgliederlisten.py, 0.43) – enthält Kontaktdaten
                 body,kind,name=__import__('mitgliederlisten').datei(store,data,actor);return self.send(200,body,kind,attachment=name)
             elif path=='/api/members-preview':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
                 # Kennwort einer geschützten Excel-Datei: nur zum Entschlüsseln im Arbeitsspeicher, nie gespeichert oder protokolliert
-                preview=mitglieder.preview(store,raw,Path(data['filename']).name,data.get('password') or None);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'members','actor':actor,'created':time.time(),'preview':preview}
+                preview=mitglieder.preview(store,raw,Path(data['filename']).name,data.get('password') or None)
+                token=keep_preview(actor,kind='members',preview=preview)
                 result={'token':token,'filename':preview['filename'],'columns':preview['columns'],'counts':preview['counts'],'guests':preview['guests'],'missing':preview['missing'],
                         'new_ovs':preview['new_ovs'],
                         'rows':[{k:r.get(k) for k in ('row_no','action','error','warning','changes','name','number','kv','ov')}|{k:(r.get('values') or {}).get(k) for k in ('city','guest','dues_free','dues')} for r in preview['rows']]}
             elif path=='/api/members-import':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='members' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-mitgliederimport')
-                result={**mitglieder.apply(store,p['preview'],data.get('selected') or [],actor),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                auswahl_pruefen(p['preview']['rows'],data.get('selected'),'action',('new','update'),'Keine Zeilen ausgewählt.')
+                saved,res=vor_aenderung(store,'vor-mitgliederimport',lambda: mitglieder.apply(store,p['preview'],data.get('selected') or [],actor),data['token'])
+                result={**res,'backup':saved.name}
             elif path=='/api/austritte-vorschau':   # Austritte aus einer Datei abgleichen (austritte.py, 0.61): nur Vorschau, nichts gespeichert
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=__import__('austritte').vorschau(store,raw,Path(data['filename']).name,data.get('password') or None);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'austritte','actor':actor,'created':time.time(),'preview':preview}
+                preview=__import__('austritte').vorschau(store,raw,Path(data['filename']).name,data.get('password') or None)
+                token=keep_preview(actor,kind='austritte',preview=preview)
                 result={**preview,'token':token,'rows':[{k:v for k,v in r.items() if k!='kontostand'} for r in preview['rows']]}   # Beträge bleiben auf dem Server
             elif path=='/api/austritte-uebernehmen':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='austritte' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-austritte')
-                result={**__import__('austritte').uebernehmen(store,p['preview'],data.get('selected'),actor,data.get('grund')),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                auswahl_pruefen(p['preview']['rows'],data.get('selected'),'state',__import__('austritte').WAEHLBAR,'Keine Zeilen ausgewählt.')
+                saved,res=vor_aenderung(store,'vor-austritte',lambda: __import__('austritte').uebernehmen(store,p['preview'],data.get('selected'),actor,data.get('grund')),data['token'])
+                result={**res,'backup':saved.name}
             elif path=='/api/gliederung-vorschau':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=gliederung.preview(store,raw,Path(data['filename']).name,data.get('password') or None);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'gliederung','actor':actor,'created':time.time(),'preview':preview}
+                preview=gliederung.preview(store,raw,Path(data['filename']).name,data.get('password') or None)
+                token=keep_preview(actor,kind='gliederung',preview=preview)
                 result={**preview,'token':token}
             elif path=='/api/gliederung-import':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='gliederung' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
                 if not any(x['action']=='new' for x in p['preview']['items']): raise ValueError('Keine neuen Ortsverbände in der Datei.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-gliederung-import')
-                result={**gliederung.apply_import(store,p['preview'],actor),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                saved,res=vor_aenderung(store,'vor-gliederung-import',lambda: gliederung.apply_import(store,p['preview'],actor),data['token'],nichts=lambda r: not r['created'])
+                result={**res,'backup':saved.name if saved else None}
             elif path=='/api/ortsverband': result={'id':gliederung.save_ov(store,data,actor,int(data['id']) if data.get('id') else None)}
             elif path=='/api/ortsverband-status': gliederung.set_active(store,int(data['id']),data.get('active'),actor)
             elif path=='/api/ortsverband-loeschen': gliederung.delete_ov(store,int(data['id']),actor)
             elif path=='/api/kv-nummern': result={'changed':gliederung.set_cdu_numbers(store,data.get('numbers'),actor)}
             elif path=='/api/sepa-vorschau':
-                prune_previews()   # alte Vorschauen (mit Datei) nicht im Speicher halten
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=sepadatei.preview(store,raw,Path(str(data.get('filename') or 'SEPA.xml')).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'sepa','actor':actor,'created':time.time(),'preview':preview,'raw':raw}
+                preview=sepadatei.preview(store,raw,Path(str(data.get('filename') or 'SEPA.xml')).name)
+                token=keep_preview(actor,kind='sepa',preview=preview,raw=raw)
                 result={**sepadatei.public(preview),'token':token}
             elif path=='/api/sepa-begleitzettel':   # PDF zur Lastschriftdatei: Spalte „Zahler“ (sepadatei.add_payers)
                 p=PREVIEWS.get(str(data.get('token','')))
@@ -1030,17 +1122,16 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/kv-values': result={'changed':kvbudget.set_values(store,int(data['year']),data.get('kv'),{k:data[k] for k in kvbudget.VALUE_FIELDS if k in data},actor)}
             elif path=='/api/kv-label': kvbudget.set_label(store,int(data['journal']),data.get('label'),data.get('recipient'),actor)
             elif path=='/api/preview-kv-master':
-                prune_previews()
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=kvabgleich.preview(store,raw,Path(str(data.get('filename') or 'Masterdatei.xlsx')).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'kvmaster','actor':actor,'created':time.time(),'raw':raw}
+                preview=kvabgleich.preview(store,raw,Path(str(data.get('filename') or 'Masterdatei.xlsx')).name)
+                token=keep_preview(actor,kind='kvmaster',raw=raw)
                 result={'token':token,**preview}
             elif path=='/api/import-kv-master':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='kvmaster' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-kv-abgleich')
-                result={'counts':kvabgleich.execute(store,p['raw'],actor),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                saved,counts=vor_aenderung(store,'vor-kv-abgleich',lambda: kvabgleich.execute(store,p['raw'],actor),data['token'],nichts=lambda c: not any(c.values()))
+                result={'counts':counts,'backup':saved.name if saved else None}
             elif path=='/api/member-update': result={'id':store.update_member(int(data['id']),data,actor)}
             elif path=='/api/member-austritt': result={'id':mitglieder.austritt(store,data.get('id'),data.get('left_on'),data.get('reason'),actor)}
             elif path=='/api/member-delete':
@@ -1077,14 +1168,15 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/rpj-import-vorschau':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>5_000_000: raise ValueError('Datei zu groß.')
-                preview=rpj.preview_import(store,raw,Path(data['filename']).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'rpj','actor':actor,'created':time.time(),'preview':preview}
+                preview=rpj.preview_import(store,raw,Path(data['filename']).name)
+                token=keep_preview(actor,kind='rpj',preview=preview)
                 result={'token':token,**preview}
             elif path=='/api/rpj-import':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='rpj' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-rpj-import')
-                result={**rpj.apply_import(store,p['preview'],data.get('selected') or [],actor),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                auswahl_pruefen(p['preview']['rows'],data.get('selected'),'action',('new','update'),'Keine neuen oder geänderten Projekte ausgewählt.')
+                saved,res=vor_aenderung(store,'vor-rpj-import',lambda: rpj.apply_import(store,p['preview'],data.get('selected') or [],actor),data['token'])
+                result={**res,'backup':saved.name}
             elif path=='/api/kasse-anfang': kasse.set_opening(store,data.get('day',''),data.get('amount',''),actor,kasse.kennung(data.get('kasse')))   # von außen nur die Kennung
             elif path=='/api/kasse-neu': result={'id':kasse.add(store,data,actor)}
             elif path=='/api/kasse-umbenennen': kasse.rename(store,kasse.kennung(data.get('kasse')),data.get('name'),actor)
@@ -1114,8 +1206,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/quarter-review': freigabe.record_review(store,int(data['year']),int(data['quarter']),data,actor)
             elif path=='/api/bill-writeoff': verbindlichkeiten.write_off(store,int(data['id']),data.get('reason',''),actor)
             elif path=='/api/series-preview':
-                prune_previews();preview=store.series_preview(data);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'series','actor':actor,'created':time.time(),'preview':preview,'request':data}
+                preview=store.series_preview(data)
+                token=keep_preview(actor,kind='series',preview=preview,request=data)
                 result={'token':token,**preview}
             elif path=='/api/series':
                 # Festgeschrieben wird genau die geprüfte Vorschau; der Schlüssel gilt nur einmal (kein Doppelklick-Risiko)
@@ -1149,26 +1241,25 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/preview-bank':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=store.preview_bank(raw,Path(data['filename']).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'bank','actor':actor,'created':time.time(),'preview':preview,'raw':raw}
+                preview=store.preview_bank(raw,Path(data['filename']).name)
+                token=keep_preview(actor,kind='bank',preview=preview,raw=raw)
                 result={'token':token,**preview}
             elif path=='/api/preview-master':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=uebernahme.preview(store,raw,Path(data['filename']).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'master','actor':actor,'created':time.time(),'preview':preview,'raw':raw}
+                preview=uebernahme.preview(store,raw,Path(data['filename']).name)
+                token=keep_preview(actor,kind='master',preview=preview,raw=raw)
                 result={'token':token,'filename':preview['filename'],'sheets':preview['sheets'],'summary':preview['summary'],'notes':preview['notes'],'rows':[{k:r.get(k) for k in MASTER_ROW_FIELDS} for r in preview['rows']]}
             elif path=='/api/import-master':
                 p=PREVIEWS.get(data['token'])
                 if not p or p['kind']!='master' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-excel-uebernahme')
-                keep_original(p['preview'],p['raw'])
-                result={'counts':uebernahme.execute(store,p['preview'],actor),'backup':saved.name};del PREVIEWS[data['token']]
+                if store.db.execute('SELECT 1 FROM imports WHERE hash=?',(p['preview']['hash'],)).fetchone(): raise ValueError('Diese Datei wurde bereits übernommen.')   # vor der Sicherung
+                saved,counts=vor_aenderung(store,'vor-excel-uebernahme',lambda: keep_original(store,p,lambda: uebernahme.execute(store,p['preview'],actor)),data['token'])
+                result={'counts':counts,'backup':saved.name}
             elif path=='/api/import-bank':
                 p=PREVIEWS.get(data['token'])
                 if not p or p['kind']!='bank' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Importvorschau abgelaufen. Datei erneut auswählen.')
-                keep_original(p['preview'],p['raw'])
-                result={'count':store.import_bank(p['preview'],data['selected'],actor)};del PREVIEWS[data['token']]
+                result={'count':keep_original(store,p,lambda: store.import_bank(p['preview'],data['selected'],actor))};PREVIEWS.pop(data['token'],None)
             elif path=='/api/book': store.book(int(data['id']),data['parts'],actor,data.get('learn') is True,data.get('confirm_no_bill') is True)
             elif path=='/api/park': workflow.park(store,int(data['id']),data.get('reason',''),actor)
             elif path=='/api/umsatz-notiz': result={'notiz':umsatzakte.notiz(store,data.get('id'),data.get('text'),actor)}
