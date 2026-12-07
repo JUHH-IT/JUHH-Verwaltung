@@ -25,8 +25,8 @@ import json
 import re
 from datetime import date, datetime, timedelta
 
-from bankimport import split_combined
-from formate import cents_from_number, iso, money
+from bankimport import booked_day, split_combined
+from formate import cents_from_number, money
 from core import bank_source
 from haushalt import CODE_TITLES, KV_ROWS, TITLES
 
@@ -132,8 +132,7 @@ def parse(raw):
             item = {'sheet': sheet.title, 'year_sheet': int(match.group(1)), 'row_no': offset}
             try:
                 raw_date, raw_amount = get('booked'), get('amount')
-                booked = raw_date.date().isoformat() if isinstance(raw_date, datetime) else (
-                    raw_date.isoformat() if isinstance(raw_date, date) else iso(raw_date))
+                booked = booked_day(raw_date)
                 amount = cents_from_number(raw_amount) if isinstance(raw_amount, (int, float)) else money(raw_amount)
                 if not amount:
                     raise ValueError('Betrag fehlt oder ist 0.')

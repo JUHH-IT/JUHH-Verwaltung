@@ -89,6 +89,14 @@ class ParseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_statement('a;b\n1;2\n'.encode(), 'x.csv')
 
+    def test_unplausibles_buchungsdatum_ist_zeilenfehler(self):
+        from datetime import date, timedelta
+        bald = (date.today() + timedelta(days=30)).strftime('%d.%m.%Y')
+        raw = f'Datum;Betrag;Name\n31.12.9999;-30,00;Test\n{bald};5,00;Test\n'.encode()
+        fern, nah = parse_statement(raw, 'x.csv')
+        self.assertIn('unplausibel weit in der Zukunft', fern['error'])     # sonst Überlauf bei späteren Datumsrechnungen
+        self.assertNotIn('error', nah)
+
     def test_csv_stoppt_an_der_zeilengrenze(self):
         raw = ('Datum;Betrag\n' + 'a\n' * 100_000).encode()
         tracemalloc.start()

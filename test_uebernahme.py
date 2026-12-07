@@ -67,6 +67,18 @@ class UebernahmeTests(unittest.TestCase):
         self.s.db.close()
         self.tmp.cleanup()
 
+    def test_unplausibles_buchungsdatum_ist_zeilenfehler(self):
+        book = openpyxl.Workbook()
+        book.active.title = 'Umsatz 2026'
+        book.active.append(['Valuta', 'Verwendungszweck', 'Haushaltposten', 'Betrag'])
+        book.active.append([datetime(9999, 12, 31), 'GUTSCHRIFT Test', 8100, 30])
+        book.active.append([date(2026, 6, 2), 'GUTSCHRIFT Test', 8100, 30])
+        out = io.BytesIO()
+        book.save(out)
+        fern, nah = uebernahme.parse(out.getvalue())[0]
+        self.assertIn('unplausibel weit in der Zukunft', fern['error'])
+        self.assertEqual(nah['booked'], '2026-06-02')
+
     def test_preview_statuses_and_summary(self):
         p = uebernahme.preview(self.s, self.raw, 'master.xlsx')
         self.assertEqual(p['sheets'], ['Umsatz 2026', 'Umsatz 2025'])

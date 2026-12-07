@@ -8,9 +8,9 @@ import csv
 import io
 import itertools
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
-from formate import cents_from_number, iso, money
+from formate import cents_from_number, german_date, iso, money
 
 # Spaltenbezeichnungen (normalisiert) je Feld. Die Reihenfolge legt den Vorrang fest:
 # Gibt es Buchungsdatum und Valuta, gilt das Buchungsdatum.
@@ -65,6 +65,16 @@ def split_combined(text):
     return ' '.join(name)[:80]
 
 
+def booked_day(value):
+    """Buchungstag aus einer Datei (Datum oder Text) als ISO-Datum; mehr als ein Jahr in der Zukunft ist ein Fehler der Zeile."""
+    if isinstance(value, datetime):
+        value = value.date()
+    day = value.isoformat() if isinstance(value, date) else iso(value)
+    if day > (date.today() + timedelta(days=366)).isoformat():   # z. B. 31.12.9999: spätere Datumsrechnungen laufen über
+        raise ValueError(f'Buchungsdatum {german_date(day)} liegt unplausibel weit in der Zukunft – Datei prüfen.')
+    return day
+
+
 def _row(row_no, values, mapping, combined):
     def get(field):
         index = mapping.get(field)
@@ -73,10 +83,7 @@ def _row(row_no, values, mapping, combined):
     item = {'row_no': row_no}
     try:
         raw_date, raw_amount = get('booked'), get('amount')
-        if isinstance(raw_date, datetime):
-            booked = raw_date.date().isoformat()
-        else:
-            booked = iso(raw_date)
+        booked = booked_day(raw_date)
         amount = cents_from_number(raw_amount) if isinstance(raw_amount, (int, float)) else money(raw_amount)
         if not amount:
             raise ValueError('Nullbetrag ist kein Bankumsatz.')
