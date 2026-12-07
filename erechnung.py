@@ -30,7 +30,7 @@ OTHER_MEANS = {'10': 'bar', '20': 'Scheck', '48': 'Karte', '54': 'Kreditkarte', 
 CREDIT_TYPES = {'81', '83', '261', '262', '296', '308', '381', '396', '420', '458', '532'}
 MAX_STREAMS = 5000  # so viele Datenströme einer PDF werden höchstens durchsucht
 _STREAM = re.compile(rb'stream\r?\n')
-_OBJ = re.compile(rb'\d+\s+\d+\s+obj')
+_OBJ = re.compile(rb'\d{1,10}\s{1,10}\d{1,5}\s{1,10}obj')  # begrenzt: linear je Suchfenster (sonst quadratisch in Ziffernfolgen)
 _SIGNATURES = (b'CrossIndustryInvoice', UBL.encode(), UBL_CREDIT.encode())
 
 

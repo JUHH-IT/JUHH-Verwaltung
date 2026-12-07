@@ -79,6 +79,15 @@ class ParseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             e.read(zugferd_pdf(b'<foo/>'))                                                      # PDF ohne Rechnung
 
+    def test_digit_runs_before_streams_are_fast(self):
+        """Audit: Objektkopf vor jedem Datenstrom suchen kostet linear – lange Ziffernfolgen vor „stream“ (erfunden, klein)."""
+        import time
+        raw = b'%PDF-1.4\n' + 20 * (b'9' * 3999 + b'\nstream\nX\nendstream\n')
+        t = time.monotonic()
+        with self.assertRaises(ValueError):
+            e.read(raw)                                                                     # keine Rechnung darin
+        self.assertLess(time.monotonic() - t, 1)                                            # vorher etwa 0,1 s je Datenstrom
+
     def test_real_pdf_library_attachment(self):
         try:
             from pypdf import PdfWriter
