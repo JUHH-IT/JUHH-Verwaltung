@@ -718,7 +718,10 @@ class Handler(BaseHTTPRequestHandler):
                     year=int(query['year'][0]);kv=query.get('kv',[''])[0] or None
                     if kv and kv not in dict(KVS): raise ValueError('Unbekannter Kreisverband.')
                     return self.send(200,mitgliederkonto.overview_csv(store,year,kv),'text/csv; charset=utf-8',attachment=f"Mitgliederkonten-{year}{'-'+kv if kv else ''}.csv")
-                if path=='/api/kv-detail': return self.send(200,kvbudget.detail(store,query['kv'][0],int(query['year'][0])))
+                if path=='/api/kv-detail':
+                    d=kvbudget.detail(store,query['kv'][0],int(query['year'][0]))
+                    if not rollen.can(rights,'buchhaltung'): d['payments']=[]   # Beitragseingänge je Mitglied gehören zur Buchhaltung (rollen.AREAS)
+                    return self.send(200,d)
                 if path=='/api/donations':
                     year=int(query['year'][0])
                     return self.send(200,{'donations':kvbudget.donations(store,year),'cash':kvbudget.cash_list(store),'closings':kvbudget.closings(store),'closing_due':kvbudget.closing_due(store)})
@@ -1087,7 +1090,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/bill-release': verbindlichkeiten.release(store,int(data['id']),actor)
             elif path=='/api/cash-donation': result={'id':kvbudget.save_cash(store,data,actor,int(data['id']) if data.get('id') else None)}
             elif path=='/api/kv-close': kvbudget.close_year(store,int(data['year']),actor)
-            elif path=='/api/kv-transfer': result={'id':kvbudget.transfer(store,data,actor)}
+            elif path=='/api/kv-transfer':
+                if data.get('bill_id') and not rollen.can(rights,'buchhaltung'): return self.verweigert(store,path)   # Eingangsrechnungen (Nummer, Gläubiger) nur mit „Buchhaltung lesen“
+                result={'id':kvbudget.transfer(store,data,actor)}
             elif path=='/api/kv-transfer-reverse': kvbudget.reverse_transfer(store,int(data['id']),data.get('reason'),actor)
             elif path=='/api/mandate': result={'reference':lastschrift.create_mandate(store,int(data['member']),data,actor)}
             elif path=='/api/mandate-revoke': lastschrift.revoke_mandate(store,int(data['id']),data.get('reason'),actor)
@@ -1121,6 +1126,10 @@ class Handler(BaseHTTPRequestHandler):
                 with store.db: store.audit(actor,'Passwort für E-Mail-Versand entfernt',{})
             elif path=='/api/mail-check': versand.check(store.config())
             elif path=='/api/mail-test':
+                # Verbindungsprobe mit dem erfundenen Beispiel: „Einstellungen“ genügt; echte Rechnung oder Entwurf nur mit dem Recht für diese Daten
+                # (wie GET /api/mail-preview) – Liste erlaubter Schlüssel, weil preview_invoice „id“ vor „sample“ prüft
+                need=() if set(data)<={'sample'} else ('buchhaltung','mitglieder') if 'dues' in data else ('buchhaltung',)
+                if not all(rollen.can(rights,area) for area in need): return self.verweigert(store,path)
                 cfg=store.config();inv=preview_invoice(store,data,actor);to=versand.send_test(cfg,inv)
                 with store.db: store.audit(actor,'Testmail gesendet',{'an':to,'rechnung':inv['number']})
                 result={'to':to}

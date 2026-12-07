@@ -454,6 +454,118 @@ class RollenHttpTests(unittest.TestCase):
             s['fp'] = None
         self.assertEqual(self.get(self.chefin, '/api/data?year=2026')[0], 401)
 
+    def rolle(self, name, rights):
+        status, body = self.post(self.chefin, '/api/rolle', {'name': name, 'rights': rights})
+        self.assertEqual(status, 200, body)
+        self.roles[name] = body['id']
+
+    def test_verband_only_sees_budgets_without_member_payments(self):
+        """Beitragseingänge je Mitglied (Name, Nummer, Betrag) gehören zur Buchhaltung – „Verband“ sieht Budget und Kennzahlen."""
+        store = Store(app.DB)
+        try:
+            mid, kv = store.db.execute('SELECT id,kv FROM members LIMIT 1').fetchone()
+            store.book(1, [{'amount': '48,00', 'account': '8100', 'members': [{'member_id': mid}]}], 'Chefin', confirm_no_bill=True)
+        finally:
+            store.db.close()
+        url = f'/api/kv-detail?kv={kv}&year=2026'
+        status, full = self.get(self.chefin, url)
+        self.assertEqual((status, [p['name'] for p in full['payments']]), (200, ['Erika Muster']))
+        self.rolle('Nur Verband', {'verband': 'lesen'})
+        status, d = self.get(self.person('Verband-Person', 'Nur Verband'), url)
+        self.assertEqual((status, d['payments']), (200, []))                                     # gleiche Form, kein Inhalt
+        self.assertEqual({k: v for k, v in d.items() if k != 'payments'}, {k: v for k, v in full.items() if k != 'payments'})
+        self.assertNotIn('Erika', json.dumps(d))
+
+    def test_budget_transfer_with_bill_needs_accounting(self):
+        """Umbuchung mit Bezug auf eine Eingangsrechnung schreibt Nummer und Gläubiger in den Buchungstext – nur mit „Buchhaltung lesen“."""
+        import verbindlichkeiten
+        store = Store(app.DB)
+        try:
+            bill = verbindlichkeiten.create(store, {'creditor': 'Druckerei Muster GmbH', 'iban': 'DE89 3704 0044 0532 0130 00', 'ext_number': 'RE-4711',
+                                                    'issued': '2026-10-20', 'due': '', 'kv': 'LV',
+                                                    'lines': [{'description': 'Flyer', 'amount': '119', 'account': '4430', 'title': 'H32'}]}, 'Chefin')[0]
+        finally:
+            store.db.close()
+        base = {'to': '5100', 'from': '5200', 'amount': '1', 'reason': 'Sommerfest'}
+        self.rolle('Nur Verband', {'verband': 'schreiben'})
+        self.rolle('Verband und Buchhaltung lesen', {'verband': 'schreiben', 'buchhaltung': 'lesen'})
+        who = self.person('Verband-Person', 'Nur Verband')
+        self.assertEqual(self.post(who, '/api/kv-transfer', {**base, 'bill_id': bill})[0], 403)
+        self.assertEqual(self.post(who, '/api/kv-transfer', {**base, 'bill_id': 999})[0], 403)   # auch kein Ja/Nein, ob es die Rechnung gibt
+        self.assertNotIn('RE-4711', json.dumps(self.get(who, '/api/data?year=2026')[1]['kv_transfers']))
+        self.assertEqual(self.post(who, '/api/kv-transfer', base)[0], 200)                        # ohne Rechnungsbezug wie bisher
+        both = self.person('Beides-Person', 'Verband und Buchhaltung lesen')
+        status, body = self.post(both, '/api/kv-transfer', {**base, 'bill_id': bill})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(sum('Druckerei Muster GmbH' in t['description'] for t in self.get(both, '/api/data?year=2026')[1]['kv_transfers']), 1)
+
+    def test_mail_test_with_real_data_needs_the_right_for_that_data(self):
+        """Testmail: das erfundene Beispiel genügt „Einstellungen“; echte Rechnung nur mit Buchhaltung, Beitragsentwurf (Stammdaten
+        und Beitrag eines Mitglieds) mit Buchhaltung und Mitgliederverwaltung."""
+        import sys
+        import geheimnis
+        sys.path.insert(0, str(ROOT / 'tests'))
+        from fake_smtp import FakeSMTP
+        smtp = FakeSMTP(user='kasse@example.org', password='geheim').start()
+        self.addCleanup(smtp.stop)
+        store = Store(app.DB)
+        try:
+            store.save_settings({'issuer': 'JU Test', 'issuer_address': 'Teststraße 1, 20095 Hamburg', 'iban': 'DE89 3704 0044 0532 0130 00',
+                                 'age_basis': 'jan1', 'mail_from': 'kasse@example.org', 'smtp_user': 'kasse@example.org', 'smtp_host': '127.0.0.1',
+                                 'smtp_port': str(smtp.port), 'smtp_security': 'none'}, 'Chefin')
+            mid = store.db.execute('SELECT id FROM members LIMIT 1').fetchone()[0]
+            invoice = store.issue_dues(2026, [mid], 'Chefin')[0]
+        finally:
+            store.db.close()
+        geheimnis.save('kasse@example.org', 'geheim', remember=False)
+        self.addCleanup(geheimnis.forget, 'kasse@example.org')
+        echt = ({'id': invoice}, {'dues': mid, 'year': 2027}, {'id': invoice, 'sample': 'dues'}, {'sample': 'dues', 'dues': mid, 'year': 2027})
+        self.rolle('Nur Einstellungen', {'einstellungen': 'schreiben'})
+        who = self.person('Einstellungen-Person', 'Nur Einstellungen')
+        for data in echt:
+            self.assertEqual(self.post(who, '/api/mail-test', data)[0], 403, data)
+        self.assertEqual(smtp.messages, [])
+        status, body = self.post(who, '/api/mail-test', {'sample': 'dues'})                       # Verbindungsprobe bleibt bei den Einstellungen
+        self.assertEqual(status, 200, body)
+        self.assertEqual(len(smtp.messages), 1)
+        self.assertNotIn(b'Erika', smtp.messages[0]['data'])                                      # nur das erfundene Beispiel
+        self.rolle('Einstellungen und Buchhaltung', {'einstellungen': 'schreiben', 'buchhaltung': 'lesen'})
+        kasse = self.person('Kassen-Person', 'Einstellungen und Buchhaltung')
+        self.assertEqual(self.post(kasse, '/api/mail-test', {'id': invoice})[0], 200)
+        self.assertEqual(self.post(kasse, '/api/mail-test', {'dues': mid, 'year': 2027})[0], 403)   # Stammdaten des Mitglieds: auch Mitgliederverwaltung
+        schatz = self.person('Schatz-Person', 'Schatzmeister')
+        status, body = self.post(schatz, '/api/mail-test', {'dues': mid, 'year': 2027})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(len(smtp.messages), 3)
+
+    def test_accounting_audit_without_staff_data_and_rights(self):
+        """Protokoll unter „Buchhaltung“ (Gesamtdaten, Kassenprüfer-Paket): keine Kontaktangaben der Personen, keine Rechte der Rollen –
+        die sehen nur „Benutzer und Rollen“ bzw. „Sicherheit“."""
+        import io
+        import urllib.request
+        import zipfile
+        status, body = self.post(self.chefin, '/api/benutzer', {**P('Kontakt.Person', telefon='040 1234567', funktion='Beisitz'), 'password': PASSWORT,
+                                                                 'roles': [self.roles['Landesvorsitzender']], 'active': True})
+        self.assertEqual(status, 200, body)
+        self.rolle('Kassenprüfer', {'buchhaltung': 'lesen'})
+        pruefer = self.person('Pruefer', 'Kassenprüfer')
+        year = date.today().year
+        req = urllib.request.Request(f'{self.url}/api/pruefpaket.zip?year={year}',
+                                     headers={'Host': 'ju-finanzen.beispiel.ts.net', 'Cookie': f"__Host-ju_session={pruefer['cookie']}; ju_session={pruefer['cookie']}"})
+        with urllib.request.urlopen(req) as r, zipfile.ZipFile(io.BytesIO(r.read())) as z:   # Kassenprüfer-Paket (Passwort bestätigt)
+            log = z.read(f'Kassenpruefung-{year}/Aenderungsprotokoll-{year}.csv').decode('utf-8-sig')
+        self.assertIn('Person angelegt', log)                                     # Zeile bleibt (Nr. ohne Lücke), nur wer
+        self.assertIn('Kontakt.Person', log)
+        self.assertIn('Rolle angelegt', log)
+        for secret in ('kontakt.person@example.org', '040 1234567', 'Beisitz', 'rechte'):
+            self.assertNotIn(secret, log)
+        audit = self.get(pruefer, f'/api/data?year={year}')[1]['audit']
+        self.assertIn('Kassenprüfer-Paket erstellt', [a['action'] for a in audit])   # Buchhaltung sieht ihr Protokoll weiter
+        self.assertFalse([a for a in audit if a['action'] in rollen.AUDIT_ACTIONS])
+        self.assertNotIn('kontakt.person@example.org', json.dumps(audit))
+        full = self.get(self.chefin, f'/api/data?year={year}')[1]['audit']       # Verwaltung: unverändert
+        self.assertIn('kontakt.person@example.org', json.dumps(full))
+
     def test_last_admin_is_protected_over_http(self):
         status, overview = self.get(self.chefin, '/api/benutzer')
         me = next(u for u in overview['users'] if u['name'] == 'Chefin')
