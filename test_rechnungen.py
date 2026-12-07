@@ -1,5 +1,7 @@
 """Rechnungen, Stammdaten und E-Mail-Versand – nur erfundene Testdaten, Versand nur an einen lokalen Testserver."""
 import email
+import smtplib
+import socket
 import sys
 import tempfile
 import time
@@ -7,11 +9,13 @@ import unittest
 from datetime import date, timedelta
 from email import policy
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent / 'tests'))
 
 import geheimnis
 import rechnung_pdf
+import sicherheit
 import stammdaten
 import versand
 from core import Store
@@ -19,6 +23,11 @@ from fake_smtp import FakeSMTP
 
 IBAN = 'DE89 3704 0044 0532 0130 00'
 TODAY = date.today().isoformat()
+
+
+def setUpModule():   # Testserver tests/fake_smtp.py auf 127.0.0.1 ohne Verschlüsselung – nur mit diesem Schalter (im Betrieb nie)
+    stammdaten.LOKALE_TESTS = True
+    unittest.addModuleCleanup(setattr, stammdaten, 'LOKALE_TESTS', False)
 
 
 class Base(unittest.TestCase):
@@ -273,6 +282,56 @@ class MailTests(Base):
         with self.assertRaises(ValueError):
             versand.start(self.db, ids, 'Test')
 
+    def test_password_only_for_its_destination(self):
+        """Neuer Server, Port, Verschlüsselung oder Benutzer: das gespeicherte Passwort gilt nicht mehr – auch nicht nach dem Zurückwechseln."""
+        cfg = self.s.config()
+        for change in ({'smtp_host': 'localhost'}, {'smtp_port': '2525'}, {'smtp_security': 'starttls'}, {'smtp_user': 'neu@example.org'}):
+            with self.subTest(change=change):
+                geheimnis.save('kasse@example.org', 'geheim')
+                self.s.save_settings(change, 'Test')
+                self.assertIsNone(geheimnis.where(self.s.config()['smtp_user']))
+                with self.assertRaisesRegex(ValueError, 'Passwort des E-Mail-Kontos fehlt'):
+                    versand.check(self.s.config())                                    # nichts geht an das neue Ziel
+                geheimnis.save(self.s.config()['smtp_user'], 'geheim')
+                self.s.save_settings({k: cfg[k] for k in change}, 'Test')            # zurück zum alten Ziel
+                self.assertEqual((geheimnis.load('kasse@example.org'), geheimnis.load('neu@example.org')), (None, None))
+        geheimnis.save('kasse@example.org', 'geheim')
+        self.s.save_settings({'mail_bcc': 'archiv@example.org', 'smtp_host': '127.0.0.1'}, 'Test')   # gleiches Ziel: Passwort bleibt
+        versand.check(self.s.config())
+
+    def test_job_uses_current_recipient_and_settings(self):
+        """Während des Versands geänderte E-Mail des Mitglieds, Bcc und Antwortadresse gelten für jede folgende Nachricht."""
+        ids = self.s.issue_dues(2026, [self.member(number='A', email='a@example.org'), self.member(number='B', email='alt@example.org')], 'Test')
+        self.s.save_settings({'mail_pause': '1', 'mail_reply_to': 'alt-antwort@example.org'}, 'Test')
+        versand.start(self.db, ids, 'Test')
+        for _ in range(100):
+            if self.smtp.messages:
+                break
+            time.sleep(0.05)
+        self.assertIn('a@example.org', self.smtp.messages[0]['to'])
+        with self.s.db:
+            self.s.db.execute("UPDATE members SET email='neu@example.org' WHERE email='alt@example.org'")
+        self.s.save_settings({'mail_bcc': '', 'mail_reply_to': 'antwort@example.org'}, 'Test')
+        self.assertEqual(self.wait()['sent'], 2)
+        self.assertEqual(self.smtp.messages[1]['to'], ['neu@example.org'])                # weder alte Adresse noch entfernte Bcc
+        self.assertEqual(email.message_from_bytes(self.smtp.messages[1]['data'], policy=policy.default)['Reply-To'], 'antwort@example.org')
+        self.assertEqual(self.s.db.execute('SELECT recipient FROM mailings ORDER BY id DESC').fetchone()[0], 'neu@example.org')
+
+    def test_notfall_stops_job_before_next_mail(self):
+        """Der gespeicherte Notfall hält den Versand vor der nächsten Nachricht an – auch wenn versand.cancel() verloren ging."""
+        ids = self.s.issue_dues(2026, [self.member(number=f'M{i}') for i in range(3)], 'Test')
+        self.s.save_settings({'mail_pause': '1'}, 'Test')
+        versand.start(self.db, ids, 'Test')
+        for _ in range(100):
+            if self.smtp.messages:
+                break
+            time.sleep(0.05)
+        sicherheit.notfall_an(self.s.db, 'Test', 'Übung erfundener Verdacht')              # ohne versand.cancel()
+        job = self.wait()
+        self.assertEqual((job['state'], job['sent'], len(self.smtp.messages)), ('cancelled', 1, 1))
+        with self.assertRaisesRegex(ValueError, 'Notfallmodus'):
+            versand.start(self.db, ids, 'Test', resend=True)
+
     def test_cancel(self):
         self.s.save_settings({'mail_pause': '5'}, 'Test')
         ids = self.s.issue_dues(2026, [self.member(number=f'M{i}') for i in range(3)], 'Test')
@@ -390,6 +449,51 @@ class AblageTests(unittest.TestCase):
         self.assertEqual(geheimnis.save('k@example.org', 'neu', remember=False), 'sitzung')
         self.assertNotIn((geheimnis.SERVICE, 'k@example.org'), self.fake.store)
         self.assertEqual((geheimnis.load('k@example.org'), geheimnis.where('k@example.org')), ('neu', 'sitzung'))
+
+
+    def test_forget_fails_loudly(self):
+        """Bleibt das Passwort in der Ablage, scheitert forget laut (sonst käme es nach dem Neustart für ein neues Ziel zurück)."""
+        geheimnis.save('k@example.org', 'pw')
+        self.fake.delete_password = mock.Mock(side_effect=OSError)
+        with self.assertRaises(ValueError):
+            geheimnis.forget('k@example.org')
+        self.assertIsNone(geheimnis.load('k@example.org'))
+
+
+class ZielTests(unittest.TestCase):
+    """Versand nur an öffentliche Adressen auf Mail-Ports, Loopback nur mit stammdaten.LOKALE_TESTS; Meldungen ohne Text der Gegenstelle."""
+    CFG = {'smtp_user': 'kasse@example.org', 'smtp_port': '465', 'smtp_security': 'ssl'}
+
+    def setUp(self):
+        patcher = mock.patch.object(stammdaten, 'LOKALE_TESTS', False)   # wie im Betrieb
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_internal_targets_refused_before_connecting(self):
+        with mock.patch('socket.create_connection', side_effect=AssertionError('verbunden')):
+            for host, port, security in [('127.0.0.1', '2525', 'none'), ('127.0.0.1', '22', 'starttls'), ('127.0.0.1', '465', 'ssl'),
+                                         ('127.1', '587', 'starttls'), ('2130706433', '465', 'ssl'), ('localhost', '25', 'starttls'),
+                                         ('169.254.169.254', '465', 'ssl'), ('10.0.0.5', '587', 'starttls'), ('100.64.0.7', '465', 'ssl'),
+                                         ('smtp.example.org', '22', 'ssl')]:
+                with self.subTest(host=host, port=port), self.assertRaisesRegex(ValueError, 'nicht erlaubt|Port des Mailservers'):
+                    versand.connect({**self.CFG, 'smtp_host': host, 'smtp_port': port, 'smtp_security': security}, 'geheim')
+
+    def test_public_target_connects_to_checked_address(self):
+        oeffentlich = (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('1.2.3.4', 465))
+        for infos in ([oeffentlich, (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('10.0.0.5', 465))],     # ein Name, auch eine interne Adresse
+                      [(socket.AF_INET6, socket.SOCK_STREAM, 6, '', ('::ffff:127.0.0.1', 465, 0, 0))]):    # IPv4 in IPv6
+            with self.subTest(infos=infos), mock.patch('socket.getaddrinfo', return_value=infos), \
+                    mock.patch('socket.create_connection', side_effect=AssertionError('verbunden')), self.assertRaisesRegex(ValueError, 'nicht erlaubt'):
+                versand.connect({**self.CFG, 'smtp_host': 'smtp.example.org'}, 'geheim')
+        with mock.patch('socket.getaddrinfo', return_value=[oeffentlich]), \
+                mock.patch('socket.create_connection', side_effect=ConnectionRefusedError) as verbinden, self.assertRaises(ConnectionRefusedError):
+            versand.connect({**self.CFG, 'smtp_host': 'smtp.example.org'}, 'geheim')
+        self.assertEqual(verbinden.call_args[0][0], ('1.2.3.4', 465))                        # genau die geprüfte Adresse, kein zweites Auflösen
+
+    def test_errors_never_show_peer_text(self):
+        for error in (smtplib.SMTPConnectError(-1, b'2.0-DummyBanner_1.0'), smtplib.SMTPDataError(554, b'DummyBanner'), smtplib.SMTPException('DummyBanner')):
+            with self.subTest(error=error):
+                self.assertNotIn('DummyBanner', versand.friendly(error))
 
 
 class SecretTests(unittest.TestCase):

@@ -117,6 +117,7 @@ TEXT_KEYS = {'issuer', 'issuer_address', 'bank_name', 'liability_name', 'chair_n
 TEMPLATE_KEYS = {'tpl_dues_subject', 'tpl_dues_body', 'tpl_normal_subject', 'tpl_normal_body',
                  'tpl_reminder_subject', 'tpl_reminder_body', 'tpl_debit_body', 'pdf_dues_text', 'pdf_normal_text'}
 LOCAL_HOSTS = {'127.0.0.1', 'localhost'}
+LOKALE_TESTS = False   # nur Tests mit tests/fake_smtp.py (und tests/ui_start.py) setzen das: Versand an LOCAL_HOSTS, auch unverschlüsselt – im Betrieb nie
 
 
 def unknown_placeholders(text):
@@ -278,8 +279,12 @@ def clean(data, current):
         raise ValueError('Altersgrenzen der Beitragsstaffel: Mindestalter ≤ erste Grenze < zweite Grenze.')
     if merged['kv_share_auto'] == 'yes' and not merged['kv_share_auto_from']:
         raise ValueError('Beitragsanteil automatisch: bitte das Haushaltsjahr wählen, ab dem der Schalter gilt.')
-    if merged['smtp_security'] == 'none' and merged['smtp_host'] not in LOCAL_HOSTS:
+    if merged['smtp_security'] == 'none' and not (LOKALE_TESTS and merged['smtp_host'] in LOCAL_HOSTS):
         raise ValueError('Unverschlüsselter Versand ist nur für Tests auf diesem Rechner erlaubt.')
+    if any(merged[k] != current.get(k) for k in ('smtp_host', 'smtp_port', 'smtp_security', 'smtp_user')):
+        import geheimnis   # das Passwort gilt nur für das Ziel, für das es eingegeben wurde – nach einer Änderung neu eingeben
+        for konto in {current.get('smtp_user'), merged['smtp_user']} - {None, ''}:
+            geheimnis.forget(konto)
     return out
 
 

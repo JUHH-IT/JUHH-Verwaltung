@@ -12,12 +12,18 @@ sys.path.insert(0, str(Path(__file__).parent / 'tests'))
 
 import geheimnis
 import rechnung_pdf
+import stammdaten
 import versand
 from core import Store
 from fake_smtp import FakeSMTP
 
 IBAN = 'DE89 3704 0044 0532 0130 00'
 ago = lambda days: (date.today() - timedelta(days=days)).isoformat()
+
+
+def setUpModule():   # Testserver tests/fake_smtp.py auf 127.0.0.1 ohne Verschlüsselung – nur mit diesem Schalter (im Betrieb nie)
+    stammdaten.LOKALE_TESTS = True
+    unittest.addModuleCleanup(setattr, stammdaten, 'LOKALE_TESTS', False)
 
 
 class ReminderTests(unittest.TestCase):
@@ -139,6 +145,21 @@ class ReminderTests(unittest.TestCase):
         self.s.book(bank, [{'invoice_id': second, 'amount': '30'}], 'Test')                    # während des Versands bezahlt
         job = self.wait()
         self.assertEqual((job['sent'], [x['reason'] for x in job['skipped']]), (1, ['bereits bezahlt']))
+
+    def test_job_uses_current_recipient_and_bcc(self):
+        first, second = self.invoice('A'), self.invoice('B', email='alt@example.org', name='Berta Beispiel')
+        self.s.save_settings({'mail_pause': '1', 'mail_bcc': 'archiv@example.org'}, 'Test')
+        versand.start(self.db, [first, second], 'Test', kind='reminder')
+        for _ in range(100):
+            if self.smtp.messages:
+                break
+            time.sleep(0.05)
+        with self.s.db:                                                                         # während des Versands korrigiert
+            self.s.db.execute("UPDATE members SET email='neu@example.org' WHERE email='alt@example.org'")
+        self.s.save_settings({'mail_bcc': ''}, 'Test')
+        self.assertEqual(self.wait()['sent'], 2)
+        self.assertEqual(self.smtp.messages[1]['to'], ['neu@example.org'])                    # weder alte Adresse noch entfernte Bcc
+        self.assertEqual(self.s.db.execute("SELECT recipient FROM mailings WHERE kind='reminder' ORDER BY id DESC").fetchone()[0], 'neu@example.org')
 
     def test_invoice_send_unaffected(self):
         iid = self.invoice(mailed_days_ago=None)                                                # z. B. Rechnung persönlich übergeben
