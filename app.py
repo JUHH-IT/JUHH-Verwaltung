@@ -1126,6 +1126,10 @@ class Handler(BaseHTTPRequestHandler):
                 with store.db: store.audit(actor,'Passwort für E-Mail-Versand entfernt',{})
             elif path=='/api/mail-check': versand.check(store.config())
             elif path=='/api/mail-test':
+                # Verbindungsprobe mit dem erfundenen Beispiel: „Einstellungen“ genügt; echte Rechnung oder Entwurf nur mit dem Recht für diese Daten
+                # (wie GET /api/mail-preview) – Liste erlaubter Schlüssel, weil preview_invoice „id“ vor „sample“ prüft
+                need=() if set(data)<={'sample'} else ('buchhaltung','mitglieder') if 'dues' in data else ('buchhaltung',)
+                if not all(rollen.can(rights,area) for area in need): return self.verweigert(store,path)
                 cfg=store.config();inv=preview_invoice(store,data,actor);to=versand.send_test(cfg,inv)
                 with store.db: store.audit(actor,'Testmail gesendet',{'an':to,'rechnung':inv['number']})
                 result={'to':to}

@@ -499,6 +499,45 @@ class RollenHttpTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual(sum('Druckerei Muster GmbH' in t['description'] for t in self.get(both, '/api/data?year=2026')[1]['kv_transfers']), 1)
 
+    def test_mail_test_with_real_data_needs_the_right_for_that_data(self):
+        """Testmail: das erfundene Beispiel genügt „Einstellungen“; echte Rechnung nur mit Buchhaltung, Beitragsentwurf (Stammdaten
+        und Beitrag eines Mitglieds) mit Buchhaltung und Mitgliederverwaltung."""
+        import sys
+        import geheimnis
+        sys.path.insert(0, str(ROOT / 'tests'))
+        from fake_smtp import FakeSMTP
+        smtp = FakeSMTP(user='kasse@example.org', password='geheim').start()
+        self.addCleanup(smtp.stop)
+        store = Store(app.DB)
+        try:
+            store.save_settings({'issuer': 'JU Test', 'issuer_address': 'Teststraße 1, 20095 Hamburg', 'iban': 'DE89 3704 0044 0532 0130 00',
+                                 'age_basis': 'jan1', 'mail_from': 'kasse@example.org', 'smtp_user': 'kasse@example.org', 'smtp_host': '127.0.0.1',
+                                 'smtp_port': str(smtp.port), 'smtp_security': 'none'}, 'Chefin')
+            mid = store.db.execute('SELECT id FROM members LIMIT 1').fetchone()[0]
+            invoice = store.issue_dues(2026, [mid], 'Chefin')[0]
+        finally:
+            store.db.close()
+        geheimnis.save('kasse@example.org', 'geheim', remember=False)
+        self.addCleanup(geheimnis.forget, 'kasse@example.org')
+        echt = ({'id': invoice}, {'dues': mid, 'year': 2027}, {'id': invoice, 'sample': 'dues'}, {'sample': 'dues', 'dues': mid, 'year': 2027})
+        self.rolle('Nur Einstellungen', {'einstellungen': 'schreiben'})
+        who = self.person('Einstellungen-Person', 'Nur Einstellungen')
+        for data in echt:
+            self.assertEqual(self.post(who, '/api/mail-test', data)[0], 403, data)
+        self.assertEqual(smtp.messages, [])
+        status, body = self.post(who, '/api/mail-test', {'sample': 'dues'})                       # Verbindungsprobe bleibt bei den Einstellungen
+        self.assertEqual(status, 200, body)
+        self.assertEqual(len(smtp.messages), 1)
+        self.assertNotIn(b'Erika', smtp.messages[0]['data'])                                      # nur das erfundene Beispiel
+        self.rolle('Einstellungen und Buchhaltung', {'einstellungen': 'schreiben', 'buchhaltung': 'lesen'})
+        kasse = self.person('Kassen-Person', 'Einstellungen und Buchhaltung')
+        self.assertEqual(self.post(kasse, '/api/mail-test', {'id': invoice})[0], 200)
+        self.assertEqual(self.post(kasse, '/api/mail-test', {'dues': mid, 'year': 2027})[0], 403)   # Stammdaten des Mitglieds: auch Mitgliederverwaltung
+        schatz = self.person('Schatz-Person', 'Schatzmeister')
+        status, body = self.post(schatz, '/api/mail-test', {'dues': mid, 'year': 2027})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(len(smtp.messages), 3)
+
     def test_last_admin_is_protected_over_http(self):
         status, overview = self.get(self.chefin, '/api/benutzer')
         me = next(u for u in overview['users'] if u['name'] == 'Chefin')
