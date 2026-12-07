@@ -11,7 +11,6 @@ Bewegungen, Rechenfehler der Masterdatei (z. B. Verfall mit falschem Vorzeichen)
 Empfänger zu gefundenen Buchungen – nie Buchungen. Von Hand geänderte Bezeichnungen bleiben.
 """
 import hashlib
-import io
 import re
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
@@ -57,11 +56,8 @@ def _block():
 
 def parse(raw):
     """Masterdatei → {Bereich: {'sheet', 'blocks': [...]}}; Hinweise zu nicht lesbaren Blättern."""
-    import openpyxl
-    try:
-        book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-    except Exception:
-        raise ValueError('Excel-Datei (.xlsx) konnte nicht gelesen werden.')
+    import tabellen
+    book = tabellen.xlsx(raw)
     known, out, notes = dict(kvbudget.areas()), {}, []
     for sheet in book.worksheets:
         m = SHEET.search(sheet.title)

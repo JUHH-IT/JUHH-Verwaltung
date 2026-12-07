@@ -21,13 +21,12 @@ gleichen Betrag, Datum ±5 Tage und den ähnlichsten Verwendungszweck – nur be
 eindeutig gefunden wird, wird nicht angelegt (Status „fehlt“) und bleibt für den Buchungsplatz.
 """
 import hashlib
-import io
 import json
 import re
 from datetime import date, datetime, timedelta
 
-from bankimport import split_combined
-from formate import cents_from_number, iso, money
+from bankimport import booked_day, split_combined
+from formate import cents_from_number, money
 from core import bank_source
 from haushalt import CODE_TITLES, KV_ROWS, TITLES
 
@@ -43,6 +42,7 @@ PARK = '1370'
 SOURCE_NOTE = 'Excel-Übernahme'
 WINDOW_DAYS = 5              # Buchungs- und Wertstellungsdatum weichen zwischen Excel und Kontoauszug ab
 STATUSES = ('neu', 'zuordnen', 'parken', 'offen', 'vorhanden', 'fehlt', 'fehler')
+MAX_ROWS = 50_000            # Umsätze aller Blätter zusammen (Masterdatei über viele Jahre)
 
 
 def _norm(value):
@@ -103,18 +103,17 @@ def _kst_matches(code, kst):
 
 
 def parse(raw):
-    import openpyxl
-    try:
-        book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-    except Exception:
-        raise ValueError('Excel-Datei (.xlsx) konnte nicht gelesen werden.')
+    import tabellen
+    book = tabellen.xlsx(raw)
     rows, sheets, ignored = [], [], []
     for sheet in book.worksheets:
         match = SHEET.match(sheet.title)
         if not match:
             ignored.append(sheet.title)
             continue
-        values = list(sheet.iter_rows(values_only=True))
+        values = list(sheet.iter_rows(values_only=True, max_row=MAX_ROWS + 1, max_col=tabellen.MAX_SPALTEN))
+        if len(values) > MAX_ROWS:   # ablehnen statt Buchungen still abzuschneiden
+            raise ValueError(f'Blatt „{sheet.title}“ hat mehr als {MAX_ROWS} Zeilen (leere Zeilen am Ende löschen oder die Datei teilen).')
         header = None
         for index, row in enumerate(values[:10]):
             header = _header(row)
@@ -133,8 +132,7 @@ def parse(raw):
             item = {'sheet': sheet.title, 'year_sheet': int(match.group(1)), 'row_no': offset}
             try:
                 raw_date, raw_amount = get('booked'), get('amount')
-                booked = raw_date.date().isoformat() if isinstance(raw_date, datetime) else (
-                    raw_date.isoformat() if isinstance(raw_date, date) else iso(raw_date))
+                booked = booked_day(raw_date)
                 amount = cents_from_number(raw_amount) if isinstance(raw_amount, (int, float)) else money(raw_amount)
                 if not amount:
                     raise ValueError('Betrag fehlt oder ist 0.')
@@ -144,6 +142,8 @@ def parse(raw):
                             code=_code(get('posten')), kst=kst)
             except (ValueError, TypeError, AttributeError) as e:
                 item['error'] = str(e) if isinstance(e, ValueError) else 'Datum oder Betrag fehlt.'
+            if len(rows) == MAX_ROWS:
+                raise ValueError(f'Höchstens {MAX_ROWS} Umsätze je Datei.')
             rows.append(item)
     if not sheets:
         raise ValueError('Keine Blätter „Umsatz JJJJ“ mit den Spalten Valuta/Buchungsdatum, Verwendungszweck und Betrag gefunden.')
