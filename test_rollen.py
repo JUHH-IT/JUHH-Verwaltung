@@ -8,6 +8,7 @@ from pathlib import Path
 
 import app
 import rollen
+import stammdaten
 import test_server   # Testserver und Aufrufhilfe (nicht als Name importiert, sonst liefen dessen Tests hier noch einmal)
 import zugang
 from core import Store
@@ -15,6 +16,11 @@ from core import Store
 PASSWORT = test_server.PASSWORT
 ROOT = Path(__file__).resolve().parent
 VOLL = {**rollen.ALL, 'auswertung': 'lesen'}   # die erste Person: alles ändern (in der Auswertung gibt es nichts zu ändern)
+
+
+def setUpModule():   # Testserver tests/fake_smtp.py auf 127.0.0.1 ohne Verschlüsselung – nur mit diesem Schalter (im Betrieb nie)
+    stammdaten.LOKALE_TESTS = True
+    unittest.addModuleCleanup(setattr, stammdaten, 'LOKALE_TESTS', False)
 
 
 def P(name, **extra):
