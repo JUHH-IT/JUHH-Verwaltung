@@ -12,12 +12,18 @@ sys.path.insert(0, str(Path(__file__).parent / 'tests'))
 
 import geheimnis
 import rechnung_pdf
+import stammdaten
 import versand
 from core import Store
 from fake_smtp import FakeSMTP
 
 IBAN = 'DE89 3704 0044 0532 0130 00'
 ago = lambda days: (date.today() - timedelta(days=days)).isoformat()
+
+
+def setUpModule():   # Testserver tests/fake_smtp.py auf 127.0.0.1 ohne Verschlüsselung – nur mit diesem Schalter (im Betrieb nie)
+    stammdaten.LOKALE_TESTS = True
+    unittest.addModuleCleanup(setattr, stammdaten, 'LOKALE_TESTS', False)
 
 
 class ReminderTests(unittest.TestCase):

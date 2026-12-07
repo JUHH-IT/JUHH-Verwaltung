@@ -7,6 +7,7 @@ Zahlungserinnerungen nur für überfällige, offene Rechnungen ohne Zahlungseing
 Abstand zur letzten Erinnerung (Stammdaten).
 """
 import base64
+import ipaddress
 import json
 import smtplib
 import socket
@@ -139,11 +140,42 @@ class _Tracking:
         return super().data(msg)
 
 
-class _SMTP(_Tracking, smtplib.SMTP):
+MAIL_PORTS = (25, 465, 587, 2525)
+
+
+def _oeffentlich(addr):
+    try:
+        ip = ipaddress.ip_address(addr.split('%', 1)[0])
+    except ValueError:
+        return False
+    return (getattr(ip, 'ipv4_mapped', None) or ip).is_global   # ::ffff:127.0.0.1 zählt als 127.0.0.1
+
+
+class _Ziel(smtplib.SMTP):
+    """Nur öffentliche Adressen auf Mail-Ports: geprüft nach der Namensauflösung, verbunden genau zur geprüften Adresse."""
+
+    def _get_socket(self, host, port, timeout):
+        if stammdaten.LOKALE_TESTS and host in stammdaten.LOCAL_HOSTS:
+            return super()._get_socket(host, port, timeout)
+        if port not in MAIL_PORTS:
+            raise ValueError('Port des Mailservers: 465 (SSL/TLS), 587 (STARTTLS), 25 oder 2525.')
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        if not all(_oeffentlich(info[4][0]) for info in infos):
+            raise ValueError('Mailserver im eigenen Netz oder auf diesem Rechner sind nicht erlaubt – nur öffentliche Server.')
+        error = OSError('keine Adresse')
+        for *_, addr in infos:
+            try:
+                return socket.create_connection(addr[:2], timeout, self.source_address)
+            except OSError as e:
+                error = e
+        raise error
+
+
+class _SMTP(_Tracking, _Ziel):
     pass
 
 
-class _SMTP_SSL(_Tracking, smtplib.SMTP_SSL):
+class _SMTP_SSL(_Tracking, smtplib.SMTP_SSL, _Ziel):   # SMTP_SSL verschlüsselt die Verbindung, die _Ziel geöffnet hat
     pass
 
 
@@ -176,8 +208,12 @@ def friendly(error):
         return 'Zeitüberschreitung – Mailserver antwortet nicht.'
     if isinstance(error, (ConnectionLost, smtplib.SMTPServerDisconnected)):
         return 'Verbindung zum Mailserver verloren – E-Mail nicht versendet.'
+    if isinstance(error, smtplib.SMTPNotSupportedError):
+        return 'Mailserver unterstützt die gewählte Verschlüsselung oder Anmeldung nicht – Port und Verschlüsselung prüfen.'
+    if isinstance(error, smtplib.SMTPResponseException):   # nie Text der Gegenstelle zeigen
+        return f'Mailserver meldet einen Fehler (Code {error.smtp_code}).'
     if isinstance(error, smtplib.SMTPException):
-        return 'Mailserver meldet einen Fehler: ' + str(error)[:200]
+        return 'Mailserver meldet einen Fehler.'
     if isinstance(error, OSError):
         return 'Mailserver nicht erreichbar – Servername, Port und Internetverbindung prüfen.'
     if isinstance(error, UnicodeError):
@@ -210,7 +246,7 @@ def connect(cfg, password, timeout=30):
         smtp.ehlo()
         smtp.starttls(context=tls_context())
         smtp.ehlo()
-    elif security == 'none' and host in stammdaten.LOCAL_HOSTS:
+    elif security == 'none' and stammdaten.LOKALE_TESTS and host in stammdaten.LOCAL_HOSTS:
         smtp = _SMTP(host, port, timeout=timeout)
     else:
         raise ValueError('Unverschlüsselte Verbindung ist nicht erlaubt.')

@@ -1,5 +1,7 @@
 """Rechnungen, Stammdaten und E-Mail-Versand – nur erfundene Testdaten, Versand nur an einen lokalen Testserver."""
 import email
+import smtplib
+import socket
 import sys
 import tempfile
 import time
@@ -7,6 +9,7 @@ import unittest
 from datetime import date, timedelta
 from email import policy
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).parent / 'tests'))
 
@@ -19,6 +22,11 @@ from fake_smtp import FakeSMTP
 
 IBAN = 'DE89 3704 0044 0532 0130 00'
 TODAY = date.today().isoformat()
+
+
+def setUpModule():   # Testserver tests/fake_smtp.py auf 127.0.0.1 ohne Verschlüsselung – nur mit diesem Schalter (im Betrieb nie)
+    stammdaten.LOKALE_TESTS = True
+    unittest.addModuleCleanup(setattr, stammdaten, 'LOKALE_TESTS', False)
 
 
 class Base(unittest.TestCase):
@@ -390,6 +398,42 @@ class AblageTests(unittest.TestCase):
         self.assertEqual(geheimnis.save('k@example.org', 'neu', remember=False), 'sitzung')
         self.assertNotIn((geheimnis.SERVICE, 'k@example.org'), self.fake.store)
         self.assertEqual((geheimnis.load('k@example.org'), geheimnis.where('k@example.org')), ('neu', 'sitzung'))
+
+
+class ZielTests(unittest.TestCase):
+    """Versand nur an öffentliche Adressen auf Mail-Ports, Loopback nur mit stammdaten.LOKALE_TESTS; Meldungen ohne Text der Gegenstelle."""
+    CFG = {'smtp_user': 'kasse@example.org', 'smtp_port': '465', 'smtp_security': 'ssl'}
+
+    def setUp(self):
+        patcher = mock.patch.object(stammdaten, 'LOKALE_TESTS', False)   # wie im Betrieb
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_internal_targets_refused_before_connecting(self):
+        with mock.patch('socket.create_connection', side_effect=AssertionError('verbunden')):
+            for host, port, security in [('127.0.0.1', '2525', 'none'), ('127.0.0.1', '22', 'starttls'), ('127.0.0.1', '465', 'ssl'),
+                                         ('127.1', '587', 'starttls'), ('2130706433', '465', 'ssl'), ('localhost', '25', 'starttls'),
+                                         ('169.254.169.254', '465', 'ssl'), ('10.0.0.5', '587', 'starttls'), ('100.64.0.7', '465', 'ssl'),
+                                         ('smtp.example.org', '22', 'ssl')]:
+                with self.subTest(host=host, port=port), self.assertRaisesRegex(ValueError, 'nicht erlaubt|Port des Mailservers'):
+                    versand.connect({**self.CFG, 'smtp_host': host, 'smtp_port': port, 'smtp_security': security}, 'geheim')
+
+    def test_public_target_connects_to_checked_address(self):
+        oeffentlich = (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('1.2.3.4', 465))
+        for infos in ([oeffentlich, (socket.AF_INET, socket.SOCK_STREAM, 6, '', ('10.0.0.5', 465))],     # ein Name, auch eine interne Adresse
+                      [(socket.AF_INET6, socket.SOCK_STREAM, 6, '', ('::ffff:127.0.0.1', 465, 0, 0))]):    # IPv4 in IPv6
+            with self.subTest(infos=infos), mock.patch('socket.getaddrinfo', return_value=infos), \
+                    mock.patch('socket.create_connection', side_effect=AssertionError('verbunden')), self.assertRaisesRegex(ValueError, 'nicht erlaubt'):
+                versand.connect({**self.CFG, 'smtp_host': 'smtp.example.org'}, 'geheim')
+        with mock.patch('socket.getaddrinfo', return_value=[oeffentlich]), \
+                mock.patch('socket.create_connection', side_effect=ConnectionRefusedError) as verbinden, self.assertRaises(ConnectionRefusedError):
+            versand.connect({**self.CFG, 'smtp_host': 'smtp.example.org'}, 'geheim')
+        self.assertEqual(verbinden.call_args[0][0], ('1.2.3.4', 465))                        # genau die geprüfte Adresse, kein zweites Auflösen
+
+    def test_errors_never_show_peer_text(self):
+        for error in (smtplib.SMTPConnectError(-1, b'2.0-DummyBanner_1.0'), smtplib.SMTPDataError(554, b'DummyBanner'), smtplib.SMTPException('DummyBanner')):
+            with self.subTest(error=error):
+                self.assertNotIn('DummyBanner', versand.friendly(error))
 
 
 class SecretTests(unittest.TestCase):

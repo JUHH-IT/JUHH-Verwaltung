@@ -43,6 +43,11 @@ from formate import euro, german_date, iban_pretty
 from pypdf import PdfReader
 from test_rechnungen import IBAN, Base
 
+
+def setUpModule():   # Testserver tests/fake_smtp.py auf 127.0.0.1 ohne Verschlüsselung – nur mit diesem Schalter (im Betrieb nie)
+    stammdaten.LOKALE_TESTS = True
+    unittest.addModuleCleanup(setattr, stammdaten, 'LOKALE_TESTS', False)
+
 RAM = '{' + zugferd.RAM + '}'
 GLAEUBIGER = 'DE98ZZZ09999999999'
 # Reihenfolge aller Elemente, so von Schema und Schematron angenommen – wer sie ändert, prüft neu (werkzeuge/zugferd_beispiele.py)
