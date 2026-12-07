@@ -270,9 +270,29 @@ def mail_preview_page(cfg,inv):
     head=f'<div style="font:13px Helvetica,Arial,sans-serif;background:#fff;padding:12px 16px;border-bottom:1px solid #d5dde8"><table>{meta}</table></div>'
     return page.replace('<body style="margin:0;padding:0;background:#f4f6f9">','<body style="margin:0;padding:0;background:#f4f6f9">'+head,1)
 
+PREVIEWS_PER_ACTOR=3   # offene Importvorschauen je Person – eine neue verdrängt die älteste eigene
+PREVIEWS_MAX=12        # alle zusammen (eine Bankvorschau hält bis ~30 MB, weit unter MemoryMax=768M): darüber neue ablehnen statt fremde verdrängen
+PREVIEW_LOCK=threading.Lock()
+
 def prune_previews():
     for k,v in list(PREVIEWS.items()):
         if time.time()-v['created']>1800: PREVIEWS.pop(k,None)
+
+def keep_preview(actor,**entry):
+    """Einzige Stelle, die PREVIEWS füllt: erst Abgelaufenes entfernen, dann Obergrenze je Person und insgesamt; liefert den Schlüssel."""
+    with PREVIEW_LOCK:
+        prune_previews()
+        own=sorted((v['created'],k) for k,v in PREVIEWS.items() if v['actor']==actor)
+        for _,k in own[:max(0,len(own)-PREVIEWS_PER_ACTOR+1)]: PREVIEWS.pop(k,None)
+        if len(PREVIEWS)>=PREVIEWS_MAX: raise ValueError('Gerade sind zu viele Importvorschauen offen. Bitte in einigen Minuten erneut versuchen.')
+        token=secrets.token_urlsafe(20);PREVIEWS[token]={**entry,'actor':actor,'created':time.time()}
+        return token
+
+def drop_previews(actor):
+    """Offene Vorschauen einer Person verwerfen (beim Abmelden der letzten Sitzung)."""
+    with PREVIEW_LOCK:
+        for k,v in list(PREVIEWS.items()):
+            if v['actor']==actor: PREVIEWS.pop(k,None)
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
@@ -817,6 +837,7 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/logout':
                 for k,v in list(SESSIONS.items()):
                     if v is s: del SESSIONS[k]
+                if not any(v['actor']==actor for v in SESSIONS.values()): drop_previews(actor)   # offene Importvorschauen nicht im Speicher halten
                 kc_abmelden(store.db,actor)   # auch bei Keycloak abmelden (Keycloak-Betrieb)
                 return self.send(200,result,cookie=self.cookie())
             elif path=='/api/password':
@@ -925,8 +946,8 @@ class Handler(BaseHTTPRequestHandler):
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
                 # Kennwort einer geschützten Excel-Datei: nur zum Entschlüsseln im Arbeitsspeicher, nie gespeichert oder protokolliert
-                preview=mitglieder.preview(store,raw,Path(data['filename']).name,data.get('password') or None);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'members','actor':actor,'created':time.time(),'preview':preview}
+                preview=mitglieder.preview(store,raw,Path(data['filename']).name,data.get('password') or None)
+                token=keep_preview(actor,kind='members',preview=preview)
                 result={'token':token,'filename':preview['filename'],'columns':preview['columns'],'counts':preview['counts'],'guests':preview['guests'],'missing':preview['missing'],
                         'new_ovs':preview['new_ovs'],
                         'rows':[{k:r.get(k) for k in ('row_no','action','error','warning','changes','name','number','kv','ov')}|{k:(r.get('values') or {}).get(k) for k in ('city','guest','dues_free','dues')} for r in preview['rows']]}
@@ -938,8 +959,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/austritte-vorschau':   # Austritte aus einer Datei abgleichen (austritte.py, 0.61): nur Vorschau, nichts gespeichert
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=__import__('austritte').vorschau(store,raw,Path(data['filename']).name,data.get('password') or None);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'austritte','actor':actor,'created':time.time(),'preview':preview}
+                preview=__import__('austritte').vorschau(store,raw,Path(data['filename']).name,data.get('password') or None)
+                token=keep_preview(actor,kind='austritte',preview=preview)
                 result={**preview,'token':token,'rows':[{k:v for k,v in r.items() if k!='kontostand'} for r in preview['rows']]}   # Beträge bleiben auf dem Server
             elif path=='/api/austritte-uebernehmen':
                 p=PREVIEWS.get(str(data.get('token','')))
@@ -949,8 +970,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/gliederung-vorschau':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=gliederung.preview(store,raw,Path(data['filename']).name,data.get('password') or None);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'gliederung','actor':actor,'created':time.time(),'preview':preview}
+                preview=gliederung.preview(store,raw,Path(data['filename']).name,data.get('password') or None)
+                token=keep_preview(actor,kind='gliederung',preview=preview)
                 result={**preview,'token':token}
             elif path=='/api/gliederung-import':
                 p=PREVIEWS.get(str(data.get('token','')))
@@ -963,11 +984,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/ortsverband-loeschen': gliederung.delete_ov(store,int(data['id']),actor)
             elif path=='/api/kv-nummern': result={'changed':gliederung.set_cdu_numbers(store,data.get('numbers'),actor)}
             elif path=='/api/sepa-vorschau':
-                prune_previews()   # alte Vorschauen (mit Datei) nicht im Speicher halten
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=sepadatei.preview(store,raw,Path(str(data.get('filename') or 'SEPA.xml')).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'sepa','actor':actor,'created':time.time(),'preview':preview,'raw':raw}
+                preview=sepadatei.preview(store,raw,Path(str(data.get('filename') or 'SEPA.xml')).name)
+                token=keep_preview(actor,kind='sepa',preview=preview,raw=raw)
                 result={**sepadatei.public(preview),'token':token}
             elif path=='/api/sepa-begleitzettel':   # PDF zur Lastschriftdatei: Spalte „Zahler“ (sepadatei.add_payers)
                 p=PREVIEWS.get(str(data.get('token','')))
@@ -1019,11 +1039,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/kv-values': result={'changed':kvbudget.set_values(store,int(data['year']),data.get('kv'),{k:data[k] for k in kvbudget.VALUE_FIELDS if k in data},actor)}
             elif path=='/api/kv-label': kvbudget.set_label(store,int(data['journal']),data.get('label'),data.get('recipient'),actor)
             elif path=='/api/preview-kv-master':
-                prune_previews()
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=kvabgleich.preview(store,raw,Path(str(data.get('filename') or 'Masterdatei.xlsx')).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'kvmaster','actor':actor,'created':time.time(),'raw':raw}
+                preview=kvabgleich.preview(store,raw,Path(str(data.get('filename') or 'Masterdatei.xlsx')).name)
+                token=keep_preview(actor,kind='kvmaster',raw=raw)
                 result={'token':token,**preview}
             elif path=='/api/import-kv-master':
                 p=PREVIEWS.get(str(data.get('token','')))
@@ -1066,8 +1085,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/rpj-import-vorschau':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>5_000_000: raise ValueError('Datei zu groß.')
-                preview=rpj.preview_import(store,raw,Path(data['filename']).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'rpj','actor':actor,'created':time.time(),'preview':preview}
+                preview=rpj.preview_import(store,raw,Path(data['filename']).name)
+                token=keep_preview(actor,kind='rpj',preview=preview)
                 result={'token':token,**preview}
             elif path=='/api/rpj-import':
                 p=PREVIEWS.get(str(data.get('token','')))
@@ -1101,8 +1120,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/quarter-review': freigabe.record_review(store,int(data['year']),int(data['quarter']),data,actor)
             elif path=='/api/bill-writeoff': verbindlichkeiten.write_off(store,int(data['id']),data.get('reason',''),actor)
             elif path=='/api/series-preview':
-                prune_previews();preview=store.series_preview(data);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'series','actor':actor,'created':time.time(),'preview':preview,'request':data}
+                preview=store.series_preview(data)
+                token=keep_preview(actor,kind='series',preview=preview,request=data)
                 result={'token':token,**preview}
             elif path=='/api/series':
                 # Festgeschrieben wird genau die geprüfte Vorschau; der Schlüssel gilt nur einmal (kein Doppelklick-Risiko)
@@ -1132,14 +1151,14 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/preview-bank':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=store.preview_bank(raw,Path(data['filename']).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'bank','actor':actor,'created':time.time(),'preview':preview,'raw':raw}
+                preview=store.preview_bank(raw,Path(data['filename']).name)
+                token=keep_preview(actor,kind='bank',preview=preview,raw=raw)
                 result={'token':token,**preview}
             elif path=='/api/preview-master':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=uebernahme.preview(store,raw,Path(data['filename']).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'master','actor':actor,'created':time.time(),'preview':preview,'raw':raw}
+                preview=uebernahme.preview(store,raw,Path(data['filename']).name)
+                token=keep_preview(actor,kind='master',preview=preview,raw=raw)
                 result={'token':token,'filename':preview['filename'],'sheets':preview['sheets'],'summary':preview['summary'],'notes':preview['notes'],'rows':[{k:r.get(k) for k in MASTER_ROW_FIELDS} for r in preview['rows']]}
             elif path=='/api/import-master':
                 p=PREVIEWS.get(data['token'])
