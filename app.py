@@ -208,22 +208,55 @@ def keep_original(store,p,run):
             if not store.db.execute('SELECT 1 FROM imports WHERE hash=?',(p['preview']['hash'],)).fetchone(): target.unlink(missing_ok=True)
             raise
 
+class Frist(io.RawIOBase):
+    """Lesen der Anfrage mit fester Frist `bis` (time.monotonic): die Zeitgrenze je Lesevorgang allein ließe eine Verbindung, die
+    alle paar Sekunden ein Byte schickt, beliebig lange einen der Plätze belegen. Außerhalb des Lesens gilt die Zeitgrenze `normal`."""
+    def __init__(self,raw,sock,bis):
+        self.raw,self.sock,self.bis,self.normal=raw,sock,bis,sock.gettimeout()
+    def readable(self): return True
+    def readinto(self,b):
+        rest=self.bis-time.monotonic()
+        if rest<=0: raise TimeoutError('Frist zum Lesen der Anfrage abgelaufen.')
+        self.sock.settimeout(rest if self.normal is None else min(rest,self.normal))
+        try: return self.raw.readinto(b)
+        finally: self.sock.settimeout(self.normal)
+    def close(self):
+        self.raw.close();super().close()
+
 class LocalServer(ThreadingHTTPServer):
     allow_reuse_address = True   # verhindert „Port belegt“ direkt nach dem Beenden (unter Linux sicher, anders als unter Windows)
     daemon_threads = True
     MAX_CONNECTIONS = 48   # gleichzeitige Verbindungen; weitere werden sofort geschlossen (Schutz vor Überlastung)
+    JE_ADRESSE = 8         # davon je Gegenstelle – außer lokal: hinter Tailscale Serve kommen alle von 127.0.0.1 (dort hilft die Frist in Handler)
     def __init__(self,*args,**kwargs):
         self.slots=threading.BoundedSemaphore(self.MAX_CONNECTIONS)
+        self.je_adresse={};self.zaehler=threading.Lock()
         super().__init__(*args,**kwargs)
+    @staticmethod
+    def gegenstelle(client_address):
+        """Schlüssel für die Plätze je Gegenstelle (vor den Kopfzeilen: schutz.aufrufer nur mit der Verbindung); None = lokal."""
+        ip=schutz.aufrufer(client_address[0])
+        return None if ip is None or ip.is_loopback else str(ip)
     def process_request(self,request,client_address):
-        if not self.slots.acquire(blocking=False):
+        peer=self.gegenstelle(client_address)
+        with self.zaehler:
+            frei=(peer is None or self.je_adresse.get(peer,0)<self.JE_ADRESSE) and self.slots.acquire(blocking=False)
+            if frei and peer: self.je_adresse[peer]=self.je_adresse.get(peer,0)+1
+        if not frei:
             self.shutdown_request(request);return
         try: super().process_request(request,client_address)
         except Exception:
-            self.slots.release();raise
+            self.freigeben(peer);raise
     def process_request_thread(self,request,client_address):
         try: super().process_request_thread(request,client_address)
-        finally: self.slots.release()
+        finally: self.freigeben(self.gegenstelle(client_address))
+    def freigeben(self,peer):
+        """Platz einer beendeten Verbindung zurückgeben (insgesamt und je Gegenstelle)."""
+        with self.zaehler:
+            self.slots.release()
+            if peer:
+                self.je_adresse[peer]-=1
+                if not self.je_adresse[peer]: del self.je_adresse[peer]
     def server_bind(self):
         if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -352,6 +385,12 @@ class Handler(BaseHTTPRequestHandler):
         if inline: self.send_header('Content-Disposition',f'inline; filename="{inline}"')
         self.end_headers()
     timeout=30    # Sekunden je Lese-/Schreibvorgang: hängende Verbindungen belegen keinen Thread auf Dauer
+    frist_kopf=10          # Sekunden für Anfragezeile und Kopfzeilen zusammen (vor jeder Anmeldung) – feste Frist, siehe Frist
+    mindestrate=20_000     # Bytes je Sekunde für den Inhalt: 15 MB dürfen rund 13 Minuten brauchen (langsame Uploads über Tailscale)
+    def setup(self):
+        super().setup()   # eine Anfrage je Verbindung (HTTP/1.0): die Frist beginnt mit der Verbindung
+        self.frist=Frist(self.rfile.detach(),self.connection,time.monotonic()+self.frist_kopf)
+        self.rfile=io.BufferedReader(self.frist)
     server_version='JU-Finanzen';sys_version=''   # keine Python-Version im Kopf der Antworten
     def valid_host(self): return (self.headers.get('Host') or '').lower() in allowed_hosts(self.server.server_port)
     def via_https(self):
@@ -836,6 +875,7 @@ class Handler(BaseHTTPRequestHandler):
         if not 0<=size<=limit:
             self.close_connection=True
             return self.send(413 if size>limit else 400,{'error':'Datei zu groß (maximal 10 MB Rohdaten).' if size>limit and path in UPLOAD_PATHS else 'Ungültige Anfragedaten.'})
+        self.frist.bis=time.monotonic()+self.frist_kopf+size/self.mindestrate   # Inhalt mit Mindestrate statt nur Zeitgrenze je Lesevorgang
         try: data=json.loads(self.rfile.read(size))
         except Exception: return self.send(400,{'error':'Ungültige Anfragedaten.'})
         if not isinstance(data,dict): return self.send(400,{'error':'Ungültige Anfragedaten.'})
