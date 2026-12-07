@@ -538,6 +538,34 @@ class RollenHttpTests(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertEqual(len(smtp.messages), 3)
 
+    def test_accounting_audit_without_staff_data_and_rights(self):
+        """Protokoll unter „Buchhaltung“ (Gesamtdaten, Kassenprüfer-Paket): keine Kontaktangaben der Personen, keine Rechte der Rollen –
+        die sehen nur „Benutzer und Rollen“ bzw. „Sicherheit“."""
+        import io
+        import urllib.request
+        import zipfile
+        status, body = self.post(self.chefin, '/api/benutzer', {**P('Kontakt.Person', telefon='040 1234567', funktion='Beisitz'), 'password': PASSWORT,
+                                                                 'roles': [self.roles['Landesvorsitzender']], 'active': True})
+        self.assertEqual(status, 200, body)
+        self.rolle('Kassenprüfer', {'buchhaltung': 'lesen'})
+        pruefer = self.person('Pruefer', 'Kassenprüfer')
+        year = date.today().year
+        req = urllib.request.Request(f'{self.url}/api/pruefpaket.zip?year={year}',
+                                     headers={'Host': 'ju-finanzen.beispiel.ts.net', 'Cookie': f"__Host-ju_session={pruefer['cookie']}; ju_session={pruefer['cookie']}"})
+        with urllib.request.urlopen(req) as r, zipfile.ZipFile(io.BytesIO(r.read())) as z:   # Kassenprüfer-Paket (Passwort bestätigt)
+            log = z.read(f'Kassenpruefung-{year}/Aenderungsprotokoll-{year}.csv').decode('utf-8-sig')
+        self.assertIn('Person angelegt', log)                                     # Zeile bleibt (Nr. ohne Lücke), nur wer
+        self.assertIn('Kontakt.Person', log)
+        self.assertIn('Rolle angelegt', log)
+        for secret in ('kontakt.person@example.org', '040 1234567', 'Beisitz', 'rechte'):
+            self.assertNotIn(secret, log)
+        audit = self.get(pruefer, f'/api/data?year={year}')[1]['audit']
+        self.assertIn('Kassenprüfer-Paket erstellt', [a['action'] for a in audit])   # Buchhaltung sieht ihr Protokoll weiter
+        self.assertFalse([a for a in audit if a['action'] in rollen.AUDIT_ACTIONS])
+        self.assertNotIn('kontakt.person@example.org', json.dumps(audit))
+        full = self.get(self.chefin, f'/api/data?year={year}')[1]['audit']       # Verwaltung: unverändert
+        self.assertIn('kontakt.person@example.org', json.dumps(full))
+
     def test_last_admin_is_protected_over_http(self):
         status, overview = self.get(self.chefin, '/api/benutzer')
         me = next(u for u in overview['users'] if u['name'] == 'Chefin')

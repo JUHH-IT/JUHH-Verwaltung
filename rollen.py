@@ -187,6 +187,8 @@ def filter_snapshot(snapshot, rights):
         result['members'] = [{**m, **{key: blank(m.get(key)) for key in MEMBER_AMOUNTS}} for m in result['members']]
     if isinstance(result.get('settings'), dict) and not any(can(rights, area) for area in FACHLICH):
         result['settings'] = {key: value for key, value in result['settings'].items() if key in SETTINGS_FREE}
+    if 'audit' in result and not (can(rights, 'verwaltung') or can(rights, 'sicherheit')):   # Personen und Rollen wie /api/benutzer, /api/sicherheit-ereignisse
+        result['audit'] = [a for a in result['audit'] if a.get('action') not in AUDIT_ACTIONS]
     return result
 
 
@@ -282,6 +284,14 @@ def overview(db):
 AUDIT_ACTIONS = ('Person angelegt', 'Person geändert', 'Rolle angelegt', 'Rolle geändert', 'Rolle gelöscht', 'Rolle vergeben', 'Rolle entzogen',
                  'Benutzer angelegt (Serverbetrieb)', 'Passwort geändert', 'Benutzer eingerichtet (Anmeldung über macOS)',
                  'Mit Keycloak verbunden', 'Startpasswort neu vergeben', 'Authenticator-App zurückgesetzt')   # Keycloak (0.36), nie mit Passwort
+
+
+def audit_kurz(action, detail):
+    """Einzelheiten einer Protokollzeile für Ausgaben der Buchhaltung: bei Personen und Rollen nur Benutzer- bzw. Rollenname."""
+    if action not in AUDIT_ACTIONS:
+        return detail
+    values = json.loads(detail or '{}')   # sonst Kontaktangaben und Rechte – die sehen nur Verwaltung und Sicherheit
+    return json.dumps({key: values[key] for key in ('benutzer', 'rolle') if key in values}, ensure_ascii=False)
 
 
 def _audit(db, actor, action, detail):

@@ -635,6 +635,7 @@ def _audit_entries(store, year, data_dir, notes):
     import kvbudget
     import lastschrift
     import rechnung_pdf
+    import rollen
     import verbindlichkeiten
     from core import KVS
     y, names = str(year), dict(KVS)
@@ -846,7 +847,7 @@ def _audit_entries(store, year, data_dir, notes):
                   or (c['deposited_on'] and c['deposited_on'] > c['deadline'])]
 
     audit = store.rows('SELECT * FROM audit WHERE substr(time,1,4)=? ORDER BY id', (y,))
-    yield f'Aenderungsprotokoll-{y}.csv', _csv([[a['id'], a['time'], a['actor'], a['action'], a['detail']] for a in audit],
+    yield f'Aenderungsprotokoll-{y}.csv', _csv([[a['id'], a['time'], a['actor'], a['action'], rollen.audit_kurz(a['action'], a['detail'])] for a in audit],
                                                ['Nr.', 'Zeit', 'Benutzer', 'Aktion', 'Einzelheiten'])
 
 
