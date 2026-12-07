@@ -2,17 +2,27 @@
 import os
 import hashlib
 import json
+import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).parent / 'tests'))
 
 import app
+import geheimnis
 import rollen
 import sicherheit
+import stammdaten
 import test_rollen
 import test_server
+import versand
 import zugang
 from core import Store
+from fake_smtp import FakeSMTP
 
 PASSWORT = test_server.PASSWORT
 
@@ -194,6 +204,44 @@ class SicherheitHttpTests(unittest.TestCase):
         arten = [r['art'] for r in self.events('')]
         self.assertIn('notfall_an', arten)
         self.assertIn('notfall_aus', arten)
+
+    def test_notfall_haelt_begonnenen_versand_an(self):
+        """Ein E-Mail-Versand, der die Prüfung am Eingang schon hinter sich hat, startet nach dem Notfall nicht mehr."""
+        smtp = FakeSMTP(user='kasse@example.org', password='geheim').start()
+        self.addCleanup(smtp.stop)
+        store = Store(app.DB)
+        try:
+            with mock.patch.object(stammdaten, 'LOKALE_TESTS', True):
+                store.save_settings({'issuer': 'JU Test', 'issuer_address': 'Teststraße 1\n20000 Hamburg', 'iban': 'DE89 3704 0044 0532 0130 00',
+                                     'age_basis': 'jan1', 'invoice_ready': 'yes', 'mail_from': 'kasse@example.org', 'smtp_user': 'kasse@example.org',
+                                     'smtp_host': '127.0.0.1', 'smtp_port': str(smtp.port), 'smtp_security': 'none', 'mail_pause': '0'}, 'Test')
+            ids = store.issue_dues(2026, [store.db.execute('SELECT id FROM members').fetchone()[0]], 'Test')
+        finally:
+            store.db.close()
+        geheimnis.save('kasse@example.org', 'geheim')
+        self.addCleanup(geheimnis.forget, 'kasse@example.org')
+        drin, weiter, antwort = threading.Event(), threading.Event(), {}
+        original = versand.password_for
+
+        def angehalten(cfg):   # mail-send steckt schon in versand.start, die Prüfung am Eingang ist bestanden
+            drin.set()
+            weiter.wait(10)
+            return original(cfg)
+
+        with mock.patch.object(stammdaten, 'LOKALE_TESTS', True), mock.patch.object(versand, 'password_for', angehalten):
+            senden = threading.Thread(target=lambda: antwort.update(r=self.post(self.chefin, '/api/mail-send', {'ids': ids})))
+            senden.start()
+            self.assertTrue(drin.wait(10))
+            self.assertEqual(self.post(self.chefin, '/api/notfall-an', {'grund': 'Übung erfundener Verdacht'})[0], 200)
+            weiter.set()
+            senden.join(10)
+            for _ in range(100):
+                if not versand.busy():
+                    break
+                time.sleep(0.05)
+        self.assertEqual(antwort['r'], (400, {'error': 'Notfallmodus: Der E-Mail-Versand ist angehalten.'}))
+        self.assertEqual(smtp.messages, [])
+        self.assertEqual(self.post(self.chefin, '/api/notfall-aus', {})[0], 200)
 
     def test_notfall_alle_abmelden_und_wartung(self):
         technik = self.person('Technik', 'Administrator')

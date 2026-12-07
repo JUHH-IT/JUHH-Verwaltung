@@ -22,6 +22,7 @@ from html import escape
 import geheimnis
 import lastschrift
 import rechnung_pdf
+import sicherheit
 import stammdaten
 import zugferd
 from formate import email_address, euro, german_date, iban_pretty
@@ -486,6 +487,12 @@ def start(db_path, ids, actor, resend=False, kind='invoice'):
     with _job_lock:
         if _job.get('state') == 'running':
             raise ValueError('Es läuft bereits ein Versand.')
+        store = Store(db_path)   # Notfall frisch lesen: ein cancel() während der Vorbereitung ginge mit _cancel.clear() verloren
+        try:
+            if _notfall(store.db):
+                raise ValueError('Notfallmodus: Der E-Mail-Versand ist angehalten.')
+        finally:
+            store.db.close()
         _cancel.clear()
         _job.clear()
         _job.update(state='running', kind=kind, total=len(items), done=0, sent=0, failed=0, unknown=0, current='', errors=[], einfach={},
@@ -497,6 +504,10 @@ def start(db_path, ids, actor, resend=False, kind='invoice'):
 
 def cancel():
     _cancel.set()
+
+
+def _notfall(db):
+    return (sicherheit.sperre(db) or {}).get('art') == 'notfall'
 
 
 def _log(store, iid, to, subject, outcome, error, message_id, actor, kind='invoice', erechnung=None):
@@ -540,6 +551,9 @@ def _run(db_path, items, cfg, password, actor, kind='invoice', resend=False):
                 _job['current'] = f"{item['number']} an {item['to']}"
             subject, outcome, error, msgid, stop, einfach, erechnung = item['number'], 'failed', None, None, False, None, None
             try:
+                if _notfall(store.db):   # der gespeicherte Notfall entscheidet, nicht nur _cancel (start() setzt es zurück)
+                    final = 'cancelled'
+                    break
                 reason = _recheck(store, item, kind, resend)
                 cfg = {**cfg, **{k: v for k, v in store.config().items() if k in ('mail_bcc', 'mail_reply_to', 'mail_from_name')}}   # wie jetzt eingestellt
             except Exception:

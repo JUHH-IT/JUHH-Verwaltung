@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent / 'tests'))
 
 import geheimnis
 import rechnung_pdf
+import sicherheit
 import stammdaten
 import versand
 from core import Store
@@ -315,6 +316,21 @@ class MailTests(Base):
         self.assertEqual(self.smtp.messages[1]['to'], ['neu@example.org'])                # weder alte Adresse noch entfernte Bcc
         self.assertEqual(email.message_from_bytes(self.smtp.messages[1]['data'], policy=policy.default)['Reply-To'], 'antwort@example.org')
         self.assertEqual(self.s.db.execute('SELECT recipient FROM mailings ORDER BY id DESC').fetchone()[0], 'neu@example.org')
+
+    def test_notfall_stops_job_before_next_mail(self):
+        """Der gespeicherte Notfall hält den Versand vor der nächsten Nachricht an – auch wenn versand.cancel() verloren ging."""
+        ids = self.s.issue_dues(2026, [self.member(number=f'M{i}') for i in range(3)], 'Test')
+        self.s.save_settings({'mail_pause': '1'}, 'Test')
+        versand.start(self.db, ids, 'Test')
+        for _ in range(100):
+            if self.smtp.messages:
+                break
+            time.sleep(0.05)
+        sicherheit.notfall_an(self.s.db, 'Test', 'Übung erfundener Verdacht')              # ohne versand.cancel()
+        job = self.wait()
+        self.assertEqual((job['state'], job['sent'], len(self.smtp.messages)), ('cancelled', 1, 1))
+        with self.assertRaisesRegex(ValueError, 'Notfallmodus'):
+            versand.start(self.db, ids, 'Test', resend=True)
 
     def test_cancel(self):
         self.s.save_settings({'mail_pause': '5'}, 'Test')
