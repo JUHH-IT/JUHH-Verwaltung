@@ -467,16 +467,28 @@ class Store:
     def preview_bank(self,raw,filename):
         h=hashlib.sha256(raw).hexdigest()
         if self.db.execute('SELECT 1 FROM imports WHERE hash=?',(h,)).fetchone(): raise ValueError('Diese Datei wurde bereits importiert.')
-        out=[]; local=set(); local_refs=set(); start=self.data_start(); before=0
+        out=[]; local_refs=set(); start=self.data_start(); before=0
         # ab 0.55 (ein Umsatz war nach dem Import doppelt): dieselbe Zahlung aus einem zweiten Abruf weicht oft nur in Leerzeichen, Schreibweise oder
         # um einen Tag ab – der exakte Fingerabdruck erkennt das nicht. Ähnlich = gleicher Betrag, höchstens 3 Tage auseinander und gleicher
         # Verwendungszweck (ohne Leer- und Satzzeichen, mindestens 8 Zeichen), oder gleicher Tag und gleicher Name. Abgewählt, nicht gesperrt.
         kern=lambda t: __import__('re').sub(r'[^0-9a-zäöüß]','',str(t or '').casefold())
-        tage=lambda a,b: abs((date.fromisoformat(a)-date.fromisoformat(b)).days)
-        def aehnlich(booked,amount,name,ref,andere):
-            return any(tage(booked,b)<=3 and ((len(kern(ref))>=8 and kern(ref)==kern(r)) or (b==booked and kern(name) and kern(name)==kern(n))) for b,n,r in andere)
-        # zwei Zeilen mit je eigener, verschiedener Bankreferenz sind laut Bank zwei Umsätze – dann keine Ähnlichkeitswarnung
-        gesehen=[]   # Zeilen dieser Datei: (Tag, Betrag, Name, Zweck, Bankreferenz)
+        # Jede Zeile schlägt in Mengen nach, statt die Bank je Zeile zu durchsuchen oder mit jeder früheren Zeile zu vergleichen (viele gleiche
+        # Beträge in einer großen Datei liefen sonst quadratisch, Audit 0.61). Bank und schon gelesene Zeilen dieser Datei zählen gleich.
+        def tag(booked):
+            try: return date.fromisoformat(booked).toordinal()
+            except (TypeError,ValueError): return None   # kein Datum: war auch per julianday nie ähnlich
+        local=set(); per_zweck=set(); per_name=set()   # Fingerabdrücke / (Betrag, Zweck, Tag, mit Bankreferenz) / (Betrag, Tag, Name, mit Bankreferenz)
+        def merken(booked,amount,name,ref,bid,fp):
+            local.add(fp)
+            if (t:=tag(booked)) is None: return
+            if len(kr:=kern(ref))>=8: per_zweck.add((amount,kr,t,bool(bid)))
+            if kn:=kern(name): per_name.add((amount,booked,kn,bool(bid)))
+        def aehnlich(booked,amount,name,ref,bid):
+            arten=(False,) if bid else (False,True)   # zwei Zeilen mit je eigener, verschiedener Bankreferenz sind laut Bank zwei Umsätze
+            kr,kn,t=kern(ref),kern(name),tag(booked)
+            return (len(kr)>=8 and any((amount,kr,t+d,x) in per_zweck for d in range(-3,4) for x in arten)) or (bool(kn) and any((amount,booked,kn,x) in per_name for x in arten))
+        for b in self.db.execute("SELECT booked,amount,name,reference,bank_ref,fingerprint FROM bank WHERE ledger='bank'"): merken(*b)
+        excel={(b['amount'],t) for b in self.db.execute("SELECT booked,amount FROM bank WHERE import_hash IS NULL AND source LIKE '% · Umsatz %'") if (t:=tag(b['booked'])) is not None}
         for parsed in parse_statement(raw,filename):
             item={'row_no':parsed['row_no'],'selected':True,'warning':'','error':None}
             if parsed.get('error'):
@@ -486,15 +498,14 @@ class Store:
                 before+=1; continue   # vor dem Datenbeginn: gar nicht erst anzeigen oder übernehmen
             fp=hashlib.sha256(json.dumps([booked,amount,name,ref],ensure_ascii=False).encode()).hexdigest()
             duplicate=bool(bid and (bid in local_refs or self.db.execute("SELECT 1 FROM bank WHERE bank_ref=? AND ledger='bank'",(bid,)).fetchone()))
-            matches=self.db.execute("SELECT COUNT(*) FROM bank WHERE fingerprint=? AND ledger='bank'",(fp,)).fetchone()[0]
             if duplicate: item.update(selected=False,warning='Bankreferenz bereits vorhanden',duplicate=True)
-            elif matches or fp in local: item.update(selected=False,warning='Ähnlicher Umsatz vorhanden – echte zweite Zahlung ausdrücklich auswählen')
-            elif aehnlich(booked,amount,name,ref,[(b['booked'],b['name'],b['reference']) for b in self.db.execute("SELECT booked,name,reference,bank_ref FROM bank WHERE ledger='bank' AND amount=? AND ABS(julianday(booked)-julianday(?))<=3",(amount,booked)) if not (bid and b['bank_ref'])]+[(b,n,r) for b,a,n,r,x in gesehen if a==amount and not (bid and x)]):
+            elif fp in local: item.update(selected=False,warning='Ähnlicher Umsatz vorhanden – echte zweite Zahlung ausdrücklich auswählen')
+            elif aehnlich(booked,amount,name,ref,bid):
                 item.update(selected=False,warning='Sehr ähnlicher Umsatz vorhanden (gleicher Betrag, gleicher Name oder Zweck, höchstens 3 Tage auseinander) – nur auswählen, wenn es wirklich eine zweite Zahlung ist')
-            elif self.db.execute("SELECT 1 FROM bank WHERE import_hash IS NULL AND source LIKE '% · Umsatz %' AND amount=? AND ABS(julianday(booked)-julianday(?))<=5",(amount,booked)).fetchone():
+            elif any((amount,tag(booked)+d) in excel for d in range(-5,6)):
                 item.update(selected=False,warning='Möglicherweise schon aus der Excel-Übernahme vorhanden – nur auswählen, wenn es ein weiterer Umsatz ist')
             item.update(booked=booked,amount=amount,name=name,reference=ref,bank_ref=bid,fingerprint=fp)
-            local.add(fp); gesehen.append((booked,amount,name,ref,bid))
+            merken(booked,amount,name,ref,bid,fp)
             if bid: local_refs.add(bid)
             out.append(item)
         return {'hash':h,'filename':filename,'rows':out,'before_start':before,'data_start':start}
