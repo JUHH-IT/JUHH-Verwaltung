@@ -393,6 +393,31 @@ class HttpTests(unittest.TestCase):
             r=json.load(request('/api/ov-abgleich',{'aendern':[{'id':999999,'ov':1,'ov_alt':None,'kv_alt':'x'}],'fest':[]},csrf))
             self.assertEqual((r['geaendert'],r['fest'],r['backup']),(0,0,None))
         self.assertEqual(anzahl('vor-ov-abgleich'),vorher)
+    def test_original_nur_bei_erfolgreichem_import(self):
+        # Daten/Importe hält nur Originale mit Eintrag in imports: ein gescheiterter Kontoauszug- oder Masterdatei-Import lässt keine Datei zurück
+        import base64, test_uebernahme
+        jar=http.cookiejar.CookieJar();client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        def request(path,data=None,csrf=None):
+            headers={'Origin':self.url,**({'Content-Type':'application/json'} if data is not None else {}),**({'X-CSRF-Token':csrf} if csrf else {})}
+            return client.open(urllib.request.Request(self.url+path,json.dumps(data).encode() if data is not None else None,headers))
+        csrf=anmelden(request)
+        importe=lambda: set(f.name for f in (app.DATA/'Importe').iterdir())
+        sicherungen=lambda: len(list((app.backups_dir()/'Vor Änderungen').glob('vor-excel-uebernahme-*')))
+        vorher=importe()
+        raw='Datum;Betrag;Name;Verwendungszweck\n03.11.2026;-2,00;Erfundener Händler;Original-Probe\nkein Datum;x;Erfunden;\n'.encode()
+        pv=json.load(request('/api/preview-bank',{'filename':'original.csv','content':base64.b64encode(raw).decode()},csrf))
+        bad=[r['row_no'] for r in pv['rows'] if r['error']];self.assertTrue(bad)
+        for sel in ([],bad):
+            with self.assertRaises(urllib.error.HTTPError) as cm: request('/api/import-bank',{'token':pv['token'],'selected':sel},csrf)
+            self.assertEqual(cm.exception.code,400)
+        self.assertEqual(importe(),vorher)                                            # gescheitert: kein Original
+        master=json.load(request('/api/preview-master',{'filename':'master.xlsx','content':base64.b64encode(test_uebernahme.master_xlsx()).decode()},csrf))
+        request('/api/import-bank',{'token':pv['token'],'selected':[2]},csrf)        # danach ändern sich die Bankumsätze
+        neu=importe()-vorher;self.assertEqual([n[-4:] for n in neu],['.csv'])        # gelungen: genau ein Original
+        zahl=sicherungen()
+        with self.assertRaises(urllib.error.HTTPError) as cm: request('/api/import-master',{'token':master['token']},csrf)
+        self.assertIn('Bankumsätze geändert',json.load(cm.exception)['error'])
+        self.assertEqual((importe()-vorher,sicherungen()),(neu,zahl))                # keine .xlsx ohne Übernahme, keine Sicherung ohne Änderung
     def test_rpj_endpoints(self):
         # 0.26: RPJ-Mittel – Jahr, Projekt, Mittelabruf, Import mit Vorschau-Schlüssel, PDF/CSV, Zuordnung; ohne Sitzung gesperrt
         import base64

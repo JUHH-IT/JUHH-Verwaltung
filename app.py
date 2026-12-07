@@ -193,10 +193,20 @@ def static_file(path):
     if STATIC.resolve() not in target.parents or target.suffix not in STATIC_TYPES or not target.is_file(): return None
     return target
 
-def keep_original(preview,raw):
-    (DATA/'Importe').mkdir(exist_ok=True)
-    suffix=Path(preview['filename']).suffix.lower()
-    (DATA/'Importe'/(preview['hash']+(suffix if suffix in IMPORT_SUFFIXES else '.csv'))).write_bytes(raw)
+IMPORT_LOCK=threading.Lock()   # Original und Import zusammen: ein gescheiterter Versuch löscht nie das Original eines parallelen Imports
+
+def keep_original(store,p,run):
+    """Import `run()` mit dem Original in Daten/Importe; scheitert er, bleibt keine Datei ohne Eintrag in imports zurück."""
+    with IMPORT_LOCK:
+        (DATA/'Importe').mkdir(exist_ok=True)
+        suffix=Path(p['preview']['filename']).suffix.lower()
+        target=DATA/'Importe'/(p['preview']['hash']+(suffix if suffix in IMPORT_SUFFIXES else '.csv'))
+        target.write_bytes(p['raw'])
+        try: return run()
+        except BaseException:
+            # zurückgerollt; ein Eintrag in imports gehört zu einer früheren, gültigen Übernahme derselben Datei
+            if not store.db.execute('SELECT 1 FROM imports WHERE hash=?',(p['preview']['hash'],)).fetchone(): target.unlink(missing_ok=True)
+            raise
 
 class LocalServer(ThreadingHTTPServer):
     allow_reuse_address = True   # verhindert „Port belegt“ direkt nach dem Beenden (unter Linux sicher, anders als unter Windows)
@@ -1187,14 +1197,12 @@ class Handler(BaseHTTPRequestHandler):
                 p=PREVIEWS.get(data['token'])
                 if not p or p['kind']!='master' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
                 if store.db.execute('SELECT 1 FROM imports WHERE hash=?',(p['preview']['hash'],)).fetchone(): raise ValueError('Diese Datei wurde bereits übernommen.')   # vor der Sicherung
-                def uebernehmen(): keep_original(p['preview'],p['raw']);return uebernahme.execute(store,p['preview'],actor)
-                saved,counts=vor_aenderung(store,'vor-excel-uebernahme',uebernehmen,data['token'])
+                saved,counts=vor_aenderung(store,'vor-excel-uebernahme',lambda: keep_original(store,p,lambda: uebernahme.execute(store,p['preview'],actor)),data['token'])
                 result={'counts':counts,'backup':saved.name}
             elif path=='/api/import-bank':
                 p=PREVIEWS.get(data['token'])
                 if not p or p['kind']!='bank' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Importvorschau abgelaufen. Datei erneut auswählen.')
-                keep_original(p['preview'],p['raw'])
-                result={'count':store.import_bank(p['preview'],data['selected'],actor)};del PREVIEWS[data['token']]
+                result={'count':keep_original(store,p,lambda: store.import_bank(p['preview'],data['selected'],actor))};PREVIEWS.pop(data['token'],None)
             elif path=='/api/book': store.book(int(data['id']),data['parts'],actor,data.get('learn') is True,data.get('confirm_no_bill') is True)
             elif path=='/api/park': workflow.park(store,int(data['id']),data.get('reason',''),actor)
             elif path=='/api/umsatz-notiz': result={'notiz':umsatzakte.notiz(store,data.get('id'),data.get('text'),actor)}
