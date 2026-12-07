@@ -306,7 +306,11 @@ def info(store, inv, today=None):
 
 def _pay_by(inv, since):
     """Feste Zahlungsfrist, wenn die Lastschrift entfällt: REPAY_DAYS ab dem Tag, an dem sie entfiel (nie vor der Fälligkeit)."""
-    return max(inv['due'], (date.fromisoformat(since or inv['due']) + timedelta(days=REPAY_DAYS)).isoformat())
+    try:
+        later = (date.fromisoformat(since or inv['due']) + timedelta(days=REPAY_DAYS)).isoformat()
+    except (ValueError, OverflowError):   # gespeichertes Datum unbrauchbar (z. B. 31.12.9999 aus einem Kontoauszug, Audit 0.61): Fälligkeit
+        later = inv['due']
+    return max(inv['due'], later)
 
 
 def payable_by(inv):

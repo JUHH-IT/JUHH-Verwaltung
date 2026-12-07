@@ -210,6 +210,23 @@ class DebitTests(Base):
         self.assertNotIn('Lastschrift', versand.reminders(self.s, [iid])[0]['reason'] or '')
         self.assertIn('Bitte überweise', versand.texts(self.s.config(), inv)[1])
 
+    def test_unbrauchbarer_rueckgabetag_bricht_nichts_ab(self):
+        # Audit 0.61: Rücklastschrift mit Buchungstag 31.12.9999 gespeichert – „+ 14 Tage“ lief über, die Gesamtdaten scheiterten für alle
+        mid = self.member()
+        self.mandate(mid)
+        iid = self.dues(mid)
+        number = self.number(iid)
+        self.submit(l.create_batch(self.s, [iid], 'Test'))
+        self.s.book(self.bank('30', f'Mitgliedsbeitrag 2027 {number}', 'g1'), [{'invoice_id': iid, 'amount': '30'}], 'Test')
+        self.s.book(self.bank('-30', f'RUECKLASTSCHRIFT {number}', 'r1'), [{'invoice_id': iid, 'amount': '-30'}], 'Test')
+        with self.s.db:
+            self.s.db.execute("UPDATE debits SET returned_on='9999-12-31' WHERE invoice_id=?", (iid,))   # so aus einem alten Import gespeichert
+        inv = self.inv(iid)
+        self.assertEqual(l.info(self.s, inv)['pay_by'], inv['due'])                         # keine feste neue Frist berechenbar: Fälligkeit
+        self.assertIn('Rücklastschrift', l.collectable(self.s)[0]['reason'])
+        self.assertEqual(len(versand.reminders(self.s, [iid])), 1)
+        self.assertEqual(self.s.snapshot(2027)['fehler'], [])
+
 
 class ReviewTests(Base):
     """Befunde der unabhängigen Prüfung von 0.15: erstellte Dateien werden erneut geprüft, nichts wird doppelt eingezogen."""
