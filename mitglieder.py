@@ -17,6 +17,7 @@ legt der Import an), kennwortgeschützte Excel-Dateien (Kennwort nur für das En
 """
 import csv
 import io
+import itertools
 import json
 import re
 import unicodedata
@@ -610,18 +611,21 @@ def unlock(raw, password=None):
 
 def read_table(raw, filename, mapper, password=None, missing='Kopfzeile nicht erkannt.'):
     """Erste Tabelle (Excel .xlsx/.xls, auch kennwortgeschützt, oder CSV) mit erkannter Kopfzeile:
-    (Zeilennummer der Kopfzeile, Zuordnung Feld → Spalte, Datenzeilen mit Zeilennummer)."""
+    (Zeilennummer der Kopfzeile, Zuordnung Feld → Spalte, Datenzeilen mit Zeilennummer).
+    Gelesen werden höchstens MAX_ROWS + 21 Zeilen; eine längere Tabelle wird abgelehnt, nie gekürzt."""
     raw = unlock(raw, password)
     def scan(rows):
         for index, row in enumerate(rows[:15]):
             mapping = mapper(row)
             if mapping:
+                if len(rows) > MAX_ROWS + 20:
+                    raise ValueError(f'Höchstens {MAX_ROWS} Zeilen je Datei.')
                 return index, mapping, [(index + 2 + n, r) for n, r in enumerate(rows[index + 1:]) if any(_clean(c) for c in r)]
         return None
     if raw[:2] == b'PK':
         import tabellen
         for sheet in tabellen.xlsx(raw).worksheets:
-            found = scan([list(r) for r in sheet.iter_rows(values_only=True, max_row=MAX_ROWS + 20, max_col=tabellen.MAX_SPALTEN)])
+            found = scan([list(r) for r in sheet.iter_rows(values_only=True, max_row=MAX_ROWS + 21, max_col=tabellen.MAX_SPALTEN)])
             if found:
                 return found
     elif raw[:4] == OLE:
@@ -629,7 +633,7 @@ def read_table(raw, filename, mapper, password=None, missing='Kopfzeile nicht er
         import tabellen
         for sheet in tabellen.xls_blaetter(raw):
             rows = []
-            for r in range(min(sheet.nrows, MAX_ROWS + 20)):
+            for r in range(min(sheet.nrows, MAX_ROWS + 21)):
                 row = []
                 for c in range(sheet.row_len(r)):
                     cell = sheet.cell(r, c)
@@ -648,11 +652,10 @@ def read_table(raw, filename, mapper, password=None, missing='Kopfzeile nicht er
             text = raw.decode('utf-8-sig')
         except UnicodeDecodeError:
             text = raw.decode('cp1252')
-        lines = text.splitlines()
-        sample = '\n'.join(lines[:15])
+        sample = ''.join(itertools.islice(io.StringIO(text, newline=None), 15))
         delimiter = max((';', '\t', ','), key=sample.count)
         try:   # newline='': csv erkennt CR (CSV für Macintosh), LF und CRLF, auch in Feldern mit Zeilenumbruch
-            found = scan(list(csv.reader(io.StringIO(text, newline=''), delimiter=delimiter)))
+            found = scan(list(itertools.islice(csv.reader(io.StringIO(text, newline=''), delimiter=delimiter), MAX_ROWS + 21)))
         except csv.Error:
             raise ValueError('Die CSV-Datei ist nicht lesbar (Trennzeichen, Anführungszeichen oder Zeilenenden prüfen).') from None
         if found:

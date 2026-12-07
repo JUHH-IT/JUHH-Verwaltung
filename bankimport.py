@@ -6,6 +6,7 @@ Dublettenprüfung und Import erfolgen in ``core.Store``.
 """
 import csv
 import io
+import itertools
 import re
 from datetime import datetime
 
@@ -103,17 +104,18 @@ def parse_csv(raw):
         text = raw.decode('utf-8-sig')
     except UnicodeDecodeError:
         text = raw.decode('cp1252')
-    lines = text.splitlines()
-    for start, line in enumerate(lines[:40]):
+    src = io.StringIO(text, newline=None)          # Zeile für Zeile: nie die ganze Datei als Zeilenliste
+    for start, line in enumerate(itertools.islice(src, 40)):
         for delimiter in (';', '\t', ','):
-            cells = next(csv.reader([line], delimiter=delimiter), [])
+            cells = next(csv.reader([line.rstrip('\n')], delimiter=delimiter), [])
             mapping = map_header(cells)
             if mapping:
                 rows = []
-                reader = csv.reader(io.StringIO('\n'.join(lines[start + 1:])), delimiter=delimiter)
-                for offset, values in enumerate(reader):
+                for offset, values in enumerate(csv.reader(src, delimiter=delimiter)):   # liest nach der Kopfzeile weiter
                     if _is_blank(values):
                         continue
+                    if len(rows) == MAX_ROWS:
+                        raise ValueError('Zu viele Zeilen in einer Datei.')
                     rows.append(_row(start + 2 + offset, values, mapping, 'name' not in mapping))
                 return rows
     raise ValueError('Kopfzeile nicht erkannt. Benötigt werden mindestens Datum (oder Buchungstag/Valuta) und Betrag.')

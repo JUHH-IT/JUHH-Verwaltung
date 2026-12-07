@@ -298,6 +298,14 @@ class GliederungImportTests(Base):
             gliederung.preview(self.s, b'a;b\n1;2\n', 'x.csv')
         self.assertIn('LVKV_Nummer', str(cm.exception))
 
+    def test_zu_lange_datei_wird_abgelehnt_nicht_gekuerzt(self):
+        from unittest import mock
+        rows = [[701, 'Hamburg-Altona', n, f'Ort {n}', 'JU'] for n in range(1, 41)]
+        with mock.patch.object(mg, 'MAX_ROWS', 10):
+            for raw, name in ((xlsx(rows, self.HEAD2), 'g.xlsx'), ('\n'.join(';'.join(map(str, r)) for r in [self.HEAD2] + rows).encode(), 'g.csv')):
+                with self.assertRaisesRegex(ValueError, 'Höchstens 10 Zeilen'):
+                    gliederung.preview(self.s, raw, name)
+
     def test_member_file_also_works(self):
         p = gliederung.preview(self.s, xlsx([person(705, 'Hamburg-Mitte', 54, 'Zentrum-Test', 'T1', 'Max', 'Probe')]), 'm.xlsx')
         self.assertEqual([(x['kv'], x['number'], x['name']) for x in p['items']], [('5500', 54, 'Zentrum-Test')])

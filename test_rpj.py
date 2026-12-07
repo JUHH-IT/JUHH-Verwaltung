@@ -288,6 +288,18 @@ class ReviewTests(Base):
         prev = rpj.preview_import(self.s, out.getvalue(), 'x.xlsx')
         self.assertEqual([r['action'] for r in prev['rows']], ['new', 'new', 'new'])
 
+    def test_csv_stoppt_an_der_zeilengrenze(self):
+        import tracemalloc
+        raw = ('Jahr;Nr;Name;a\n' + 'a\n' * 100_000).encode()
+        tracemalloc.start()
+        try:
+            with self.assertRaisesRegex(ValueError, f'Höchstens {rpj.MAX_ROWS} Projekte'):
+                rpj._table(raw)
+            spitze = tracemalloc.get_traced_memory()[1] / 2 ** 20
+        finally:
+            tracemalloc.stop()
+        self.assertLess(spitze, 5)                      # bisher alle Zeilen als Liste vor der Grenze: rund 20 MiB
+
     def test_formelsuche_bleibt_linear(self):
         import time
         import openpyxl
