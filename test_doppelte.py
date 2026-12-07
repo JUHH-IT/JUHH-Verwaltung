@@ -108,6 +108,15 @@ class DoppelteTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Höchstens'):
             doppelte.kein_duplikat(self.s, list(range(1, doppelte.MAX_GRUPPE + 2)), 'Test')
 
+    def test_grosse_gruppe_ohne_alle_paare(self):
+        # Audit 0.61: alle Paare einer Gruppe wurden gebildet – wenige tausend gleiche Mitglieder brachten den Server über die Speichergrenze
+        n = 3 * doppelte.MAX_GRUPPE
+        ids = [self.member('Erika', 'Muster', email='erika@example.org') for _ in range(n)]
+        members = self.s.rows('SELECT id,name,first_name,last_name,birth,street,zip,email FROM members')
+        self.assertLess(len(doppelte.paare(members)), doppelte.MAX_GRUPPE * (doppelte.MAX_GRUPPE - 1) // 2)
+        self.assertEqual(self.groups(), [(ids, ['gleicher Name und Geburtsdatum', 'gleicher Name und Anschrift',
+                                                'gleiche E-Mail-Adresse und Geburtsdatum'])])
+
     def test_tabelle_bleibt_beim_neuen_start(self):
         a = self.member('Erika', 'Muster')
         b = self.member('Erika', 'Muster', street='Anderer Weg 5')
