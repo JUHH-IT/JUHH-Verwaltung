@@ -91,7 +91,7 @@ class AbgleichTests(unittest.TestCase):
         altona = next(x for x in p['areas'] if x['code'] == '5100')
         self.assertEqual(altona['values'][0]['year'], 2025)
         self.assertEqual({k: altona['values'][0][k] for k in ('ffk', 'dues_share', 'opening')}, {'ffk': 20000, 'dues_share': 59499, 'opening': 59167})
-        self.assertEqual((altona['matched'], altona['labels'], altona['values_changed']), (3, 2, 3))   # Spende: Text schon gleich
+        self.assertEqual((altona['matched'], altona['labels'], altona['values_changed']), (3, 3, 3))   # Spende: automatisch nur „Spende“ (kein Buchungstext)
         self.assertEqual([(m['day'], m['amount']) for m in altona['master_only']], [('2025-05-05', -3340)])
         self.assertEqual([(m['day'], m['amount']) for m in altona['program_only']], [('2025-06-01', -3230)])
         self.assertEqual(altona['lapses'], [{'year': 2025, 'program': -58317, 'master': -58317, 'stated': 58317}])
@@ -104,7 +104,7 @@ class AbgleichTests(unittest.TestCase):
 
     def test_execute_values_and_labels(self):
         counts = a.execute(self.s, workbook(), 'Test')
-        self.assertEqual(counts, {'jahreswerte': 2, 'bezeichnungen': 3})
+        self.assertEqual(counts, {'jahreswerte': 2, 'bezeichnungen': 4})
         values = k.year_values(self.s)
         self.assertEqual((values[(2025, '5100')]['ffk'], values[(2025, '5100')]['dues_share'], values[(2025, '5100')]['opening']), (20000, 59499, 59167))
         self.assertEqual(values[(2025, '5800')]['dues_share'], 35000)

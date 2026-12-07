@@ -374,6 +374,20 @@ class ReviewTests(Base):
         line = [x for x in k.ledger(self.s, '5100', today='2026-10-28')['lines'] if x['kind'] == 'spende'][0]
         self.assertIsNone(line['recipient'])
 
+    def test_donor_name_not_shown_as_label(self):
+        """Bezeichnung einer Spende nie aus dem Buchungstext: leerer Zweck = Name des Zahlers, ein Zweck kann den Spender nennen."""
+        for ref, day in (('', '2026-03-01'), ('Spende von Rita Platzhalter', '2026-03-02')):
+            self.n += 1
+            raw = f'Datum;Betrag;Name;Verwendungszweck;Bankreferenz\n{day};100;Rita Platzhalter;{ref};k{self.n}\n'.encode()
+            self.s.import_bank(self.s.preview_bank(raw, f'k{self.n}.csv'), [2], 'Test')
+            bid = self.s.db.execute('SELECT MAX(id) FROM bank').fetchone()[0]
+            self.s.book(bid, [{'account': '8200', 'kv': '5100', 'title': 'H5', 'amount': '100'}], 'Test', confirm_no_bill=True)
+        lines = [x for x in k.ledger(self.s, '5100', today='2026-10-28')['lines'] if x['kind'] == 'spende']
+        self.assertEqual([(x['label'], x['recipient']) for x in lines], [('Spende', None)] * 2)
+        k.set_label(self.s, lines[0]['journal'], 'Spende Sommerfest', None, 'Test')   # bewusst gesetzte Bezeichnung gewinnt weiter
+        lines = [x for x in k.ledger(self.s, '5100', today='2026-10-28')['lines'] if x['kind'] == 'spende']
+        self.assertEqual([x['label'] for x in lines], ['Spende Sommerfest', 'Spende'])
+
     def test_cleanup_blocked_when_budgets_start_earlier(self):
         import bereinigung
         self.s.save_settings({'fo_start': '2025'}, 'Test')
