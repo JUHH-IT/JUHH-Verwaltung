@@ -42,6 +42,7 @@ PARK = '1370'
 SOURCE_NOTE = 'Excel-Übernahme'
 WINDOW_DAYS = 5              # Buchungs- und Wertstellungsdatum weichen zwischen Excel und Kontoauszug ab
 STATUSES = ('neu', 'zuordnen', 'parken', 'offen', 'vorhanden', 'fehlt', 'fehler')
+MAX_ROWS = 50_000            # Umsätze aller Blätter zusammen (Masterdatei über viele Jahre)
 
 
 def _norm(value):
@@ -110,7 +111,9 @@ def parse(raw):
         if not match:
             ignored.append(sheet.title)
             continue
-        values = list(sheet.iter_rows(values_only=True))
+        values = list(sheet.iter_rows(values_only=True, max_row=MAX_ROWS + 1, max_col=tabellen.MAX_SPALTEN))
+        if len(values) > MAX_ROWS:   # ablehnen statt Buchungen still abzuschneiden
+            raise ValueError(f'Blatt „{sheet.title}“ hat mehr als {MAX_ROWS} Zeilen (leere Zeilen am Ende löschen oder die Datei teilen).')
         header = None
         for index, row in enumerate(values[:10]):
             header = _header(row)
@@ -140,6 +143,8 @@ def parse(raw):
                             code=_code(get('posten')), kst=kst)
             except (ValueError, TypeError, AttributeError) as e:
                 item['error'] = str(e) if isinstance(e, ValueError) else 'Datum oder Betrag fehlt.'
+            if len(rows) == MAX_ROWS:
+                raise ValueError(f'Höchstens {MAX_ROWS} Umsätze je Datei.')
             rows.append(item)
     if not sheets:
         raise ValueError('Keine Blätter „Umsatz JJJJ“ mit den Spalten Valuta/Buchungsdatum, Verwendungszweck und Betrag gefunden.')

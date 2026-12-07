@@ -766,12 +766,12 @@ def _table(raw):
         import openpyxl
         import tabellen
         book = tabellen.xlsx(raw)
-        sheets = [[list(r) for r in s.iter_rows(values_only=True, max_row=MAX_ROWS + 20)] for s in book.worksheets]
+        sheets = [[list(r) for r in s.iter_rows(values_only=True, max_row=MAX_ROWS + 20, max_col=tabellen.MAX_SPALTEN)] for s in book.worksheets]
         if _never_calculated(raw):   # z. B. von einem Programm erzeugt und nie in Excel gespeichert: Formeln stehen ohne Wert da
             try:
                 raw_book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=False)
                 for rows, s in zip(sheets, raw_book.worksheets):
-                    for row, formulas in zip(rows, s.iter_rows(values_only=True, max_row=MAX_ROWS + 20)):
+                    for row, formulas in zip(rows, s.iter_rows(values_only=True, max_row=MAX_ROWS + 20, max_col=tabellen.MAX_SPALTEN)):
                         for i, f in enumerate(formulas):
                             if i < len(row) and row[i] is None and isinstance(f, str) and f.startswith('='):
                                 row[i] = FORMULA

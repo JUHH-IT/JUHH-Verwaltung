@@ -113,12 +113,15 @@ class XlsTests(unittest.TestCase):
                 bank_xls(xls(zeilen))
 
 
-def mappe(**teile):
-    """Kleine .xlsx (2 × 2) mit ersetzten Teilen: {Name: Funktion(alter Text) -> neuer Text}."""
+def mappe(blaetter=None, **teile):
+    """Kleine .xlsx (Standard 2 × 2) mit ersetzten Teilen: {Name: Funktion(alter Text) -> neuer Text}; `blaetter` = {Titel: Zeilen}."""
     buf = io.BytesIO()
     book = openpyxl.Workbook()
-    book.active.append(['a', 'b'])
-    book.active.append([1, 2])
+    book.remove(book.active)
+    for titel, zeilen in (blaetter or {'Sheet': [['a', 'b'], [1, 2]]}).items():
+        blatt = book.create_sheet(titel)
+        for zeile in zeilen:
+            blatt.append(zeile)
     book.save(buf)
     alt, neu = zipfile.ZipFile(io.BytesIO(buf.getvalue())), io.BytesIO()
     with zipfile.ZipFile(neu, 'w', zipfile.ZIP_DEFLATED) as z:
@@ -159,6 +162,25 @@ class XlsxTests(unittest.TestCase):
     def test_zu_viele_zellen_in_einer_zeile(self):
         breit = lambda t: t.replace('</row>', '<c><v>1</v></c>' * (tabellen.MAX_JE_ZEILE + 1) + '</row>', 1)
         self.abgelehnt(mappe(**{BLATT: breit}), 'zu groß')              # openpyxl legte je Zelle ein Wörterbuch an
+
+    def test_breite_zeilen_werden_nicht_aufgefuellt(self):
+        weit = lambda t: t.replace('<dimension ref="A1:B2"/>', '<dimension ref="A1:XFD202"/>').replace(
+            '</sheetData>', ''.join(f'<row r="{i}"><c r="XFD{i}"><v>1</v></c></row>' for i in range(3, 203)) + '</sheetData>')
+        for lesen, titel in ((uebernahme.parse, 'Umsatz 2026'), (LESER[0], 'Sheet'), (rpj._table, 'Sheet')):
+            raw = mappe({titel: [['a', 'b'], [1, 2]]}, **{BLATT: weit})
+            out, mib = spitze(lesen, raw)
+            self.assertIsInstance(out, str)                               # Kopfzeile fehlt: Meldung
+            self.assertLess(mib, 5, titel)                                # bisher je Zeile 16 384 Spalten, rund 26 MiB
+
+    def test_uebernahme_lehnt_zu_viele_zeilen_ab(self):
+        kopf = ['Valuta', 'Verwendungszweck', 'Haushaltposten', 'Betrag']
+        zeile = lambda n: [f'0{n}.06.2026', f'Umsatz {n}', 8100, 10]
+        with mock.patch.object(uebernahme, 'MAX_ROWS', 5, create=True):
+            out, _ = spitze(uebernahme.parse, mappe({'Umsatz 2026': [kopf] + [zeile(n) for n in range(1, 8)]}))
+            self.assertIn('mehr als 5 Zeilen', out)                       # nie still abschneiden
+            out, _ = spitze(uebernahme.parse, mappe({'Umsatz 2026': [kopf] + [zeile(n) for n in range(1, 4)],
+                                                     'Umsatz 2025': [kopf] + [zeile(n) for n in range(1, 4)]}))
+            self.assertIn('Höchstens 5 Umsätze', out)
 
     def test_normale_mappe_bleibt_lesbar(self):
         rows = [list(r) for r in tabellen.xlsx(mappe()).active.iter_rows(values_only=True)]

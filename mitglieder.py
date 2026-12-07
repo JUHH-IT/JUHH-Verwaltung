@@ -621,7 +621,7 @@ def read_table(raw, filename, mapper, password=None, missing='Kopfzeile nicht er
     if raw[:2] == b'PK':
         import tabellen
         for sheet in tabellen.xlsx(raw).worksheets:
-            found = scan([list(r) for r in sheet.iter_rows(values_only=True, max_row=MAX_ROWS + 20)])
+            found = scan([list(r) for r in sheet.iter_rows(values_only=True, max_row=MAX_ROWS + 20, max_col=tabellen.MAX_SPALTEN)])
             if found:
                 return found
     elif raw[:4] == OLE:
