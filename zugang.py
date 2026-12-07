@@ -3,10 +3,12 @@
 - Passwörter nur als scrypt-Hash in `users.password` (`scrypt$n$r$p$salz$hash`); leere oder ältere Einträge
   (Mac-Anmeldung über macOS, Version ≤ 0.19) gelten nie als gültiges Passwort – gesetzt wird es über
   `verwaltung.py passwort <Name>` auf dem Server oder „Passwort ändern“ in den Stammdaten.
-- Sperre nach Fehlversuchen je Gerät (Tailscale-Login bzw. Adresse) und je Benutzername: ab 5 Fehlversuchen in
-  15 Minuten wachsende Wartezeit bis 15 Minuten; zusätzlich eine Obergrenze für alle zusammen. Ein Versuch wird schon
-  vor der Passwortprüfung vorgemerkt (gleichzeitige Anfragen zählen mit) und nach Erfolg gestrichen. Die Fehlversuche
-  überstehen einen Neustart (Datei im Datenordner).
+- Sperre nach Fehlversuchen je Gerät (Tailscale-Login bzw. Adresse), bei Passwortbestätigung und -wechsel zusätzlich je
+  Sitzung: ab 5 Fehlversuchen in 15 Minuten wachsende Wartezeit bis 15 Minuten; zusätzlich eine Obergrenze für alle
+  zusammen, die nur bremst, wer selbst Fehlversuche hat. Fremde Fehlversuche sperren nie jemanden aus – deshalb keine
+  Sperre je Benutzername (Fehlanmeldungen je Name meldet `sicherheit`). Ein Versuch wird schon vor der Passwortprüfung
+  vorgemerkt (gleichzeitige Anfragen zählen mit) und nach Erfolg gestrichen. Die Fehlversuche überstehen einen Neustart
+  (Datei im Datenordner).
 - Höchstens zwei scrypt-Prüfungen gleichzeitig (Speicher), gleiche Rechenzeit für unbekannte Namen.
 - Passwörter werden nie protokolliert, gespeichert oder zurückgegeben.
 """
@@ -90,8 +92,11 @@ def find_user(db, name):
     return db.execute('SELECT * FROM users WHERE lower(name)=lower(?)', (name,)).fetchone()
 
 
-def check_login(db, name, password):
-    """Name des Benutzers bei richtigem Passwort, sonst None – in jedem Fall mit einer vollen scrypt-Prüfung."""
+def check_login(db, name, password, fingerabdruck=False):
+    """Name des Benutzers bei richtigem Passwort, sonst None – in jedem Fall mit einer vollen scrypt-Prüfung.
+
+    `fingerabdruck=True`: (Name, Fingerabdruck der geprüften Zeile) – eine neue Sitzung hängt an genau dem geprüften Stand,
+    nie an einem danach gelesenen (sonst überlebte sie einen Passwortwechsel, der während der Prüfung festgeschrieben wird)."""
     user = find_user(db, name)
     usable = isinstance(password, str) and 0 < len(password) <= MAX_LENGTH
     import rollen
@@ -100,16 +105,23 @@ def check_login(db, name, password):
     if not user or not active or not is_set(user['password']) or not usable:
         burn_time(password)
         return None
-    return user['name'] if verify(password, user['password']) else None
+    if not verify(password, user['password']):
+        return None
+    return (user['name'], fingerprint(user['password'], user['sitzung_stand'])) if fingerabdruck else user['name']
 
 
-def fingerprint(stored):
-    """Kurzer Fingerabdruck des gespeicherten Hashes: Sitzungen enden, sobald das Passwort neu gesetzt wird."""
-    return hashlib.sha256(str(stored or '').encode()).hexdigest()[:16]
+def fingerprint(password, stand):
+    """Kurzer Fingerabdruck aus Passwort-Hash und Sitzungsstand: Sitzungen enden, sobald das Passwort neu gesetzt wird
+    oder `rollen.sitzungen_beenden` den Stand hochzählt."""
+    return hashlib.sha256(f'{password}#{stand}'.encode()).hexdigest()[:16]
 
 
-def set_password(db, name, password, actor=None, create=False):
-    """Passwort setzen (Benutzer ggf. anlegen); schreibt einen Eintrag ins Änderungsprotokoll ohne das Passwort."""
+def set_password(db, name, password, actor=None, create=False, vorher=None):
+    """Passwort setzen (Benutzer ggf. anlegen); schreibt einen Eintrag ins Änderungsprotokoll ohne das Passwort.
+
+    `vorher` (eigener Wechsel): Fingerabdruck des Stands, an dem die Sitzung hängt. Hat sich der Stand seitdem geändert
+    (anderer Wechsel, Sitzungen beendet), ValueError statt Überschreiben; sonst Rückgabe des Fingerabdrucks des
+    geschriebenen Stands – nie neu gelesen, damit eine spätere Änderung auch diese Sitzung beendet."""
     clean = ' '.join(str(name or '').split())
     if not clean or len(clean) > 80 or any(c in clean for c in '<>"\'\\'):
         raise ValueError('Ungültiger Benutzername.')
@@ -117,6 +129,8 @@ def set_password(db, name, password, actor=None, create=False):
     with db:
         db.execute('BEGIN IMMEDIATE')
         user = find_user(db, clean)
+        if vorher is not None and not (user and fingerprint(user['password'], user['sitzung_stand']) == vorher):
+            raise ValueError('Die Anmeldung wurde inzwischen beendet oder das Passwort geändert. Bitte neu anmelden.')
         if user:
             db.execute('UPDATE users SET password=? WHERE id=?', (hashed, user['id']))
             clean = user['name']
@@ -131,13 +145,14 @@ def set_password(db, name, password, actor=None, create=False):
         if create:   # nur über den Verwaltungsbefehl auf dem Server: die erste Person, die sich anmelden kann, bekommt alle Rechte
             import rollen
             rollen.on_user_created(db, user['id'] if user else created)   # in derselben Transaktion wie das Anlegen
-    return clean
+    return fingerprint(hashed, user['sitzung_stand']) if vorher is not None else clean
 
 
 class Throttle:
-    """Sperre nach wiederholten Fehlversuchen je Schlüssel (Gerät, Benutzername) und für alle zusammen.
+    """Sperre nach wiederholten Fehlversuchen je Schlüssel (Gerät, Sitzung) und für alle zusammen.
 
     attempt(keys) merkt den Versuch unter Lock vor und liefert 0 – oder die Wartezeit in Sekunden, dann ohne Vormerkung.
+    Gesperrt wird nur über die eigenen Schlüssel; die Obergrenze für alle gilt nur, wenn sie schon Fehlversuche haben.
     succeeded(keys) streicht die Fehlversuche dieser Schlüssel (die Obergrenze für alle zählt weiter herunter).
     path: Datei für die Fehlversuche (überstehen einen Neustart); None = nur im Arbeitsspeicher."""
 
@@ -186,12 +201,17 @@ class Throttle:
             return 0
         return max(0, int(times[-1] + min(MAX_WAIT, 30 * 2 ** extra) - now + 0.999))
 
+    def _warten(self, keys, now):
+        # fremde Fehlversuche sperren nie: die Obergrenze für alle bremst nur, wer selbst schon Fehlversuche hat
+        alle = self._pause(self.all, GLOBAL_ATTEMPTS, now) if any(self.keys.get(k) for k in keys) else 0
+        return max([alle] + [self._pause(self.keys.get(k, []), FREE_ATTEMPTS, now) for k in keys])
+
     def wait(self, keys=('*',)):
         """Sekunden bis zum nächsten erlaubten Versuch für diese Schlüssel (0 = sofort), ohne Vormerkung."""
         with self.lock:
             now = self.clock()
             self._prune(now)
-            return max([self._pause(self.all, GLOBAL_ATTEMPTS, now)] + [self._pause(self.keys.get(k, []), FREE_ATTEMPTS, now) for k in keys])
+            return self._warten(keys, now)
 
     def gesperrt(self):
         """Gerade gesperrte Schlüssel als (Schlüssel, Versuche, Wartezeit in Sekunden); '*' = alle Geräte zusammen."""
@@ -215,7 +235,7 @@ class Throttle:
         with self.lock:
             now = self.clock()
             self._prune(now)
-            wait = max([self._pause(self.all, GLOBAL_ATTEMPTS, now)] + [self._pause(self.keys.get(k, []), FREE_ATTEMPTS, now) for k in keys])
+            wait = self._warten(keys, now)
             if wait:
                 return wait
             self.all.append(now)
