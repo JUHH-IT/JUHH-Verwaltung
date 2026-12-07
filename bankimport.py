@@ -121,13 +121,10 @@ def parse_csv(raw):
 
 def parse_xls(raw):
     import xlrd
-    try:
-        book = xlrd.open_workbook(file_contents=raw)
-    except Exception:
-        raise ValueError('Excel-Datei konnte nicht gelesen werden. Bitte den Originalexport der Bank (.xls) verwenden.')
-    for sheet in book.sheets():
+    import tabellen
+    for sheet in tabellen.xls_blaetter(raw, 'Excel-Datei konnte nicht gelesen werden. Bitte den Originalexport der Bank (.xls) verwenden.'):
         header = None
-        for r in range(min(sheet.nrows, MAX_ROWS)):
+        for r in range(sheet.nrows):
             mapping = map_header(sheet.row_values(r))
             if mapping:
                 header = (r, mapping)
@@ -136,20 +133,22 @@ def parse_xls(raw):
             continue
         header_row, mapping = header
         rows = []
-        for r in range(min(sheet.nrows, MAX_ROWS)):
+        for r in range(sheet.nrows):
             if r == header_row:
                 continue
             values = []
-            for c in range(sheet.ncols):
+            for c in range(sheet.row_len(r)):
                 cell = sheet.cell(r, c)
                 if cell.ctype == xlrd.XL_CELL_DATE:
-                    values.append(xlrd.xldate_as_datetime(cell.value, book.datemode))
+                    values.append(xlrd.xldate_as_datetime(cell.value, sheet.book.datemode))
                 elif cell.ctype == xlrd.XL_CELL_NUMBER:
                     values.append(cell.value)
                 else:
                     values.append(str(cell.value).strip())
             if _is_blank(values):
                 continue
+            if len(rows) == MAX_ROWS:   # ablehnen statt Buchungszeilen still abzuschneiden
+                raise ValueError('Zu viele Zeilen in einer Datei.')
             rows.append(_row(r + 1, values, mapping, 'name' not in mapping))
         return rows
     raise ValueError('Kopfzeile nicht gefunden. Erwartet werden Spalten wie „Valuta“, „Verwendungszweck“ und „Betrag“.')

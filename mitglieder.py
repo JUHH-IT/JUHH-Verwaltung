@@ -630,18 +630,15 @@ def read_table(raw, filename, mapper, password=None, missing='Kopfzeile nicht er
                 return found
     elif raw[:4] == OLE:
         import xlrd
-        try:
-            book = xlrd.open_workbook(file_contents=raw)
-        except Exception:
-            raise ValueError('Excel-Datei (.xls) konnte nicht gelesen werden.') from None
-        for sheet in book.sheets():
+        import tabellen
+        for sheet in tabellen.xls_blaetter(raw):
             rows = []
             for r in range(min(sheet.nrows, MAX_ROWS + 20)):
                 row = []
-                for c in range(sheet.ncols):
+                for c in range(sheet.row_len(r)):
                     cell = sheet.cell(r, c)
                     if cell.ctype == xlrd.XL_CELL_DATE:
-                        row.append(xlrd.xldate_as_datetime(cell.value, book.datemode))
+                        row.append(xlrd.xldate_as_datetime(cell.value, sheet.book.datemode))
                     elif cell.ctype == xlrd.XL_CELL_NUMBER:
                         row.append(int(cell.value) if float(cell.value).is_integer() else cell.value)
                     else:
