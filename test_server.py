@@ -340,6 +340,72 @@ class ServerHttpTests(unittest.TestCase):
             self.assertGreater(zugang.Throttle(path=Path(tmp) / '.anmeldesperre').wait(('geraet:x',)), 0)
             self.assertEqual(stat.S_IMODE((Path(tmp) / '.anmeldesperre').stat().st_mode), 0o600)
 
+    def roh(self, path, body, sid, csrf):
+        """POST mit beliebigen Bytes als Inhalt (auch kein gültiges JSON) – Status und Antwort."""
+        req = urllib.request.Request(self.url + path, body, {'Host': 'ju-finanzen.beispiel.ts.net', 'Origin': ADRESSE, 'Content-Type': 'application/json',
+                                                             'Cookie': f'__Host-ju_session={sid}', 'X-CSRF-Token': csrf})
+        try:
+            with urllib.request.urlopen(req) as r:
+                return r.status, json.loads(r.read() or b'{}')
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read() or b'{}')
+
+    def zwei_personen(self):
+        """Lennert-Gust (alle Rechte) und eine Person ohne Rolle, beide angemeldet: [(sid, csrf), (sid, csrf)]."""
+        self.user()
+        self.user('Ohne-Rolle')   # nicht die erste Person: bleibt ohne Rolle
+        out = []
+        for name in ('Lennert-Gust', 'Ohne-Rolle'):
+            status, body, headers = self.call('/api/login', {'name': name, 'password': PASSWORT})
+            self.assertEqual(status, 200)
+            out.append((headers['Set-Cookie'].split(';')[0].split('=', 1)[1], body['csrf']))
+        return out
+
+    # Befund json-expansion-unbounded-before-rollen.allowed: wer den Weg nicht nutzen darf, wird abgewiesen, bevor der Inhalt gelesen
+    # und als JSON ausgewertet wird – ein kaputter Inhalt ergibt deshalb 403/503/428 statt 400
+    def test_ohne_recht_vor_dem_lesen(self):
+        (_, _), (ohne, ohne_csrf) = self.zwei_personen()
+        self.assertEqual(self.roh('/api/member', b'{', ohne, ohne_csrf)[0], 403)
+
+    def test_bestaetigung_vor_dem_lesen(self):
+        (admin, admin_csrf), _ = self.zwei_personen()
+        self.assertEqual(self.roh('/api/rolle', b'{', admin, admin_csrf), (428, {'error': 'Bitte zur Bestätigung dein Passwort eingeben.', 'confirm': True}))
+
+    def test_sperre_vor_dem_lesen(self):
+        (admin, admin_csrf), (ohne, ohne_csrf) = self.zwei_personen()
+        store = Store(app.DB)
+        try:
+            app.sicherheit.notfall_an(store.db, 'Lennert-Gust', 'Erfundener Testfall')
+        finally:
+            store.db.close()
+
+        def aus():
+            db = Store(app.DB)
+            try:
+                app.sicherheit.notfall_aus(db.db, 'Lennert-Gust')
+            finally:
+                db.db.close()
+        self.addCleanup(aus)
+        status, body = self.roh('/api/password', b'{', ohne, ohne_csrf)                    # frei für alle, aber nicht im Notfall
+        self.assertEqual((status, body.get('sperre')), (503, 'notfall'))
+        self.assertEqual(self.roh('/api/mail-test', b'{', admin, admin_csrf)[0], 503)     # Notfall: Versand angehalten, auch für die Verwaltung
+        self.assertEqual(self.roh('/api/bestaetigen', b'{', ohne, ohne_csrf)[0], 400)     # im Notfall erlaubt: der Inhalt wird gelesen
+
+    def test_zahl_der_json_werte_begrenzt(self):
+        # leere Objekte brauchen in json.loads rund 25 Byte Speicher je Byte – die Zahl der Werte ist begrenzt, nicht nur die Bytes
+        (admin, admin_csrf), (ohne, ohne_csrf) = self.zwei_personen()
+        flut = b'{"x":[' + b','.join([b'{}'] * 333_000) + b']}'                             # gut 1 MB, ein freier Weg ohne Recht
+        self.assertEqual(self.roh('/api/bestaetigen', flut, ohne, ohne_csrf), (413, {'error': 'Zu viele Angaben in einer Anfrage.'}))
+        groesste = {'token': 'abgelaufen', 'batch': 0, 'bank_id': 1,                         # größte echte Liste: 5000 Zahlungen außerhalb (sepadatei.MAX_ITEMS)
+                    'choices': {str(i): {'external': {'name': 'Erika Muster', 'number': str(i), 'kv': '5100', 'reason': 'ausgetreten'}} for i in range(5000)}}
+        status, body = self.roh('/api/sepa-aufteilen', json.dumps(groesste).encode(), admin, admin_csrf)
+        self.assertEqual((status, body['error']), (400, 'Vorschau abgelaufen. Datei erneut auswählen.'))   # nicht 413
+        csv = 'Datum;Betrag;Name;Verwendungszweck\n' + ''.join(f'0{1 + i % 9}.11.2026;-1,{i % 100:02d};Erfundener Händler {i};Probe {i}\n' for i in range(20_000))
+        datei = {'filename': 'gross.csv', 'content': __import__('base64').b64encode(csv.encode()).decode()}
+        status, body = self.roh('/api/preview-bank', json.dumps(datei).encode(), admin, admin_csrf)
+        self.assertEqual((status, len(body.get('rows', []))), (200, 20_000))                 # ein Upload ist ein Text: zählt nicht
+        app.PREVIEWS.clear()
+
     def test_request_limits_before_reading(self):
         self.user()
         status, body, _ = self.call('/api/login', {'name': 'x', 'password': 'y' * 9000})
