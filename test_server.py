@@ -387,6 +387,26 @@ class ServerHttpTests(unittest.TestCase):
         self.assertEqual(self.login(neu)[0], 401)
         self.assertEqual(self.login('Von-der-Verwaltung-1')[0], 200)
 
+    def test_fremde_fehlversuche_sperren_niemanden_aus(self):
+        """Fehlversuche mit einem fremden Namen sperren nur das eigene Gerät – nie die Person auf anderen Geräten oder in ihrer Sitzung;
+        die Obergrenze für alle bremst nur Geräte mit eigenen Fehlversuchen."""
+        self.user()
+        geraet = lambda name: {'Tailscale-User-Login': f'{name}@example.org'}
+        _, body, sid, _ = self.login(headers=geraet('opfer'))
+        for _ in range(zugang.FREE_ATTEMPTS):
+            self.assertEqual(self.call('/api/login', {'name': '  LENNERT-gust ', 'password': 'falsch-falsch-falsch'}, headers=geraet('a'))[0], 401)
+        self.assertEqual(self.login(headers=geraet('a'))[0], 429)                      # Brute Force: das Gerät wartet, auch mit richtigem Passwort
+        self.assertEqual(self.login(headers=geraet('neu'))[0], 200)
+        self.assertEqual(self.call('/api/bestaetigen', {'password': PASSWORT}, cookie=sid, csrf=body['csrf'], headers=geraet('opfer'))[0], 200)
+        app.THROTTLE = zugang.Throttle()
+        for d in range(6):                                                             # Obergrenze für alle erreicht (6 × 5 = 30)
+            for i in range(zugang.FREE_ATTEMPTS):
+                self.assertEqual(self.call('/api/login', {'name': f'zufall-{d}-{i}', 'password': 'falsch-falsch-falsch'}, headers=geraet(f'g{d}'))[0], 401)
+        self.assertEqual(self.login(headers=geraet('frisch'))[0], 200)
+        self.assertEqual(self.call('/api/bestaetigen', {'password': PASSWORT}, cookie=sid, csrf=body['csrf'], headers=geraet('opfer'))[0], 200)
+        self.assertEqual(self.login('falsch-falsch-falsch', headers=geraet('g6'))[0], 401)   # ein neues Gerät: ein Versuch …
+        self.assertEqual(self.login(headers=geraet('g6'))[0], 429)                            # … dann gilt die Obergrenze
+
     def test_gzip_for_browsers(self):
         import gzip as gz
         self.user()

@@ -229,14 +229,14 @@ class SicherheitHttpTests(unittest.TestCase):
         self.assertNotIn(self.chefin['cookie'], json.dumps(data))                           # nie den Sitzungsschlüssel ausliefern
         andere = [x for x in data['sitzungen'] if x['person'] == 'Vorsitz']
         self.assertEqual(len(andere), 1)
-        sperre = next(x for x in data['sperren'] if x['wert'] == 'Vorsitz')
-        self.assertNotIn('name:', json.dumps(data['sperren']))                               # Kennung statt Schlüssel
-        self.assertEqual(sperre['art'], 'Name')
+        self.assertEqual({x['art'] for x in data['sperren']}, {'Gerät'})                    # nur das eigene Gerät, nie der Name (fremde Fehlversuche)
+        sperre = data['sperren'][0]
+        self.assertNotIn('geraet:', json.dumps(data['sperren']))                             # Kennung statt Schlüssel
         eigene = next(x for x in data['sitzungen'] if x['eigene'])
         self.assertEqual(self.post(self.chefin, '/api/sitzung-beenden', {'id': eigene['id']})[0], 400)
         self.assertEqual(self.post(self.chefin, '/api/sitzung-beenden', {'id': andere[0]['id']})[0], 200)
         self.assertEqual(self.get(vorsitz, '/api/data?year=2026')[0], 401)
-        for x in data['sperren']:                                                            # Name und Gerät sind gesperrt
+        for x in data['sperren']:                                                            # das Gerät ist gesperrt
             self.assertEqual(self.post(self.chefin, '/api/sperre-aufheben', {'key': x['key']})[0], 200)
         self.assertEqual(self.post(self.chefin, '/api/sperre-aufheben', {'key': sperre['key']})[0], 400)   # schon frei
         self.assertEqual(self.call('/api/login', {'name': 'Vorsitz', 'password': PASSWORT})[0], 200)
@@ -244,14 +244,21 @@ class SicherheitHttpTests(unittest.TestCase):
         self.assertIn('version', data['system'])
         self.assertEqual(self.post(self.chefin, '/api/dateipruefung', {})[1]['ergebnis']['verfuegbar'], False)
 
+    def test_bestaetigung_sperrt_sitzung_statt_name(self):
+        who = self.login('Chefin', confirm=False)
+        for _ in range(zugang.FREE_ATTEMPTS):
+            self.assertEqual(self.post(who, '/api/bestaetigen', {'password': 'falsch-falsch'})[0], 400)
+        self.assertEqual(self.post(who, '/api/bestaetigen', {'password': PASSWORT})[0], 429)
+        arten = {(x['art'], x['wert']) for x in self.get(self.chefin, '/api/sicherheit-verwaltung')[1]['sperren']}
+        self.assertEqual(arten, {('Sitzung', 'Chefin'), ('Gerät', '127.0.0.1')})          # Sitzung mit Person, kein Name
+
     def test_unbekannter_name_nicht_im_protokoll(self):
         for _ in range(zugang.FREE_ATTEMPTS + 1):
             self.call('/api/login', {'name': 'Mein-Geheimes-Passwort-7', 'password': 'x'})
         data = self.get(self.chefin, '/api/sicherheit-verwaltung')[1]
         self.assertNotIn('geheimes', json.dumps(data).lower())
-        sperre = next(x for x in data['sperren'] if x['art'] == 'Name')
-        self.assertEqual(sperre['wert'], 'unbekannter Name')
-        self.assertEqual(self.post(self.chefin, '/api/sperre-aufheben', {'key': sperre['key']})[0], 200)
+        self.assertEqual([x['art'] for x in data['sperren']], ['Gerät'])                   # kein Name in der Sperrliste
+        self.assertEqual(self.post(self.chefin, '/api/sperre-aufheben', {'key': data['sperren'][0]['key']})[0], 200)
         self.assertNotIn('geheimes', json.dumps(self.events('')).lower())
 
     def test_bestaetigung_umfasst_kritische_adressen(self):

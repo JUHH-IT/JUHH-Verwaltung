@@ -427,6 +427,8 @@ class Handler(BaseHTTPRequestHandler):
             if k=='*': art,wert='alle',''
             elif kind=='name':
                 user=zugang.find_user(store.db,value);art,wert='Name',user['name'] if user else 'unbekannter Name'
+            elif kind=='sitzung':   # Passwortbestätigung/-wechsel: Person der Sitzung (öffentliche Kennung wie in `sitzungen`)
+                art,wert='Sitzung',next((v['actor'] for sid,v in list(SESSIONS.items()) if hashlib.sha256(sid.encode()).hexdigest()[:16]==value),'beendete Sitzung')
             else: art,wert='Gerät',value
             result.append({'key':hashlib.sha256(k.encode()).hexdigest()[:16],'art':art,'wert':wert,'versuche':n,'wartet_sekunden':w})
         return result
@@ -798,8 +800,9 @@ class Handler(BaseHTTPRequestHandler):
         store=Store(DB)
         try:
             if path=='/api/login':
-                # Benutzername und Passwort; Sperre je Gerät und Benutzername (Versuch wird vorgemerkt), neue Sitzung am geprüften Stand
-                keys=('geraet:'+self.device(),'name:'+' '.join(str(data.get('name') or '').split()).lower()[:80])
+                # Benutzername und Passwort; Sperre nur je Gerät (Versuch wird vorgemerkt) – fremde Fehlversuche sperren niemanden aus,
+                # Fehlanmeldungen je Name meldet sicherheit; neue Sitzung am geprüften Stand
+                keys=('geraet:'+self.device(),)
                 wait=THROTTLE.attempt(keys)
                 if wait: return self.send(429,{'error':f'Zu viele Fehlversuche. Bitte {wait_text(wait)} warten.','wait':wait})
                 actor,fp=zugang.check_login(store.db,data.get('name'),data.get('password'),fingerabdruck=True) or (None,None)
@@ -827,7 +830,7 @@ class Handler(BaseHTTPRequestHandler):
                 # eigenes Passwort ändern: altes Passwort nötig; andere Sitzungen dieses Benutzers enden
                 if keycloak_mode() and not notzugang(store.db,actor):
                     raise ValueError('Dein Passwort änderst du bei Keycloak: Einstellungen → Anmeldung → „Passwort ändern“.')
-                keys=('geraet:'+self.device(),'name:'+actor.lower())
+                keys=('geraet:'+self.device(),'sitzung:'+hashlib.sha256(self.session_id().encode()).hexdigest()[:16])   # nur eigene Fehlversuche zählen
                 wait=THROTTLE.attempt(keys)
                 if wait: return self.send(429,{'error':f'Zu viele Fehlversuche. Bitte {wait_text(wait)} warten.','wait':wait})
                 if not zugang.check_login(store.db,actor,data.get('current')): raise ValueError('Das bisherige Passwort ist falsch.')
@@ -845,7 +848,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Passwortbestätigung für kritische Aktionen; Fehlversuche zählen wie bei der Anmeldung.
                 # Keycloak-Betrieb: nur der Notzugang bestätigt mit Passwort, alle anderen melden sich erneut bei Keycloak an
                 if keycloak_mode() and not notzugang(store.db,actor): raise ValueError('Bitte zur Bestätigung erneut über Keycloak anmelden.')
-                keys=('geraet:'+self.device(),'name:'+actor.lower())
+                keys=('geraet:'+self.device(),'sitzung:'+hashlib.sha256(self.session_id().encode()).hexdigest()[:16])   # nur eigene Fehlversuche zählen
                 wait=THROTTLE.attempt(keys)
                 if wait: return self.send(429,{'error':f'Zu viele Fehlversuche. Bitte {wait_text(wait)} warten.','wait':wait})
                 if not zugang.check_login(store.db,actor,data.get('password')):

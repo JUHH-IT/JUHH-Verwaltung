@@ -3,10 +3,12 @@
 - Passwörter nur als scrypt-Hash in `users.password` (`scrypt$n$r$p$salz$hash`); leere oder ältere Einträge
   (Mac-Anmeldung über macOS, Version ≤ 0.19) gelten nie als gültiges Passwort – gesetzt wird es über
   `verwaltung.py passwort <Name>` auf dem Server oder „Passwort ändern“ in den Stammdaten.
-- Sperre nach Fehlversuchen je Gerät (Tailscale-Login bzw. Adresse) und je Benutzername: ab 5 Fehlversuchen in
-  15 Minuten wachsende Wartezeit bis 15 Minuten; zusätzlich eine Obergrenze für alle zusammen. Ein Versuch wird schon
-  vor der Passwortprüfung vorgemerkt (gleichzeitige Anfragen zählen mit) und nach Erfolg gestrichen. Die Fehlversuche
-  überstehen einen Neustart (Datei im Datenordner).
+- Sperre nach Fehlversuchen je Gerät (Tailscale-Login bzw. Adresse), bei Passwortbestätigung und -wechsel zusätzlich je
+  Sitzung: ab 5 Fehlversuchen in 15 Minuten wachsende Wartezeit bis 15 Minuten; zusätzlich eine Obergrenze für alle
+  zusammen, die nur bremst, wer selbst Fehlversuche hat. Fremde Fehlversuche sperren nie jemanden aus – deshalb keine
+  Sperre je Benutzername (Fehlanmeldungen je Name meldet `sicherheit`). Ein Versuch wird schon vor der Passwortprüfung
+  vorgemerkt (gleichzeitige Anfragen zählen mit) und nach Erfolg gestrichen. Die Fehlversuche überstehen einen Neustart
+  (Datei im Datenordner).
 - Höchstens zwei scrypt-Prüfungen gleichzeitig (Speicher), gleiche Rechenzeit für unbekannte Namen.
 - Passwörter werden nie protokolliert, gespeichert oder zurückgegeben.
 """
@@ -147,9 +149,10 @@ def set_password(db, name, password, actor=None, create=False, vorher=None):
 
 
 class Throttle:
-    """Sperre nach wiederholten Fehlversuchen je Schlüssel (Gerät, Benutzername) und für alle zusammen.
+    """Sperre nach wiederholten Fehlversuchen je Schlüssel (Gerät, Sitzung) und für alle zusammen.
 
     attempt(keys) merkt den Versuch unter Lock vor und liefert 0 – oder die Wartezeit in Sekunden, dann ohne Vormerkung.
+    Gesperrt wird nur über die eigenen Schlüssel; die Obergrenze für alle gilt nur, wenn sie schon Fehlversuche haben.
     succeeded(keys) streicht die Fehlversuche dieser Schlüssel (die Obergrenze für alle zählt weiter herunter).
     path: Datei für die Fehlversuche (überstehen einen Neustart); None = nur im Arbeitsspeicher."""
 
@@ -198,12 +201,17 @@ class Throttle:
             return 0
         return max(0, int(times[-1] + min(MAX_WAIT, 30 * 2 ** extra) - now + 0.999))
 
+    def _warten(self, keys, now):
+        # fremde Fehlversuche sperren nie: die Obergrenze für alle bremst nur, wer selbst schon Fehlversuche hat
+        alle = self._pause(self.all, GLOBAL_ATTEMPTS, now) if any(self.keys.get(k) for k in keys) else 0
+        return max([alle] + [self._pause(self.keys.get(k, []), FREE_ATTEMPTS, now) for k in keys])
+
     def wait(self, keys=('*',)):
         """Sekunden bis zum nächsten erlaubten Versuch für diese Schlüssel (0 = sofort), ohne Vormerkung."""
         with self.lock:
             now = self.clock()
             self._prune(now)
-            return max([self._pause(self.all, GLOBAL_ATTEMPTS, now)] + [self._pause(self.keys.get(k, []), FREE_ATTEMPTS, now) for k in keys])
+            return self._warten(keys, now)
 
     def gesperrt(self):
         """Gerade gesperrte Schlüssel als (Schlüssel, Versuche, Wartezeit in Sekunden); '*' = alle Geräte zusammen."""
@@ -227,7 +235,7 @@ class Throttle:
         with self.lock:
             now = self.clock()
             self._prune(now)
-            wait = max([self._pause(self.all, GLOBAL_ATTEMPTS, now)] + [self._pause(self.keys.get(k, []), FREE_ATTEMPTS, now) for k in keys])
+            wait = self._warten(keys, now)
             if wait:
                 return wait
             self.all.append(now)
