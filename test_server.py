@@ -594,6 +594,112 @@ class VerwaltungTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertTrue((self.base / 'Daten' / 'Belege' / 'ER-2026-002.pdf').is_file())
 
+    def test_take_over_confirms_access_changes_and_never_opens_emergency_access(self):
+        import rollen
+        import sicherheit
+        for args in (('passwort', 'chef.test'), ('passwort', 'kasse.test', '--neu')):
+            self.assertEqual(self.run_cmd(*args, stdin=f'{PASSWORT}\n{PASSWORT}\n')[0], 0)
+        self.assertEqual(self.run_cmd('rolle', 'kasse.test', 'Schatzmeister')[0], 0)
+        live = self.base / 'Daten' / 'finanzen.sqlite3'
+        copy = self.base / 'kopie.sqlite3'
+        src, con = sqlite3.connect(live), sqlite3.connect(copy)
+        src.backup(con)
+        src.close()
+        with con:                                                                        # Sicherung vor der Rücksicherung verändert
+            con.execute("INSERT INTO user_roles(user_id,role_id) SELECT u.id,r.id FROM users u, roles r WHERE u.name='kasse.test' AND r.name='Administrator'")
+            con.execute('CREATE TABLE IF NOT EXISTS sicherheit_zustand(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
+            con.execute("INSERT INTO sicherheit_zustand VALUES('notzugang','{\"bis\": \"2099-01-01T00:00:00\", \"von\": \"x\"}')")
+        con.close()
+        source = self.base / 'JU-Sicherung.zip'
+        with zipfile.ZipFile(source, 'w') as z:
+            z.write(copy, 'Daten/finanzen.sqlite3')
+
+        def rechte():
+            con = sqlite3.connect(live)
+            try:
+                return rollen.rights_of(con, 'kasse.test')
+            finally:
+                con.close()
+        vorher = rechte()
+        code, out = self.run_cmd('uebernehmen', str(source), '--ersetzen')
+        self.assertNotEqual(code, 0)
+        self.assertIn('weichen vom jetzigen Stand ab: kasse.test\n', out)                 # nur die geänderte Person
+        self.assertIn('--zugaenge', out)
+        self.assertEqual(rechte(), vorher)                                                # nichts übernommen, nichts zur Seite gelegt
+        self.assertFalse((self.base / 'Sicherungen' / 'Vor Änderungen').exists())
+        code, out = self.run_cmd('uebernehmen', str(source), '--ersetzen', '--zugaenge')
+        self.assertEqual(code, 0, out)
+        self.assertIn('kasse.test', out)
+        self.assertEqual(rechte().get('verwaltung'), 'schreiben')                         # bewusst bestätigt
+        con = sqlite3.connect(live)
+        try:
+            self.assertIsNone(sicherheit.notzugang_offen(con))                            # Freischaltung kommt nie aus einer Sicherung
+        finally:
+            con.close()
+
+
+class UebernehmenBefehlTests(unittest.TestCase):
+    """server/ju-finanzen uebernehmen: root legt im Ordner des Dienstbenutzers nichts an und folgt dort keinem Verweis.
+
+    Läuft gegen eine Kopie des Befehls mit Testpfaden; id, systemctl und runuser sind Attrappen (runuser hält jeden Aufruf fest
+    und führt ihn als derselbe Benutzer aus), das Programm ist eine Attrappe, die die übergebene Datei festhält."""
+    SCRIPT = Path(__file__).resolve().parent / 'server' / 'ju-finanzen'
+
+    def setUp(self):
+        import shlex
+        import shutil
+        if sys.platform == 'win32' or not shutil.which('bash') or not shutil.which('realpath'):
+            self.skipTest('braucht bash und realpath')
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.w = w = Path(tmp.name)
+        q = shlex.quote(str(w))
+        self.lib = w / 'var' / 'lib' / 'ju-finanzen'
+        (self.lib / 'Sicherungen' / 'Automatisch').mkdir(parents=True)
+        (w / 'etc').mkdir()
+        (w / 'etc' / 'ju-finanzen.env').write_text(f'JU_FINANZEN_DATEN={self.lib}/Daten\nJU_FINANZEN_SICHERUNGEN={self.lib}/Sicherungen\n', encoding='utf-8')
+        for name, text in (('stub/id', 'echo 0\n'), ('stub/systemctl', '[ "$1" != is-active ] || exit 3\n'),
+                           ('stub/runuser', f'[ "$1" = -u ] && [ "$3" = -- ] || exit 2\nprintf "%s\\n" "$*" >> {q}/runuser.log\nshift 3\nexec "$@"\n'),
+                           ('app/venv/bin/python', f'cp "$3" {q}/uebergeben\nprintf "%s\\n" "$3" "$4" > {q}/aufruf\n')):
+            (w / name).parent.mkdir(parents=True, exist_ok=True)
+            (w / name).write_text('#!/bin/sh\n' + text, encoding='utf-8')
+            (w / name).chmod(0o755)
+        script = self.SCRIPT.read_text(encoding='utf-8')
+        for alt, neu in (('ENV_FILE=/etc/ju-finanzen/ju-finanzen.env', f'ENV_FILE={q}/etc/ju-finanzen.env'), ('APP=/opt/ju-finanzen/current', f'APP={q}/app')):
+            self.assertEqual(script.count(alt), 1, alt)
+            script = script.replace(alt, neu)
+        (w / 'ju-finanzen').write_text(script, encoding='utf-8')
+
+    def lauf(self, quelle, ordner):
+        """Wie „sudo ju-finanzen uebernehmen <quelle> --ersetzen“ aus `ordner`; liefert (Ergebnis, Aufrufe von runuser, übergebene Datei)."""
+        r = subprocess.run(['bash', str(self.w / 'ju-finanzen'), 'uebernehmen', quelle, '--ersetzen'], cwd=ordner, capture_output=True, text=True,
+                           timeout=60, env={**os.environ, 'PATH': f"{self.w / 'stub'}:{os.environ.get('PATH', '/usr/bin:/bin')}"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        tmp, weiter = (self.w / 'aufruf').read_text(encoding='utf-8').splitlines()
+        self.assertEqual((Path(tmp).parent, weiter), (self.lib, '--ersetzen'))
+        self.assertFalse(Path(tmp).exists())                                              # danach weggeräumt
+        log = (self.w / 'runuser.log').read_text(encoding='utf-8')
+        self.assertIn(f'-u jufinanzen -- mktemp {self.lib}/.uebernahme-XXXXXX\n', log)   # die Zwischendatei legt der Dienstbenutzer an, nicht root
+        return log, tmp, (self.w / 'uebergeben').read_bytes()
+
+    def test_sicherung_im_datenordner_liest_der_dienstbenutzer_selbst(self):
+        geheim = self.w / 'nur-root'
+        geheim.write_bytes(b'GEHEIM-NUR-ROOT')
+        verweis = self.lib / 'Sicherungen' / 'Automatisch' / 'finanzen-2026-01-01.sqlite3'
+        verweis.symlink_to(geheim)                                                        # vom Dienstbenutzer ersetzte Tagessicherung
+        log, tmp, _ = self.lauf('Automatisch/finanzen-2026-01-01.sqlite3', self.lib / 'Sicherungen')   # relativ: vor cd / absolut gemacht
+        self.assertIn(f'-u jufinanzen -- cp -- {verweis} {tmp}\n', log)                   # Pfad unverändert (Verweis nicht aufgelöst) an den Dienstbenutzer
+        self.assertNotIn(str(geheim), log)
+
+    def test_datei_ausserhalb_oeffnet_root_und_gibt_sie_ueber_stdin(self):
+        heim = self.w / 'home' / 'admin'
+        heim.mkdir(parents=True)
+        (heim / 'JU-Sicherung.zip').write_bytes(b'PK-Testinhalt')
+        log, tmp, inhalt = self.lauf('JU-Sicherung.zip', heim)
+        self.assertEqual(inhalt, b'PK-Testinhalt')
+        self.assertIn(f'-u jufinanzen -- sh -c cat > "$1" sh {tmp}\n', log)
+        self.assertNotIn('JU-Sicherung.zip', log)                                         # der Dienstbenutzer bekommt den Pfad nie
+
 
 class AktualisierenTests(unittest.TestCase):
     """server/aktualisieren.sh: Update aus dem Git-Repository – nur freigegebene Versionen (Tag v<Version>), nie rückwärts.
@@ -711,6 +817,18 @@ class AktualisierenTests(unittest.TestCase):
         self.git(self.origin, 'checkout', '--quiet', '-b', 'nebenzweig')
         self.release('0.11')                                 # Tag auf einem Zweig, der nie nach main kam
         self.git(self.origin, 'checkout', '--quiet', 'main')
+        before = self.head()
+        result = self.run_script('--ohne-installation', '0.11')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('nicht auf dem Zweig main', result.stderr)
+        self.assertEqual(self.head(), before)
+
+    def test_tag_on_intermediate_commit_of_merged_branch_is_refused(self):
+        self.git(self.origin, 'checkout', '--quiet', '-b', 'pr-zweig')
+        self.release('0.11', installer='#!/bin/sh\necho zwischenstand\n')   # Zwischenstand des Zweigs, nie selbst ein Stand von main
+        self.release('0.10', tag='zurueckgenommen')
+        self.git(self.origin, 'checkout', '--quiet', 'main')
+        self.git(self.origin, 'merge', '--quiet', '--no-ff', '-m', 'Merge pull request', 'pr-zweig')
         before = self.head()
         result = self.run_script('--ohne-installation', '0.11')
         self.assertNotEqual(result.returncode, 0)
