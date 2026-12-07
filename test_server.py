@@ -823,6 +823,18 @@ class AktualisierenTests(unittest.TestCase):
         self.assertIn('nicht auf dem Zweig main', result.stderr)
         self.assertEqual(self.head(), before)
 
+    def test_tag_on_intermediate_commit_of_merged_branch_is_refused(self):
+        self.git(self.origin, 'checkout', '--quiet', '-b', 'pr-zweig')
+        self.release('0.11', installer='#!/bin/sh\necho zwischenstand\n')   # Zwischenstand des Zweigs, nie selbst ein Stand von main
+        self.release('0.10', tag='zurueckgenommen')
+        self.git(self.origin, 'checkout', '--quiet', 'main')
+        self.git(self.origin, 'merge', '--quiet', '--no-ff', '-m', 'Merge pull request', 'pr-zweig')
+        before = self.head()
+        result = self.run_script('--ohne-installation', '0.11')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('nicht auf dem Zweig main', result.stderr)
+        self.assertEqual(self.head(), before)
+
     def test_branch_named_like_a_tag_is_ignored(self):
         self.git(self.origin, 'checkout', '--quiet', '-b', 'v0.10', 'v0.2')   # Zweig „v0.10“ mit altem Inhalt
         self.git(self.origin, 'checkout', '--quiet', 'main')
