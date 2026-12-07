@@ -476,6 +476,29 @@ class RollenHttpTests(unittest.TestCase):
         self.assertEqual({k: v for k, v in d.items() if k != 'payments'}, {k: v for k, v in full.items() if k != 'payments'})
         self.assertNotIn('Erika', json.dumps(d))
 
+    def test_budget_transfer_with_bill_needs_accounting(self):
+        """Umbuchung mit Bezug auf eine Eingangsrechnung schreibt Nummer und Gläubiger in den Buchungstext – nur mit „Buchhaltung lesen“."""
+        import verbindlichkeiten
+        store = Store(app.DB)
+        try:
+            bill = verbindlichkeiten.create(store, {'creditor': 'Druckerei Muster GmbH', 'iban': 'DE89 3704 0044 0532 0130 00', 'ext_number': 'RE-4711',
+                                                    'issued': '2026-10-20', 'due': '', 'kv': 'LV',
+                                                    'lines': [{'description': 'Flyer', 'amount': '119', 'account': '4430', 'title': 'H32'}]}, 'Chefin')[0]
+        finally:
+            store.db.close()
+        base = {'to': '5100', 'from': '5200', 'amount': '1', 'reason': 'Sommerfest'}
+        self.rolle('Nur Verband', {'verband': 'schreiben'})
+        self.rolle('Verband und Buchhaltung lesen', {'verband': 'schreiben', 'buchhaltung': 'lesen'})
+        who = self.person('Verband-Person', 'Nur Verband')
+        self.assertEqual(self.post(who, '/api/kv-transfer', {**base, 'bill_id': bill})[0], 403)
+        self.assertEqual(self.post(who, '/api/kv-transfer', {**base, 'bill_id': 999})[0], 403)   # auch kein Ja/Nein, ob es die Rechnung gibt
+        self.assertNotIn('RE-4711', json.dumps(self.get(who, '/api/data?year=2026')[1]['kv_transfers']))
+        self.assertEqual(self.post(who, '/api/kv-transfer', base)[0], 200)                        # ohne Rechnungsbezug wie bisher
+        both = self.person('Beides-Person', 'Verband und Buchhaltung lesen')
+        status, body = self.post(both, '/api/kv-transfer', {**base, 'bill_id': bill})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(sum('Druckerei Muster GmbH' in t['description'] for t in self.get(both, '/api/data?year=2026')[1]['kv_transfers']), 1)
+
     def test_last_admin_is_protected_over_http(self):
         status, overview = self.get(self.chefin, '/api/benutzer')
         me = next(u for u in overview['users'] if u['name'] == 'Chefin')

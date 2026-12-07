@@ -1090,7 +1090,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/bill-release': verbindlichkeiten.release(store,int(data['id']),actor)
             elif path=='/api/cash-donation': result={'id':kvbudget.save_cash(store,data,actor,int(data['id']) if data.get('id') else None)}
             elif path=='/api/kv-close': kvbudget.close_year(store,int(data['year']),actor)
-            elif path=='/api/kv-transfer': result={'id':kvbudget.transfer(store,data,actor)}
+            elif path=='/api/kv-transfer':
+                if data.get('bill_id') and not rollen.can(rights,'buchhaltung'): return self.verweigert(store,path)   # Eingangsrechnungen (Nummer, Gläubiger) nur mit „Buchhaltung lesen“
+                result={'id':kvbudget.transfer(store,data,actor)}
             elif path=='/api/kv-transfer-reverse': kvbudget.reverse_transfer(store,int(data['id']),data.get('reason'),actor)
             elif path=='/api/mandate': result={'reference':lastschrift.create_mandate(store,int(data['member']),data,actor)}
             elif path=='/api/mandate-revoke': lastschrift.revoke_mandate(store,int(data['id']),data.get('reason'),actor)
