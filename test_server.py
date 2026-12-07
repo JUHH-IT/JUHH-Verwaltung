@@ -594,6 +594,49 @@ class VerwaltungTests(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertTrue((self.base / 'Daten' / 'Belege' / 'ER-2026-002.pdf').is_file())
 
+    def test_take_over_confirms_access_changes_and_never_opens_emergency_access(self):
+        import rollen
+        import sicherheit
+        for args in (('passwort', 'chef.test'), ('passwort', 'kasse.test', '--neu')):
+            self.assertEqual(self.run_cmd(*args, stdin=f'{PASSWORT}\n{PASSWORT}\n')[0], 0)
+        self.assertEqual(self.run_cmd('rolle', 'kasse.test', 'Schatzmeister')[0], 0)
+        live = self.base / 'Daten' / 'finanzen.sqlite3'
+        copy = self.base / 'kopie.sqlite3'
+        src, con = sqlite3.connect(live), sqlite3.connect(copy)
+        src.backup(con)
+        src.close()
+        with con:                                                                        # Sicherung vor der Rücksicherung verändert
+            con.execute("INSERT INTO user_roles(user_id,role_id) SELECT u.id,r.id FROM users u, roles r WHERE u.name='kasse.test' AND r.name='Administrator'")
+            con.execute('CREATE TABLE IF NOT EXISTS sicherheit_zustand(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
+            con.execute("INSERT INTO sicherheit_zustand VALUES('notzugang','{\"bis\": \"2099-01-01T00:00:00\", \"von\": \"x\"}')")
+        con.close()
+        source = self.base / 'JU-Sicherung.zip'
+        with zipfile.ZipFile(source, 'w') as z:
+            z.write(copy, 'Daten/finanzen.sqlite3')
+
+        def rechte():
+            con = sqlite3.connect(live)
+            try:
+                return rollen.rights_of(con, 'kasse.test')
+            finally:
+                con.close()
+        vorher = rechte()
+        code, out = self.run_cmd('uebernehmen', str(source), '--ersetzen')
+        self.assertNotEqual(code, 0)
+        self.assertIn('weichen vom jetzigen Stand ab: kasse.test\n', out)                 # nur die geänderte Person
+        self.assertIn('--zugaenge', out)
+        self.assertEqual(rechte(), vorher)                                                # nichts übernommen, nichts zur Seite gelegt
+        self.assertFalse((self.base / 'Sicherungen' / 'Vor Änderungen').exists())
+        code, out = self.run_cmd('uebernehmen', str(source), '--ersetzen', '--zugaenge')
+        self.assertEqual(code, 0, out)
+        self.assertIn('kasse.test', out)
+        self.assertEqual(rechte().get('verwaltung'), 'schreiben')                         # bewusst bestätigt
+        con = sqlite3.connect(live)
+        try:
+            self.assertIsNone(sicherheit.notzugang_offen(con))                            # Freischaltung kommt nie aus einer Sicherung
+        finally:
+            con.close()
+
 
 class UebernehmenBefehlTests(unittest.TestCase):
     """server/ju-finanzen uebernehmen: root legt im Ordner des Dienstbenutzers nichts an und folgt dort keinem Verweis.
