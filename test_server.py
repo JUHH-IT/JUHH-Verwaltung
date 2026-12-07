@@ -595,6 +595,69 @@ class VerwaltungTests(unittest.TestCase):
         self.assertTrue((self.base / 'Daten' / 'Belege' / 'ER-2026-002.pdf').is_file())
 
 
+class UebernehmenBefehlTests(unittest.TestCase):
+    """server/ju-finanzen uebernehmen: root legt im Ordner des Dienstbenutzers nichts an und folgt dort keinem Verweis.
+
+    Läuft gegen eine Kopie des Befehls mit Testpfaden; id, systemctl und runuser sind Attrappen (runuser hält jeden Aufruf fest
+    und führt ihn als derselbe Benutzer aus), das Programm ist eine Attrappe, die die übergebene Datei festhält."""
+    SCRIPT = Path(__file__).resolve().parent / 'server' / 'ju-finanzen'
+
+    def setUp(self):
+        import shlex
+        import shutil
+        if sys.platform == 'win32' or not shutil.which('bash') or not shutil.which('realpath'):
+            self.skipTest('braucht bash und realpath')
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.w = w = Path(tmp.name)
+        q = shlex.quote(str(w))
+        self.lib = w / 'var' / 'lib' / 'ju-finanzen'
+        (self.lib / 'Sicherungen' / 'Automatisch').mkdir(parents=True)
+        (w / 'etc').mkdir()
+        (w / 'etc' / 'ju-finanzen.env').write_text(f'JU_FINANZEN_DATEN={self.lib}/Daten\nJU_FINANZEN_SICHERUNGEN={self.lib}/Sicherungen\n', encoding='utf-8')
+        for name, text in (('stub/id', 'echo 0\n'), ('stub/systemctl', '[ "$1" != is-active ] || exit 3\n'),
+                           ('stub/runuser', f'[ "$1" = -u ] && [ "$3" = -- ] || exit 2\nprintf "%s\\n" "$*" >> {q}/runuser.log\nshift 3\nexec "$@"\n'),
+                           ('app/venv/bin/python', f'cp "$3" {q}/uebergeben\nprintf "%s\\n" "$3" "$4" > {q}/aufruf\n')):
+            (w / name).parent.mkdir(parents=True, exist_ok=True)
+            (w / name).write_text('#!/bin/sh\n' + text, encoding='utf-8')
+            (w / name).chmod(0o755)
+        script = self.SCRIPT.read_text(encoding='utf-8')
+        for alt, neu in (('ENV_FILE=/etc/ju-finanzen/ju-finanzen.env', f'ENV_FILE={q}/etc/ju-finanzen.env'), ('APP=/opt/ju-finanzen/current', f'APP={q}/app')):
+            self.assertEqual(script.count(alt), 1, alt)
+            script = script.replace(alt, neu)
+        (w / 'ju-finanzen').write_text(script, encoding='utf-8')
+
+    def lauf(self, quelle, ordner):
+        """Wie „sudo ju-finanzen uebernehmen <quelle> --ersetzen“ aus `ordner`; liefert (Ergebnis, Aufrufe von runuser, übergebene Datei)."""
+        r = subprocess.run(['bash', str(self.w / 'ju-finanzen'), 'uebernehmen', quelle, '--ersetzen'], cwd=ordner, capture_output=True, text=True,
+                           timeout=60, env={**os.environ, 'PATH': f"{self.w / 'stub'}:{os.environ.get('PATH', '/usr/bin:/bin')}"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        tmp, weiter = (self.w / 'aufruf').read_text(encoding='utf-8').splitlines()
+        self.assertEqual((Path(tmp).parent, weiter), (self.lib, '--ersetzen'))
+        self.assertFalse(Path(tmp).exists())                                              # danach weggeräumt
+        log = (self.w / 'runuser.log').read_text(encoding='utf-8')
+        self.assertIn(f'-u jufinanzen -- mktemp {self.lib}/.uebernahme-XXXXXX\n', log)   # die Zwischendatei legt der Dienstbenutzer an, nicht root
+        return log, tmp, (self.w / 'uebergeben').read_bytes()
+
+    def test_sicherung_im_datenordner_liest_der_dienstbenutzer_selbst(self):
+        geheim = self.w / 'nur-root'
+        geheim.write_bytes(b'GEHEIM-NUR-ROOT')
+        verweis = self.lib / 'Sicherungen' / 'Automatisch' / 'finanzen-2026-01-01.sqlite3'
+        verweis.symlink_to(geheim)                                                        # vom Dienstbenutzer ersetzte Tagessicherung
+        log, tmp, _ = self.lauf('Automatisch/finanzen-2026-01-01.sqlite3', self.lib / 'Sicherungen')   # relativ: vor cd / absolut gemacht
+        self.assertIn(f'-u jufinanzen -- cp -- {verweis} {tmp}\n', log)                   # Pfad unverändert (Verweis nicht aufgelöst) an den Dienstbenutzer
+        self.assertNotIn(str(geheim), log)
+
+    def test_datei_ausserhalb_oeffnet_root_und_gibt_sie_ueber_stdin(self):
+        heim = self.w / 'home' / 'admin'
+        heim.mkdir(parents=True)
+        (heim / 'JU-Sicherung.zip').write_bytes(b'PK-Testinhalt')
+        log, tmp, inhalt = self.lauf('JU-Sicherung.zip', heim)
+        self.assertEqual(inhalt, b'PK-Testinhalt')
+        self.assertIn(f'-u jufinanzen -- sh -c cat > "$1" sh {tmp}\n', log)
+        self.assertNotIn('JU-Sicherung.zip', log)                                         # der Dienstbenutzer bekommt den Pfad nie
+
+
 class AktualisierenTests(unittest.TestCase):
     """server/aktualisieren.sh: Update aus dem Git-Repository – nur freigegebene Versionen (Tag v<Version>), nie rückwärts.
 
