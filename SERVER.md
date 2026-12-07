@@ -151,6 +151,10 @@ Unter **Stammdaten → E-Mail-Versand** das Passwort des Postfachs eingeben und 
 anhaken. Es liegt dann nur für den Dienst lesbar in `/var/lib/ju-finanzen/geheim`, nie in der Datenbank
 oder in Sicherungen. Ohne Haken gilt es nur bis zum nächsten Neustart des Dienstes.
 
+Ab 0.62 verbindet sich das Programm nur mit öffentlichen Mailservern auf den Ports 25, 465, 587 oder 2525; ein
+Mail-Relay auf dem Server selbst (127.0.0.1) oder im eigenen Netz geht nicht. Nach einer Änderung von Server, Port,
+Verschlüsselung oder Benutzername ist das gespeicherte Passwort entfernt und muss neu eingegeben werden.
+
 ## 6. Keycloak (Anmeldung mit Zwei-Faktor)
 
 Keycloak läuft auf demselben Server neben dem Programm und übernimmt später die Anmeldung (Passwort + Code aus einer
@@ -589,6 +593,10 @@ Sperrliste, Schutztabelle, Kern-Einstellungen und Updates gelten dann unverände
     `sudo ju-finanzen uebernehmen /var/lib/ju-finanzen/Sicherungen/Automatisch/finanzen-2026-11-07.sqlite3 --ersetzen`.
     Die Belege bleiben dabei erhalten.
   - In beiden Fällen wird der bisherige Stand vorher vollständig nach `Sicherungen/Vor Änderungen/` gelegt.
+  - Ab 0.62: Weichen Rechte oder Anmeldedaten (Passwort, Keycloak-Verknüpfung, Zwei-Faktor-Pflicht) einer Person
+    vom jetzigen Stand ab, bricht `uebernehmen` ab und nennt die Benutzernamen; nach Prüfung mit `--zugaenge`
+    wiederholen. Das betrifft auch eine Tagessicherung nach einem Passwortwechsel. Der Notzugang ist nach einer
+    Rücksicherung immer geschlossen. Die Quelldatei liest der Dienstbenutzer selbst, wenn sie im Datenordner liegt.
 
 ## Updates
 
@@ -601,7 +609,8 @@ Sperrliste, Schutztabelle, Kern-Einstellungen und Updates gelten dann unverände
   sudo ju-finanzen aktualisieren 0.34          # genau diese Version
   ```
 
-  Der Befehl installiert nur freigegebene Versionen: ein Tag `v<Version>`, der auf `main` liegt, jetzt im Repository
+  Der Befehl installiert nur freigegebene Versionen: ein Tag `v<Version>` auf einem Stand von `main` selbst (erste Eltern, kein Zwischenstand eines zusammengeführten
+  Zweigs; ab 0.62), jetzt im Repository
   steht und zur Programmversion passt. Nie automatisch und nie eine ältere als die laufende. Wurde ein Tag
   nachträglich versetzt oder im Ordner `/opt/ju-finanzen/quelle` etwas von Hand geändert oder hinzugefügt, bricht er ab.
   Nach `install.sh --zurueck` holt der Befehl ohne Versionsangabe wieder die neueste Version – also die, von der gerade
@@ -628,7 +637,7 @@ wurde, fehlt danach. Das Skript prüft das nicht selbst. Ohne weitere Kasse ist 
 | `sudo ju-finanzen benutzer` | Benutzer mit Rollen anzeigen (ohne Passwörter) |
 | `sudo ju-finanzen notfall-aus` | Notzugang: Notfall- und Wartungsmodus beenden (0.35) |
 | `sudo ju-finanzen rolle "Name" Administrator` | Notzugang: einer Person eine Rolle geben (`--entfernen` nimmt sie); sonst im Programm unter Verwaltung → Benutzer & Rollen |
-| `sudo ju-finanzen uebernehmen DATEI [--ersetzen]` | Daten übernehmen bzw. zurückholen (ZIP oder .sqlite3) |
+| `sudo ju-finanzen uebernehmen DATEI [--ersetzen] [--zugaenge]` | Daten übernehmen bzw. zurückholen (ZIP oder .sqlite3) |
 | `sudo ju-finanzen sicherung` | Sicherung jetzt anlegen |
 | `sudo ju-finanzen pruefen` | Datenbank prüfen (Integrität, Anzahlen) |
 | `sudo ju-finanzen aktualisieren [Version] [--pruefen]` | neue freigegebene Version aus dem Git-Repository installieren (Weg B) |
@@ -696,7 +705,9 @@ Ein Neustart während eines E-Mail-Versands hält den Versand nach der aktuellen
   auf dem Server mit den Mitglieder- und Bankdaten läuft. Deshalb:
   - Repository privat halten; für alle Konten mit Schreibrecht die Zwei-Faktor-Anmeldung einschalten.
   - `main` und die Tags `v*` schützen (Settings → Rules): Änderungen an `main` nur über Pull Requests, Tags nicht
-    löschen oder versetzen, keine Zweige mit Namen `v*` anlegen.
+    löschen oder versetzen, keine Zweige mit Namen `v*` anlegen. Tags `v*` anlegen dürfen nur Lennert und der
+    Release-Ablauf („Restrict creations“); „Allow rebase merging“ ausschalten, weil Zwischenstände sonst erste Eltern
+    von `main` werden (offener Punkt aus dem Audit, Einstellung bei GitHub).
   - Der Schlüssel des Servers darf nur lesen. Der Server holt Updates nie von selbst, nur auf Befehl.
   - Daten, Sicherungen, Kennwörter und Schlüssel nie ins Repository, in Issues oder Pull Requests (`test_repo.py`).
 
