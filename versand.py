@@ -515,14 +515,14 @@ def _log(store, iid, to, subject, outcome, error, message_id, actor, kind='invoi
 
 def _recheck(store, item, kind, resend):
     """Unmittelbar vor dem Senden erneut prüfen (Zahlung verbucht, storniert, Zahlungseingang importiert …).
-    Liefert den Grund zum Überspringen oder None; bei Erinnerungen wird die Stufe aktualisiert."""
+    Liefert den Grund zum Überspringen oder None; Empfänger und Betrag (bei Erinnerungen auch die Stufe) aus dieser Prüfung."""
     if kind == 'reminder':
         r = reminders(store, [item['id']], resend)[0]
-        item.update(level=r['level'], paid=r['paid'])
+        item.update(level=r['level'], paid=r['paid'], to=r['to'])
         return r['reason']
     send, skipped = plan(store, [item['id']], resend)
     if send:
-        item['paid'] = send[0]['paid']
+        item.update(paid=send[0]['paid'], to=send[0]['to'])
     return skipped[0]['reason'] if skipped else None
 
 
@@ -541,6 +541,7 @@ def _run(db_path, items, cfg, password, actor, kind='invoice', resend=False):
             subject, outcome, error, msgid, stop, einfach, erechnung = item['number'], 'failed', None, None, False, None, None
             try:
                 reason = _recheck(store, item, kind, resend)
+                cfg = {**cfg, **{k: v for k, v in store.config().items() if k in ('mail_bcc', 'mail_reply_to', 'mail_from_name')}}   # wie jetzt eingestellt
             except Exception:
                 reason = 'konnte vor dem Senden nicht geprüft werden'
             if reason:

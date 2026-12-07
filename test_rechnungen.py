@@ -298,6 +298,24 @@ class MailTests(Base):
         self.s.save_settings({'mail_bcc': 'archiv@example.org', 'smtp_host': '127.0.0.1'}, 'Test')   # gleiches Ziel: Passwort bleibt
         versand.check(self.s.config())
 
+    def test_job_uses_current_recipient_and_settings(self):
+        """Während des Versands geänderte E-Mail des Mitglieds, Bcc und Antwortadresse gelten für jede folgende Nachricht."""
+        ids = self.s.issue_dues(2026, [self.member(number='A', email='a@example.org'), self.member(number='B', email='alt@example.org')], 'Test')
+        self.s.save_settings({'mail_pause': '1', 'mail_reply_to': 'alt-antwort@example.org'}, 'Test')
+        versand.start(self.db, ids, 'Test')
+        for _ in range(100):
+            if self.smtp.messages:
+                break
+            time.sleep(0.05)
+        self.assertIn('a@example.org', self.smtp.messages[0]['to'])
+        with self.s.db:
+            self.s.db.execute("UPDATE members SET email='neu@example.org' WHERE email='alt@example.org'")
+        self.s.save_settings({'mail_bcc': '', 'mail_reply_to': 'antwort@example.org'}, 'Test')
+        self.assertEqual(self.wait()['sent'], 2)
+        self.assertEqual(self.smtp.messages[1]['to'], ['neu@example.org'])                # weder alte Adresse noch entfernte Bcc
+        self.assertEqual(email.message_from_bytes(self.smtp.messages[1]['data'], policy=policy.default)['Reply-To'], 'antwort@example.org')
+        self.assertEqual(self.s.db.execute('SELECT recipient FROM mailings ORDER BY id DESC').fetchone()[0], 'neu@example.org')
+
     def test_cancel(self):
         self.s.save_settings({'mail_pause': '5'}, 'Test')
         ids = self.s.issue_dues(2026, [self.member(number=f'M{i}') for i in range(3)], 'Test')
