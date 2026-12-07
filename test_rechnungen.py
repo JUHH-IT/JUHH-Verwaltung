@@ -281,6 +281,23 @@ class MailTests(Base):
         with self.assertRaises(ValueError):
             versand.start(self.db, ids, 'Test')
 
+    def test_password_only_for_its_destination(self):
+        """Neuer Server, Port, Verschlüsselung oder Benutzer: das gespeicherte Passwort gilt nicht mehr – auch nicht nach dem Zurückwechseln."""
+        cfg = self.s.config()
+        for change in ({'smtp_host': 'localhost'}, {'smtp_port': '2525'}, {'smtp_security': 'starttls'}, {'smtp_user': 'neu@example.org'}):
+            with self.subTest(change=change):
+                geheimnis.save('kasse@example.org', 'geheim')
+                self.s.save_settings(change, 'Test')
+                self.assertIsNone(geheimnis.where(self.s.config()['smtp_user']))
+                with self.assertRaisesRegex(ValueError, 'Passwort des E-Mail-Kontos fehlt'):
+                    versand.check(self.s.config())                                    # nichts geht an das neue Ziel
+                geheimnis.save(self.s.config()['smtp_user'], 'geheim')
+                self.s.save_settings({k: cfg[k] for k in change}, 'Test')            # zurück zum alten Ziel
+                self.assertEqual((geheimnis.load('kasse@example.org'), geheimnis.load('neu@example.org')), (None, None))
+        geheimnis.save('kasse@example.org', 'geheim')
+        self.s.save_settings({'mail_bcc': 'archiv@example.org', 'smtp_host': '127.0.0.1'}, 'Test')   # gleiches Ziel: Passwort bleibt
+        versand.check(self.s.config())
+
     def test_cancel(self):
         self.s.save_settings({'mail_pause': '5'}, 'Test')
         ids = self.s.issue_dues(2026, [self.member(number=f'M{i}') for i in range(3)], 'Test')
@@ -398,6 +415,15 @@ class AblageTests(unittest.TestCase):
         self.assertEqual(geheimnis.save('k@example.org', 'neu', remember=False), 'sitzung')
         self.assertNotIn((geheimnis.SERVICE, 'k@example.org'), self.fake.store)
         self.assertEqual((geheimnis.load('k@example.org'), geheimnis.where('k@example.org')), ('neu', 'sitzung'))
+
+
+    def test_forget_fails_loudly(self):
+        """Bleibt das Passwort in der Ablage, scheitert forget laut (sonst käme es nach dem Neustart für ein neues Ziel zurück)."""
+        geheimnis.save('k@example.org', 'pw')
+        self.fake.delete_password = mock.Mock(side_effect=OSError)
+        with self.assertRaises(ValueError):
+            geheimnis.forget('k@example.org')
+        self.assertIsNone(geheimnis.load('k@example.org'))
 
 
 class ZielTests(unittest.TestCase):

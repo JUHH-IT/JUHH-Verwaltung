@@ -281,6 +281,10 @@ def clean(data, current):
         raise ValueError('Beitragsanteil automatisch: bitte das Haushaltsjahr wählen, ab dem der Schalter gilt.')
     if merged['smtp_security'] == 'none' and not (LOKALE_TESTS and merged['smtp_host'] in LOCAL_HOSTS):
         raise ValueError('Unverschlüsselter Versand ist nur für Tests auf diesem Rechner erlaubt.')
+    if any(merged[k] != current.get(k) for k in ('smtp_host', 'smtp_port', 'smtp_security', 'smtp_user')):
+        import geheimnis   # das Passwort gilt nur für das Ziel, für das es eingegeben wurde – nach einer Änderung neu eingeben
+        for konto in {current.get('smtp_user'), merged['smtp_user']} - {None, ''}:
+            geheimnis.forget(konto)
     return out
 
 
