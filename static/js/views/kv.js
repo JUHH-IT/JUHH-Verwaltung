@@ -277,7 +277,7 @@ export function masterDialog() {
         el.close();
         reloadKv();
         await refresh();
-        toast(`Übernommen: ${r.counts.jahreswerte} Jahreswerte, ${r.counts.bezeichnungen} Bezeichnungen. Sicherung: ${r.backup}`);
+        toast(`Übernommen: ${r.counts.jahreswerte} Jahreswerte, ${r.counts.bezeichnungen} Bezeichnungen.${r.backup ? ` Sicherung: ${r.backup}` : ''}`);   // nichts geändert: keine Sicherung
       } finally { ev.target.disabled = false; }
     });
   });

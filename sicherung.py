@@ -70,19 +70,33 @@ def mirror_files(source, target):
     return copied
 
 
-def named_backup(db_path, backup_dir, label):
-    """Sicherung vor einer größeren Änderung (z. B. Excel-Übernahme). Gibt den Pfad zurück."""
+def named_backup(db_path, backup_dir, label, keep=20):
+    """Sicherung vor einer größeren Änderung (z. B. Excel-Übernahme). Gibt den Pfad zurück.
+
+    Überschreibt nie eine vorhandene Sicherung. Vorher bleiben je Anlass (``label``) nur die ``keep`` jüngsten Stände (None: alle),
+    mit der neuen also höchstens ``keep`` + 1. Weil vor dem Anlegen aufgeräumt wird, verdrängt eine Sicherung, die der Aufrufer
+    gleich wieder löscht (es wurde nichts geändert), keinen echten Stand.
+    """
     from datetime import datetime
     db_path, backup_dir = Path(db_path), Path(backup_dir)
     backup_dir.mkdir(parents=True, exist_ok=True)
-    target = backup_dir / f'{label}-{datetime.now().strftime("%Y%m%d-%H%M%S")}.sqlite3'
-    source = sqlite3.connect(db_path)
+    if keep is not None:
+        old = sorted(backup_dir.glob(f'{label}-[0-9]*.sqlite3'))
+        for f in old[:max(0, len(old) - keep)]:
+            f.unlink(missing_ok=True)
+    target = backup_dir / f'{label}-{datetime.now().strftime("%Y%m%d-%H%M%S-%f")}.sqlite3'
+    target.touch(exist_ok=False)   # nie eine vorhandene Sicherung überschreiben
     try:
-        dest = sqlite3.connect(target)
+        source = sqlite3.connect(db_path)
         try:
-            source.backup(dest)
+            dest = sqlite3.connect(target)
+            try:
+                source.backup(dest)
+            finally:
+                dest.close()
         finally:
-            dest.close()
-    finally:
-        source.close()
+            source.close()
+    except BaseException:
+        target.unlink(missing_ok=True)   # eine halbe Sicherung zählte sonst bei der Rotation mit
+        raise
     return target

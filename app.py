@@ -294,6 +294,25 @@ def drop_previews(actor):
         for k,v in list(PREVIEWS.items()):
             if v['actor']==actor: PREVIEWS.pop(k,None)
 
+def auswahl_pruefen(rows,selected,feld,erlaubt,meldung):
+    """Vor der Sicherung: die Auswahl trifft mindestens eine übernehmbare Zeile der Vorschau – sonst Fehler, keine Sicherung, die Vorschau bleibt."""
+    chosen={n for n in selected if type(n) is int} if isinstance(selected,list) else set()
+    if not any(r['row_no'] in chosen and r.get(feld) in erlaubt for r in rows): raise ValueError(meldung)
+
+def vor_aenderung(store,label,aendern,token=None,nichts=None):
+    """Sicherung unter „Vor Änderungen“, dann `aendern()`; liefert (Sicherung oder None, Ergebnis). `token`: die Vorschau wird vorher
+    verbraucht – höchstens eine Sicherung je Vorschau. Scheitert die Änderung, bevor sie etwas geschrieben hat, oder meldet
+    `nichts(ergebnis)`, dass nichts geändert wurde, wird die Sicherung wieder gelöscht: sie verdrängte sonst mit der Rotation
+    (sicherung.named_backup) einen echten Stand."""
+    if token is not None and PREVIEWS.pop(str(token),None) is None: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
+    saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen',label);vorher=store.db.total_changes
+    try: result=aendern()
+    except BaseException:
+        if store.db.total_changes==vorher: saved.unlink(missing_ok=True)   # nichts geschrieben: die Datenbank ist unverändert
+        raise
+    if nichts and nichts(result): saved.unlink(missing_ok=True);return None,result
+    return saved,result
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def send(self,status,data,ctype='application/json; charset=utf-8',cookie=None,attachment=None,inline=None,frame=False):
@@ -938,8 +957,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/ov-gebiet': result={'stadtteile':__import__('ovabgleich').gebiet_speichern(store,DATA,data.get('id'),data.get('stadtteile'),actor)}
             elif path=='/api/ov-abgleich':   # ausgewählte Vorschläge übernehmen – vorher sichern (viele Mitglieder auf einmal)
                 __import__('ovabgleich').auswahl(data.get('aendern',[]),data.get('fest',[]))   # ungültige oder leere Auswahl: keine Sicherung
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-ov-abgleich')
-                result={**__import__('ovabgleich').uebernehmen(store,DATA,data.get('aendern',[]),data.get('fest',[]),actor),'backup':saved.name}
+                saved,res=vor_aenderung(store,'vor-ov-abgleich',lambda: __import__('ovabgleich').uebernehmen(store,DATA,data.get('aendern',[]),data.get('fest',[]),actor),
+                                        nichts=lambda r: not (r['geaendert'] or r['fest']))   # alles übersprungen: keine Sicherung behalten
+                result={**res,'backup':saved.name if saved else None}
             elif path=='/api/mitglieder-liste':   # Auswahl als CSV, Etiketten oder Anschreiben (mitgliederlisten.py, 0.43) – enthält Kontaktdaten
                 body,kind,name=__import__('mitgliederlisten').datei(store,data,actor);return self.send(200,body,kind,attachment=name)
             elif path=='/api/members-preview':
@@ -954,8 +974,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/members-import':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='members' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-mitgliederimport')
-                result={**mitglieder.apply(store,p['preview'],data.get('selected') or [],actor),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                auswahl_pruefen(p['preview']['rows'],data.get('selected'),'action',('new','update'),'Keine Zeilen ausgewählt.')
+                saved,res=vor_aenderung(store,'vor-mitgliederimport',lambda: mitglieder.apply(store,p['preview'],data.get('selected') or [],actor),data['token'])
+                result={**res,'backup':saved.name}
             elif path=='/api/austritte-vorschau':   # Austritte aus einer Datei abgleichen (austritte.py, 0.61): nur Vorschau, nichts gespeichert
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
@@ -965,8 +986,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/austritte-uebernehmen':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='austritte' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-austritte')
-                result={**__import__('austritte').uebernehmen(store,p['preview'],data.get('selected'),actor,data.get('grund')),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                auswahl_pruefen(p['preview']['rows'],data.get('selected'),'state',__import__('austritte').WAEHLBAR,'Keine Zeilen ausgewählt.')
+                saved,res=vor_aenderung(store,'vor-austritte',lambda: __import__('austritte').uebernehmen(store,p['preview'],data.get('selected'),actor,data.get('grund')),data['token'])
+                result={**res,'backup':saved.name}
             elif path=='/api/gliederung-vorschau':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
@@ -977,8 +999,8 @@ class Handler(BaseHTTPRequestHandler):
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='gliederung' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
                 if not any(x['action']=='new' for x in p['preview']['items']): raise ValueError('Keine neuen Ortsverbände in der Datei.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-gliederung-import')
-                result={**gliederung.apply_import(store,p['preview'],actor),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                saved,res=vor_aenderung(store,'vor-gliederung-import',lambda: gliederung.apply_import(store,p['preview'],actor),data['token'],nichts=lambda r: not r['created'])
+                result={**res,'backup':saved.name if saved else None}
             elif path=='/api/ortsverband': result={'id':gliederung.save_ov(store,data,actor,int(data['id']) if data.get('id') else None)}
             elif path=='/api/ortsverband-status': gliederung.set_active(store,int(data['id']),data.get('active'),actor)
             elif path=='/api/ortsverband-loeschen': gliederung.delete_ov(store,int(data['id']),actor)
@@ -1047,8 +1069,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/import-kv-master':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='kvmaster' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-kv-abgleich')
-                result={'counts':kvabgleich.execute(store,p['raw'],actor),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                saved,counts=vor_aenderung(store,'vor-kv-abgleich',lambda: kvabgleich.execute(store,p['raw'],actor),data['token'],nichts=lambda c: not any(c.values()))
+                result={'counts':counts,'backup':saved.name if saved else None}
             elif path=='/api/member-update': result={'id':store.update_member(int(data['id']),data,actor)}
             elif path=='/api/member-austritt': result={'id':mitglieder.austritt(store,data.get('id'),data.get('left_on'),data.get('reason'),actor)}
             elif path=='/api/member-delete':
@@ -1091,8 +1113,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/rpj-import':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='rpj' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-rpj-import')
-                result={**rpj.apply_import(store,p['preview'],data.get('selected') or [],actor),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                auswahl_pruefen(p['preview']['rows'],data.get('selected'),'action',('new','update'),'Keine neuen oder geänderten Projekte ausgewählt.')
+                saved,res=vor_aenderung(store,'vor-rpj-import',lambda: rpj.apply_import(store,p['preview'],data.get('selected') or [],actor),data['token'])
+                result={**res,'backup':saved.name}
             elif path=='/api/kasse-anfang': kasse.set_opening(store,data.get('day',''),data.get('amount',''),actor,kasse.kennung(data.get('kasse')))   # von außen nur die Kennung
             elif path=='/api/kasse-neu': result={'id':kasse.add(store,data,actor)}
             elif path=='/api/kasse-umbenennen': kasse.rename(store,kasse.kennung(data.get('kasse')),data.get('name'),actor)
@@ -1163,9 +1186,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/import-master':
                 p=PREVIEWS.get(data['token'])
                 if not p or p['kind']!='master' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-excel-uebernahme')
-                keep_original(p['preview'],p['raw'])
-                result={'counts':uebernahme.execute(store,p['preview'],actor),'backup':saved.name};del PREVIEWS[data['token']]
+                if store.db.execute('SELECT 1 FROM imports WHERE hash=?',(p['preview']['hash'],)).fetchone(): raise ValueError('Diese Datei wurde bereits übernommen.')   # vor der Sicherung
+                def uebernehmen(): keep_original(p['preview'],p['raw']);return uebernahme.execute(store,p['preview'],actor)
+                saved,counts=vor_aenderung(store,'vor-excel-uebernahme',uebernehmen,data['token'])
+                result={'counts':counts,'backup':saved.name}
             elif path=='/api/import-bank':
                 p=PREVIEWS.get(data['token'])
                 if not p or p['kind']!='bank' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Importvorschau abgelaufen. Datei erneut auswählen.')

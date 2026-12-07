@@ -128,7 +128,7 @@ function draw(el, a) {
       const r = await api('/api/ov-abgleich', { aendern, fest });
       await refresh();
       toast(`${r.geaendert} ${r.geaendert === 1 ? 'Mitglied' : 'Mitglieder'} geändert${r.fest ? `, ${r.fest} mit festem Ortsverband` : ''}${
-        r.uebersprungen ? `, ${r.uebersprungen} übersprungen (inzwischen geändert)` : ''}. Sicherung vorher: ${r.backup}`);
+        r.uebersprungen ? `, ${r.uebersprungen} übersprungen (inzwischen geändert)` : ''}.${r.backup ? ` Sicherung vorher: ${r.backup}` : ''}`);   // nichts geändert: keine Sicherung
       draw(el, await api('/api/ov-abgleich'));
     });
   };

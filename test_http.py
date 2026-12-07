@@ -359,6 +359,40 @@ class HttpTests(unittest.TestCase):
             request('/api/logout',{},csrf)
             self.assertEqual((mine(),len(app.PREVIEWS)),([],app.PREVIEWS_MAX-1))       # nur die eigenen gehen mit der Abmeldung
         finally: app.PREVIEWS.clear()
+    def test_sicherung_vor_aenderung_nur_wenn_sich_etwas_aendert(self):
+        # Sicherungen „Vor Änderungen“ rotieren je Anlass (sicherung.named_backup) – deshalb legen Anfragen, die nichts ändern, keine an:
+        # leere oder unpassende Auswahl wird vor der Sicherung abgewiesen (Vorschau bleibt), die Vorschau wird vor der Sicherung
+        # verbraucht, und eine Sicherung zu einer Änderung, die nichts geschrieben hat, wird wieder gelöscht
+        import base64
+        jar=http.cookiejar.CookieJar();client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        def request(path,data=None,csrf=None):
+            headers={'Origin':self.url,**({'Content-Type':'application/json'} if data is not None else {}),**({'X-CSRF-Token':csrf} if csrf else {})}
+            return client.open(urllib.request.Request(self.url+path,json.dumps(data).encode() if data is not None else None,headers))
+        def fehler(path,data):
+            with self.assertRaises(urllib.error.HTTPError) as cm: request(path,data,csrf)
+            self.assertEqual(cm.exception.code,400);return json.load(cm.exception)['error']
+        folder=app.backups_dir()/'Vor Änderungen'
+        anzahl=lambda label: len(list(folder.glob(label+'-*.sqlite3')))
+        csrf=anmelden(request);y=date.today().year
+        request('/api/rpj-jahr',{'year':y,'contingent':'5000','notice_on':f'{y}-01-15'},csrf)
+        raw=f'Jahr;Nr.;Veranstaltung;Quartal;a) Raummiete;i) Teilnahmebeiträge\n{y};9;Sicherungsprobe;Q3;400;\n'.encode()
+        prev=json.load(request('/api/rpj-import-vorschau',{'filename':'rpj.csv','content':base64.b64encode(raw).decode()},csrf))
+        vorher=anzahl('vor-rpj-import')
+        for sel in ([],[99],[True],['2'],None):
+            self.assertEqual(fehler('/api/rpj-import',{'token':prev['token'],'selected':sel}),'Keine neuen oder geänderten Projekte ausgewählt.')
+        self.assertEqual(anzahl('vor-rpj-import'),vorher)                      # abgewiesen vor der Sicherung
+        self.assertIn(prev['token'],app.PREVIEWS)                              # die Vorschau bleibt für die richtige Auswahl
+        fehler('/api/rpj-import',{'token':prev['token'],'selected':[2,'x']})   # rpj.apply_import lehnt ab, bevor es schreibt
+        self.assertEqual(anzahl('vor-rpj-import'),vorher)                      # Sicherung wieder gelöscht
+        self.assertNotIn(prev['token'],app.PREVIEWS)                           # Vorschau verbraucht: höchstens eine Sicherung je Vorschau
+        prev=json.load(request('/api/rpj-import-vorschau',{'filename':'rpj.csv','content':base64.b64encode(raw).decode()},csrf))
+        done=json.load(request('/api/rpj-import',{'token':prev['token'],'selected':[2]},csrf))
+        self.assertEqual((done['new'],anzahl('vor-rpj-import')),(1,vorher+1));self.assertTrue((folder/done['backup']).exists())
+        vorher=anzahl('vor-ov-abgleich')
+        for _ in range(2):   # unbekanntes Mitglied: übersprungen, nichts geändert
+            r=json.load(request('/api/ov-abgleich',{'aendern':[{'id':999999,'ov':1,'ov_alt':None,'kv_alt':'x'}],'fest':[]},csrf))
+            self.assertEqual((r['geaendert'],r['fest'],r['backup']),(0,0,None))
+        self.assertEqual(anzahl('vor-ov-abgleich'),vorher)
     def test_rpj_endpoints(self):
         # 0.26: RPJ-Mittel – Jahr, Projekt, Mittelabruf, Import mit Vorschau-Schlüssel, PDF/CSV, Zuordnung; ohne Sitzung gesperrt
         import base64
