@@ -441,6 +441,30 @@ class AbgleichTests(unittest.TestCase):
             uebernahme.preview(self.s, raw, 'master.xlsx')
         self.assertLess(time.monotonic() - start, 30)
 
+    def test_open_bills_read_once_per_takeover(self):
+        # Befund uebernahme.py:execute:per-row-open-bill-scan-inside-begin-immediate: je Zeile wurden alle offenen
+        # Eingangsrechnungen neu gelesen – unter der Schreibsperre Zeilen × Rechnungen lang (2000 × 500: über 7 s)
+        import verbindlichkeiten
+        for i in range(30):
+            verbindlichkeiten.create(self.s, {'creditor': f'Lieferant Beispiel {i}', 'iban': None, 'ext_number': f'RE-D{i}',
+                                              'issued': '2026-01-05', 'due': '', 'kv': 'LV',
+                                              'lines': [{'description': 'Dummy', 'amount': f'{100 + i},00', 'account': '4430', 'title': 'H32'}]}, 'Test')
+        rows = [(date(2026, 2, 1 + i % 28), f'LASTSCHRIFT Dummy Lieferant {i}', 4210, -1.0 - i / 100, None) for i in range(200)]
+        rows.append((date(2026, 2, 2), 'LASTSCHRIFT Lieferant Beispiel 7 RE-D7', 4430, -107.0, None))
+        statements = []
+        self.s.db.set_trace_callback(statements.append)
+        try:
+            p, by_ref = self.preview(rows)
+            reads_preview = sum("FROM bills b WHERE b.status='open'" in q for q in statements)
+            statements.clear()
+            counts = uebernahme.execute(self.s, p, 'Test')
+        finally:
+            self.s.db.set_trace_callback(None)
+        self.assertEqual(reads_preview, 1)
+        self.assertEqual(sum("FROM bills b WHERE b.status='open'" in q for q in statements), 1)
+        self.assertEqual(by_ref['LASTSCHRIFT Lieferant Beispiel 7 RE-D7']['status'], 'offen')   # Rechnung weiterhin erkannt
+        self.assertEqual((counts['neu'], counts['offen']), (200, 1))
+
     def test_row_with_too_many_candidates_is_ambiguous(self):
         # Über MAX_JE_ZEILE Kandidaten ist eine Zeile mehrdeutig, ohne ihre Paare zu speichern; ihre Umsätze bekommt auch keine
         # andere Zeile, die schwächer passt (sonst gewönne sie nur, weil die stärkere Zeile nicht mitzählt)

@@ -196,21 +196,21 @@ def _note(item, text):
     item['note'] = f'{item["note"]} {text}' if item.get('note') else text
 
 
-def _bill_for(store, item, bank=None):
+def _bill_for(store, item, bank=None, bills=None):
     """Erfasste Rechnung zu einem Umsatz – Eingangsrechnung bei Abbuchungen, Ausgangsrechnung bei Eingängen –
-    geprüft mit dem Excel-Text und dem Text des Kontoauszugs."""
+    geprüft mit dem Excel-Text und dem Text des Kontoauszugs. bills: offene Eingangsrechnungen nach Betrag (einmal je Datei)."""
     texts = [item] + ([{**item, 'name': bank['name'], 'reference': bank['reference'], 'booked': bank['booked']}] if bank is not None else [])
     for variant in texts:
-        hit = _bill_hit(store, variant, item['plan'])
+        hit = _bill_hit(store, variant, item['plan'], bills)
         if hit:
             return hit
     return None
 
 
-def _decide(store, item, match):
+def _decide(store, item, match, bills=None):
     """Status einer Excel-Zeile, nachdem feststeht, ob es den Umsatz schon gibt (match = Bankzeile oder None)."""
     status = item['plan']
-    bill = _bill_for(store, item, match)
+    bill = _bill_for(store, item, match, bills)
     if match and match['state'] == 'open' and match['reversals']:
         item.update(status='vorhanden', bank_id=match['id'])
         _note(item, 'Im Buchungsplatz storniert – bitte dort neu zuordnen (Rechnung oder Eingangsrechnung prüfen).')
@@ -372,6 +372,8 @@ def preview(store, raw, filename):
     existing, used = {}, set()
     for b in banks:
         existing.setdefault(b['fingerprint'], []).append(b)
+    import verbindlichkeiten
+    bills = verbindlichkeiten.open_bills_by_amount(store)
     files = {r[0] for r in store.db.execute('SELECT filename FROM imports')}
     spans = statement_spans(banks, files)
     inside = lambda day: any(low <= day <= high for low, high in spans)                                   # noqa: E731
@@ -389,7 +391,7 @@ def preview(store, raw, filename):
         match = candidates.pop(0) if candidates else None
         if match:
             used.add(match['id'])
-            _decide(store, item, match)
+            _decide(store, item, match, bills)
         else:
             pending.append(item)                       # unscharf gegen alle freien Umsätze (Auszug und frühere Übernahmen)
     free = [b for b in banks if b['id'] not in used]
@@ -398,7 +400,7 @@ def preview(store, raw, filename):
     for item in pending:
         match = found.get(id(item))
         if match:
-            _decide(store, item, match)
+            _decide(store, item, match, bills)
             how = 'gleichwertig der Reihe nach (gleiche Kontierung)' if id(item) in equal else 'über Betrag und Text'
             when = '' if match['booked'] == item['booked'] else f' am {_de(match["booked"])}'
             _note(item, f'Zugeordnet {how}: Kontoauszug{when} „{(match["name"] or match["reference"] or "")[:40]}“.')
@@ -421,7 +423,7 @@ def preview(store, raw, filename):
             first = min(nearby, key=lambda b: b['id'])   # wie bisher der zuerst erfasste
             _note(item, f'Möglicherweise schon vorhanden (gleicher Betrag am {_de(first["booked"])}) – wird nicht angelegt.')
         else:
-            _decide(store, item, None)
+            _decide(store, item, None, bills)
     summary = {}
     for item in rows:
         key = str(item['year_sheet'])
@@ -450,7 +452,7 @@ def _bank_state(store):
                                  "COALESCE(SUM(state='open'),0), COALESCE(SUM(state='booked'),0) FROM bank WHERE ledger='bank'").fetchone())
 
 
-def _bill_hit(store, item, status):
+def _bill_hit(store, item, status, bills=None):
     """Eindeutig passende erfasste Rechnung für einen zu buchenden Umsatz (wie im Buchungsplatz), sonst None.
 
     Abbuchung → offene Eingangsrechnung; Eingang → offene Ausgangsrechnung (Nummer im Text, Betrag passt).
@@ -460,7 +462,7 @@ def _bill_hit(store, item, status):
     import verbindlichkeiten
     bank = {k: item[k] for k in ('amount', 'name', 'reference', 'booked')}
     if item['amount'] < 0:
-        hit = verbindlichkeiten.unique_bill(store, bank)
+        hit = verbindlichkeiten.unique_bill(store, bank, bills)
         return {**hit, 'label': 'Eingangsrechnung'} if hit else None
     found = verbindlichkeiten.invoice_candidates(store, bank)
     return {**found[0], 'label': 'Ausgangsrechnung'} if len(found) == 1 else None
@@ -476,6 +478,8 @@ def execute(store, data, actor):
             raise ValueError('Diese Datei wurde bereits übernommen.')
         if data.get('bank_state') is not None and _bank_state(store) != list(data['bank_state']):
             raise ValueError('Seit der Vorschau haben sich die Bankumsätze geändert. Bitte die Vorschau neu laden.')
+        import verbindlichkeiten
+        bills = verbindlichkeiten.open_bills_by_amount(store)   # einmal: je Zeile neu lesen hielt die Schreibsperre Zeilen × Rechnungen lang
         for item in data['rows']:
             status = item['status']
             counts[status] += 1
@@ -495,7 +499,7 @@ def execute(store, data, actor):
                 bid, rounds = cur.lastrowid, 0
             if item['plan'] == 'offen':
                 continue
-            if _bill_for(store, item, bank):
+            if _bill_for(store, item, bank, bills):
                 raise ValueError('Eine Abbuchung passt inzwischen zu einer Eingangsrechnung. Bitte die Vorschau neu laden.')
             a = item['amount']
             label = (bank['reference'] or bank['name']) if item.get('equal') and bank is not None else (item['reference'] or item['name'])
