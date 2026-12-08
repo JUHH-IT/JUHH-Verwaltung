@@ -56,17 +56,34 @@ def daily_backup(db_path, backup_dir, keep=30, today=None):
 
 
 def mirror_files(source, target):
-    """Neue Dateien (z. B. Belege) in die Sicherung kopieren; vorhandene werden nie überschrieben. Liefert die Anzahl."""
+    """Neue Dateien (z. B. Belege) in die Sicherung kopieren; vorhandene werden nie überschrieben. Liefert die Anzahl.
+
+    Ein vorhandener Name gilt als vollständige Kopie – deshalb entsteht jede Kopie versteckt (`.teilweise-…`) im Spiegelordner und
+    bekommt ihren Namen erst nach fsync per os.link: eine abgebrochene Kopie (Platte voll, Absturz) holt der nächste Lauf nach."""
+    import os
     import shutil
+    import tempfile
     source, target = Path(source), Path(target)
     if not source.is_dir():
         return 0
     target.mkdir(parents=True, exist_ok=True)
     copied = 0
     for f in source.iterdir():
+        if f.name.startswith('.'):   # versteckt, z. B. `.teilweise-…` eines Belegs, der gerade entsteht (app.save_receipt)
+            continue
         if f.is_file() and not (target / f.name).exists():
-            shutil.copy2(f, target / f.name)
-            copied += 1
+            fd, tmp = tempfile.mkstemp(dir=target, prefix='.teilweise-')
+            os.close(fd)
+            try:
+                shutil.copy2(f, tmp)
+                with open(tmp, 'rb') as h:
+                    os.fsync(h.fileno())
+                os.link(tmp, target / f.name)   # nie überschreiben: kam ein paralleler Lauf zuvor, gilt seine Kopie
+                copied += 1
+            except FileExistsError:
+                pass
+            finally:
+                Path(tmp).unlink(missing_ok=True)
     return copied
 
 

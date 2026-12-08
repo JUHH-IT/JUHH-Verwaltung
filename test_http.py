@@ -1,4 +1,4 @@
-import unittest, tempfile, threading, json, urllib.request, urllib.error, http.cookiejar, sqlite3, io, zipfile, time
+import unittest, tempfile, threading, json, urllib.request, urllib.error, http.cookiejar, sqlite3, io, zipfile, time, os
 from datetime import date
 from pathlib import Path
 import app
@@ -359,6 +359,154 @@ class HttpTests(unittest.TestCase):
             request('/api/logout',{},csrf)
             self.assertEqual((mine(),len(app.PREVIEWS)),([],app.PREVIEWS_MAX-1))       # nur die eigenen gehen mit der Abmeldung
         finally: app.PREVIEWS.clear()
+    def test_exporte_je_person_einzeln(self):
+        # Sicherheitsaudit (Welle 13): ein Export aller Daten je Person gleichzeitig, insgesamt EXPORTE_MAX – sonst 429; frei wird der Platz
+        # im finally; vor einer temporären Kopie unter DATA prüft platz_pruefen den freien Speicher
+        import berichte
+        from unittest import mock
+        jar=http.cookiejar.CookieJar();client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        def request(path,data=None,csrf=None):
+            headers={'Origin':self.url,**({'Content-Type':'application/json'} if data is not None else {}),**({'X-CSRF-Token':csrf} if csrf else {})}
+            return client.open(urllib.request.Request(self.url+path,json.dumps(data).encode() if data is not None else None,headers))
+        def abgelehnt(path,data=None):
+            with self.assertRaises(urllib.error.HTTPError) as cm: request(path,data,csrf)
+            return cm.exception.code,json.load(cm.exception)['error']
+        def frei():   # der Server gibt den Platz im finally frei – erst kurz nachdem der Client die Antwort gelesen hat
+            ende=time.monotonic()+10
+            while app.EXPORTE and time.monotonic()<ende: time.sleep(0.01)
+            return app.EXPORTE
+        csrf=anmelden(request)
+        echt=berichte.audit_package;laeuft,weiter=threading.Event(),threading.Event();ergebnis={}
+        def wartet(*args): laeuft.set();weiter.wait(60);echt(*args)
+        def erster():
+            r=request('/api/pruefpaket.zip?year=2026');ergebnis['code']=r.status;r.read()
+        with mock.patch.object(berichte,'audit_package',wartet):
+            t=threading.Thread(target=erster);t.start()
+            try:
+                self.assertTrue(laeuft.wait(30))                                      # der erste Export läuft
+                for path,data in (('/api/pruefpaket.zip?year=2026',None),('/api/op-listen.zip',None),('/api/mitglieder-liste',{'art':'csv','ids':[]})):
+                    self.assertEqual(abgelehnt(path,data),(429,'Es läuft schon ein Export.'),path)
+            finally: weiter.set();t.join(60)
+        self.assertEqual((ergebnis,frei()),({'code':200},set()))
+        self.assertTrue(request('/api/op-listen.zip').read().startswith(b'PK'))       # nach dem ersten wieder frei
+        self.assertEqual(frei(),set())
+        with mock.patch.object(app,'EXPORTE',{'Erfundene Person A','Erfundene Person B'}):
+            self.assertEqual(abgelehnt('/api/op-listen.zip'),(429,'Es läuft schon ein Export.'))   # insgesamt voll
+        with mock.patch.object(app,'FREI_MIN',2**62):
+            code,text=abgelehnt('/api/pruefpaket.zip?year=2026');self.assertEqual(code,400);self.assertIn('Speicherplatz',text)
+        self.assertEqual(frei(),set())
+    def test_abgebrochene_anschreiben_stellen_sich_nicht_an(self):
+        # Sicherheitsaudit (Welle 13): ein Anschreiben rendert unter der PDF-Sperre weiter, auch wenn der Client die Verbindung schon
+        # geschlossen hat – weitere Anfragen derselben Person warten nicht dahinter, sondern bekommen sofort 429
+        import socket, mitgliederlisten, pdfschrift
+        from unittest import mock
+        jar=http.cookiejar.CookieJar();client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        def request(path,data=None,csrf=None):
+            headers={'Origin':self.url,**({'Content-Type':'application/json'} if data is not None else {}),**({'X-CSRF-Token':csrf} if csrf else {})}
+            return client.open(urllib.request.Request(self.url+path,json.dumps(data).encode() if data is not None else None,headers),timeout=60)
+        csrf=anmelden(request);sid=next(c.value for c in jar if c.name=='ju_session')
+        anfrage={'art':'anschreiben','ids':[],'betreff':'Test','text':'Erfundener Text'}
+        roh=json.dumps(anfrage).encode();port=self.server.server_port
+        laeuft,weiter=threading.Event(),threading.Event();aufrufe=[]
+        def rendert(store,data,actor):   # wie das echte Anschreiben: unter der PDF-Sperre
+            aufrufe.append(actor)
+            with pdfschrift._lock: laeuft.set();weiter.wait(15)
+            return b'%PDF-1.4 erfunden','application/pdf','Anschreiben.pdf'
+        def abgebrochen():   # senden und sofort schließen, ohne die Antwort zu lesen
+            with socket.create_connection(('127.0.0.1',port)) as s:
+                s.sendall(f'POST /api/mitglieder-liste HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {self.url}\r\nContent-Type: application/json\r\n'
+                          f'X-CSRF-Token: {csrf}\r\nCookie: ju_session={sid}\r\nContent-Length: {len(roh)}\r\n\r\n'.encode()+roh)
+        with mock.patch.object(mitgliederlisten,'datei',rendert):
+            try:
+                abgebrochen();self.assertTrue(laeuft.wait(30))                        # das erste rendert ohne Client weiter
+                for _ in range(3): abgebrochen()
+                for _ in range(3):
+                    with self.assertRaises(urllib.error.HTTPError) as cm: request('/api/mitglieder-liste',anfrage,csrf)
+                    self.assertEqual((cm.exception.code,json.load(cm.exception)['error']),(429,'Es läuft schon ein Export.'))
+                self.assertEqual(aufrufe,[NAME])                                      # keine zweite Anfrage hinter der PDF-Sperre
+            finally: weiter.set()
+        ende=time.monotonic()+10
+        while app.EXPORTE and time.monotonic()<ende: time.sleep(0.01)
+        self.assertEqual(app.EXPORTE,set())
+    @unittest.skipUnless(os.path.isdir('/proc/self/fd'),'offene Dateien nur unter Linux sichtbar')
+    def test_haengender_client_gibt_export_nach_frist_frei(self):
+        # Sicherheitsaudit (Welle 13): send_file hat eine Gesamtfrist – ein Client, der nicht liest, gibt Export und temporäre Kopie
+        # nach SENDEN_SEKUNDEN frei, ohne dass ein zweites send(500) die Verbindung weiter hält
+        import socket, berichte
+        from unittest import mock
+        jar=http.cookiejar.CookieJar();client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        def request(path,data=None,csrf=None):
+            headers={'Origin':self.url,**({'Content-Type':'application/json'} if data is not None else {}),**({'X-CSRF-Token':csrf} if csrf else {})}
+            return client.open(urllib.request.Request(self.url+path,json.dumps(data).encode() if data is not None else None,headers))
+        anmelden(request);sid=next(c.value for c in jar if c.name=='ju_session')
+        daten=os.path.realpath(app.DATA)+os.sep
+        def kopien():   # offene, schon gelöschte Dateien unter DATA = temporäre Kopien (TemporaryFile)
+            ziele=[]
+            for fd in os.listdir('/proc/self/fd'):
+                try: ziele.append(os.readlink(f'/proc/self/fd/{fd}'))
+                except OSError: pass
+            return [z for z in ziele if z.startswith(daten) and z.endswith('(deleted)')]
+        belegt=lambda: bool(kopien()) or NAME in getattr(app,'EXPORTE',())
+        self.assertFalse(belegt())
+        gross=lambda store,year,data_dir,out: out.write(b'\0'*(16*1024*1024))       # größer als Sende- und Empfangspuffer zusammen
+        with mock.patch.object(berichte,'audit_package',gross),mock.patch.object(app,'SENDEN_SEKUNDEN',1,create=True):
+            s=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,4096);s.connect(('127.0.0.1',self.server.server_port))
+            try:
+                s.sendall(f'GET /api/pruefpaket.zip?year=2026 HTTP/1.1\r\nHost: 127.0.0.1:{self.server.server_port}\r\nCookie: ju_session={sid}\r\n\r\n'.encode())
+                gesehen=False;ende=time.monotonic()+20   # großzügig – ohne Gesamtfrist hält send_file die Kopie mindestens Handler.timeout (30 s)
+                while time.monotonic()<ende:
+                    jetzt=belegt();gesehen=gesehen or jetzt
+                    if gesehen and not jetzt: break
+                    time.sleep(0.1)
+                self.assertTrue(gesehen)                                              # der Export hat begonnen und hängt am Client
+                self.assertEqual((kopien(),NAME in getattr(app,'EXPORTE',())),([],False))
+            finally: s.close()
+        self.assertTrue(request('/api/pruefpaket.zip?year=2026').read().startswith(b'PK'))   # dieselbe Person darf wieder
+    def test_teilweise_geschriebener_beleg_bleibt_nie_stehen(self):
+        # Sicherheitsaudit (Welle 13): Platte voll mitten im Beleg und auch das Aufräum-UPDATE scheitert – unter dem Namen der Zeile steht
+        # nie ein halber Beleg, keine .teilweise-Datei bleibt zurück, der Abruf meldet „Beleg nicht gefunden“, das Prüfpaket „Beleg fehlt“;
+        # Spiegel und Sicherungs-ZIP überspringen versteckte Dateien
+        import errno, types, berichte, sicherung, verbindlichkeiten
+        from unittest import mock
+        jar=http.cookiejar.CookieJar();client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        def request(path,data=None,csrf=None):
+            headers={'Origin':self.url,**({'Content-Type':'application/json'} if data is not None else {}),**({'X-CSRF-Token':csrf} if csrf else {})}
+            return client.open(urllib.request.Request(self.url+path,json.dumps(data).encode() if data is not None else None,headers))
+        anmelden(request);belege=app.DATA/'Belege'
+        echt_open=open
+        class Halb:   # schreibt die Hälfte, dann ist die Platte voll
+            def __init__(self,f): self.f=f
+            def __enter__(self): return self
+            def __exit__(self,*a): self.f.close()
+            def write(self,b): self.f.write(b[:len(b)//2]);self.f.flush();raise OSError(errno.ENOSPC,'No space left on device')
+        class Voll:   # auch das Aufräum-UPDATE scheitert an der vollen Platte
+            def __init__(self,db): self.db=db
+            def __enter__(self): return self.db.__enter__()
+            def __exit__(self,*a): return self.db.__exit__(*a)
+            def execute(self,sql,*args):
+                if 'attachment=NULL' in sql: raise sqlite3.OperationalError('database or disk is full')
+                return self.db.execute(sql,*args)
+        store=Store(app.DB)
+        try:
+            bill={'creditor':'Druckerei Halbvoll','ext_number':'RE-VOLL-1','issued':'2025-11-03','due':'','kv':'LV',
+                  'lines':[{'description':'Plakate','amount':'119','account':'4210','title':'H27'}]}
+            bid,number,filename=verbindlichkeiten.create(store,bill,NAME,'.pdf')
+            with mock.patch('app.open',lambda f,mode='r',*a,**k: Halb(echt_open(f,mode,*a,**k)),create=True):
+                with self.assertRaises(ValueError): app.save_receipt(types.SimpleNamespace(db=Voll(store.db)),'bills',bid,number,filename,'.pdf',b'%PDF-1.4\n'+b'A'*200_000)
+            self.assertEqual(store.db.execute('SELECT attachment FROM bills WHERE id=?',(bid,)).fetchone()[0],filename)   # Verweis blieb stehen …
+            self.assertEqual((belege/filename).exists(),False)                                                              # … auf keine Datei
+            self.assertEqual(list(belege.glob('.teilweise-*')),[])
+            with self.assertRaises(urllib.error.HTTPError) as cm: request(f'/api/bill-file?id={bid}')
+            self.assertEqual((cm.exception.code,json.load(cm.exception)['error']),(400,'Beleg nicht gefunden.'))
+            self.assertIn(f'Beleg fehlt: {number} (Druckerei Halbvoll)',berichte.audit_files(store,2025,app.DATA)[1])
+        finally: store.db.close()
+        alt=belege/'.teilweise-erfunden';alt.write_bytes(b'%PDF-1.4 halb')   # z. B. nach einem Absturz mitten im Schreiben
+        try:
+            spiegel=Path(self.tmp.name)/'Spiegel-Test';sicherung.mirror_files(belege,spiegel)
+            self.assertEqual([f.name for f in spiegel.iterdir() if f.name.startswith('.')],[])
+            with zipfile.ZipFile(io.BytesIO(request('/api/backup').read())) as z:
+                self.assertEqual([n for n in z.namelist() if n.startswith('Daten/Belege/.')],[])
+        finally: alt.unlink()
     def test_sicherung_vor_aenderung_nur_wenn_sich_etwas_aendert(self):
         # Sicherungen „Vor Änderungen“ rotieren je Anlass (sicherung.named_backup) – deshalb legen Anfragen, die nichts ändern, keine an:
         # leere oder unpassende Auswahl wird vor der Sicherung abgewiesen (Vorschau bleibt), die Vorschau wird vor der Sicherung
