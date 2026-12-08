@@ -126,6 +126,7 @@ Tests: test_austritte.py, test_doppelte.py, test_http.py, test_karte.py, test_ke
 - `log_error(where)` – Unerwarteten Fehler ohne Inhalte protokollieren: Art und Programmstelle, keine Werte (keine Daten im Protokoll).
 - `static_file(path)` – Datei der Oberfläche zu einem URL-Pfad – nur innerhalb von static/, ohne versteckte Dateien.
 - `keep_original(store, p, run)` – Import `run()` mit dem Original in Daten/Importe; scheitert er, bleibt keine Datei ohne Eintrag in imports zurück.
+- `platz_pruefen()` – Vor einer temporären Kopie unter DATA (Sicherung, Kassenprüfer-Paket): frei sein muss das Doppelte von Datenbank, Belegen und Importen
 - Klasse `Frist` – Lesen der Anfrage mit fester Frist `bis` (time.monotonic): die Zeitgrenze je Lesevorgang allein ließe eine Verbindung, die
   - `Frist.readable()`
   - `Frist.readinto(b)`
@@ -148,7 +149,7 @@ Tests: test_austritte.py, test_doppelte.py, test_http.py, test_karte.py, test_ke
 - Klasse `Handler`
   - `Handler.log_message(*args)`
   - `Handler.send(status, data, ctype=…, cookie=…, attachment=…, inline=…, frame=…)`
-  - `Handler.send_file(fileobj, size, ctype, attachment)` – Große Antwort (z. B. Kassenprüfer-Paket) stückweise aus einer Datei senden.
+  - `Handler.send_file(fileobj, size, ctype, attachment)` – Große Antwort (z. B. Kassenprüfer-Paket) stückweise aus einer Datei senden – höchstens SENDEN_SEKUNDEN insgesamt: die Zeitgrenze
   - `Handler.head(status, ctype, length, cookie=…, attachment=…, inline=…, frame=…, encoding=…)`
   - `Handler.setup()`
   - `Handler.valid_host()`
@@ -168,6 +169,8 @@ Tests: test_austritte.py, test_doppelte.py, test_http.py, test_karte.py, test_ke
   - `Handler.verweigert(store, path)`
   - `Handler.gesperrt(store, rights, method, path)` – Notfall/Wartung: 503 für alle ohne „Sicherheit ändern“, außer den wenigen erlaubten Wegen. True = Antwort gesendet.
   - `Handler.braucht_bestaetigung(method, path)`
+  - `Handler.export_beginnen(method, path)` – Export aller Daten (EXPORT_WEGE): je Person höchstens einer gleichzeitig, insgesamt EXPORTE_MAX – sonst 429. True = Antwort gesendet.
+  - `Handler.export_ende()` – Platz eines Exports wieder freigeben (siehe export_beginnen).
   - `Handler.sperre_info(store, s)` – Sperre für /api/status: nur für Angemeldete; Grund und Auslöser nur mit „Sicherheit lesen“.
   - `Handler.rights(store)` – Rechte der angemeldeten Person (rollen.py).
   - `Handler.from_proxy()`
@@ -346,7 +349,7 @@ Tests: test_austritte.py, test_doppelte.py, test_gliederung.py, test_kenntnis.py
 
 Listen der Mitgliederverwaltung (ab 0.43, Wunsch Lennert Gust 21.11.2026): eine Auswahl aus der Mitgliederliste als CSV, als
 
-Tests: test_mitgliedbank.py, test_mitgliederverwaltung.py
+Tests: test_http.py, test_mitgliedbank.py, test_mitgliederverwaltung.py
 
 - `auswahl(store, ids)` – Mitglieder zu den Kennungen der Auswahl (sortiert nach Name) – prüft die Eingabe: Liste ganzer Zahlen, höchstens MAX, alle vorhanden.
 - `postfaehig(m)` – Bekommt Post: vollständige Anschrift (Straße, PLZ, Ort) und kein Postausschluss.
@@ -799,7 +802,7 @@ Eingangsrechnungen (Verbindlichkeiten), Zahlungsvorschlag und Abgleich mit Konto
 
 Tabellen: `bill_lines`, `bill_payments`, `bills`
 
-Tests: test_berichte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_haushaltsposten.py, test_kasse.py, test_lastschrift.py, test_pruefung.py, test_rollen.py, test_rpj.py, test_storno.py, test_uebernahme.py, test_umsatzakte.py, test_verbindlichkeiten.py
+Tests: test_berichte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_haushaltsposten.py, test_http.py, test_kasse.py, test_lastschrift.py, test_pruefung.py, test_rollen.py, test_rpj.py, test_storno.py, test_uebernahme.py, test_umsatzakte.py, test_verbindlichkeiten.py
 
 - `invoice_numbers(text)` – Rechnungsnummern in beliebiger Schreibweise, normalisiert auf B-JJJJ-nnnnn.
 - `init(db)`
@@ -886,7 +889,7 @@ Tests: test_berichte.py, test_erstattung.py, test_freigabe.py
 
 Berichte: Monatsbericht für den Landesvorstand (PDF) und Kassenprüfer-Paket (ZIP, Satzung § 19 Abs. 2).
 
-Tests: test_beitraege.py, test_berichte.py, test_erechnung.py, test_kasse.py, test_mitgliederkonto.py, test_rpj.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_zugferd.py
+Tests: test_beitraege.py, test_berichte.py, test_erechnung.py, test_http.py, test_kasse.py, test_mitgliederkonto.py, test_rpj.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_zugferd.py
 
 - `balance(store, account, until=…)` – Saldo Soll − Haben eines Kontos bis einschließlich until (Buchungsdatum).
 - `report_day(month=…, data_start=…, today=…)` – Stichtag des Monatsberichts: Monatsende des Monats JJJJ-MM, im laufenden Monat heute; ohne Monat heute.
@@ -950,7 +953,7 @@ Tests: test_zugferd.py
 
 Schrift für alle PDF-Dateien: Liberation Sans (SIL OFL 1.1, Laufweite wie Helvetica/Arial).
 
-Tests: test_pdfschrift.py, test_zugferd.py
+Tests: test_http.py, test_pdfschrift.py, test_zugferd.py
 
 - `exclusive(fn)` – PDF-Erzeugung nacheinander: reportlab bildet Teilschriften über eine gemeinsame Leseposition der TTF-Datei,
 - `covers(text, font=…)` – True, wenn die Schrift jedes Zeichen des Textes darstellen kann. Ausgenommen sind nur Leerzeichen und geschütztes
@@ -1283,7 +1286,7 @@ Tests: test_keycloak_app.py, test_rollen.py, test_schutz.py, test_server.py
 
 Automatische tägliche Sicherung der Datenbank beim Programmstart.
 
-Tests: test_sicherung.py
+Tests: test_http.py, test_sicherung.py
 
 - `last_daily(backup_dir)` – Datum (JJJJ-MM-TT) der jüngsten automatischen Sicherung oder ''.
 - `daily_backup(db_path, backup_dir, keep=…, today=…)` – Legt höchstens eine Sicherung pro Tag an und behält die letzten ``keep`` Stände.
