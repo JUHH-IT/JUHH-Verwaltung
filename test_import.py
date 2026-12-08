@@ -58,6 +58,32 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(by_amount[-3999]['name'], 'Muster Telekom GmbH')
         self.assertEqual(by_amount[-750]['booked'], '2026-06-05')
 
+    def test_valuta_iban_bic(self):
+        """Ab 0.64: Valuta, IBAN und BIC des Zahlungspartners für die Spalten der Kontoumsätze – nie die des eigenen Kontos."""
+        raw = ('Bezeichnung Auftragskonto;IBAN Auftragskonto;BIC Auftragskonto;Buchungstag;Valutadatum;Name Zahlungsbeteiligter;'
+               'IBAN Zahlungsbeteiligter;BIC (SWIFT-Code) Zahlungsbeteiligter;Verwendungszweck;Betrag;Waehrung\n'
+               'Hauptkonto;DE27100777770209299700;BEISDEHHXXX;30.06.2026;01.07.2026;Max Test;DE89 3704 0044 0532 0130 00;COBADEFFXXX;Beitrag;30,00;EUR\n'
+               'Hauptkonto;DE27100777770209299700;BEISDEHHXXX;30.06.2026;;Max Test;keine;?;Beitrag;31,00;EUR\n').encode('cp1252')
+        mit, ohne = parse_statement(raw, 'vb.csv')
+        self.assertEqual((mit['booked'], mit['valuta'], mit['iban'], mit['bic']), ('2026-06-30', '2026-07-01', 'DE89370400440532013000', 'COBADEFFXXX'))
+        self.assertEqual((ohne['valuta'], ohne['iban'], ohne['bic']), (None, None, None))   # leer oder unlesbar: nichts erfinden
+        erika = {r['amount']: r for r in self.rows('umsaetze-kopf-unten.xls')}[3000]   # Export nur mit „Valuta“ und Sammeltext
+        self.assertEqual((erika['booked'], erika['valuta']), ('2026-06-02', '2026-06-02'))
+        self.assertEqual(erika['iban'], 'DE02120300000000202051')   # aus dem Verwendungszweck
+        self.assertIsNone(erika['bic'])
+
+    def test_valuta_iban_bic_werden_gespeichert(self):
+        import tempfile
+        from pathlib import Path
+        from core import Store
+        with tempfile.TemporaryDirectory() as d:
+            s = Store(Path(d) / 't.db')
+            raw = ('Buchungstag;Valutadatum;Name Zahlungsbeteiligter;IBAN Zahlungsbeteiligter;BIC;Verwendungszweck;Betrag\n'
+                   '30.06.2026;01.07.2026;Max Test;DE89370400440532013000;COBADEFFXXX;Beitrag;30,00\n').encode()
+            s.import_bank(s.preview_bank(raw, 'vb.csv'), [2], 'Test')
+            self.assertEqual(tuple(s.db.execute('SELECT booked,valuta,iban,bic FROM bank').fetchone()), ('2026-06-30', '2026-07-01', 'DE89370400440532013000', 'COBADEFFXXX'))
+            s.db.close()
+
     def test_split_combined(self):
         self.assertEqual(split_combined('LASTSCHRIFT Firma AB GmbH DE89370400440532013000 Zweck 1'), 'Firma AB GmbH')
         self.assertEqual(split_combined('Gutschrift ohne Typ 2026'), 'Gutschrift ohne Typ')

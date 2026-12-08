@@ -114,6 +114,8 @@ class Store:
         if 'reversals' not in cols('bank'):
             # Anzahl Stornos je Umsatz: nach einem Storno ist der Umsatz wieder offen und wird neu zugeordnet
             self.db.execute('ALTER TABLE bank ADD COLUMN reversals INTEGER NOT NULL DEFAULT 0 CHECK(reversals>=0)');self.db.commit()
+        for spalte in ('valuta','iban','bic'):   # ab 0.64 (Kontoumsätze wie DATEV): aus dem Kontoauszug, wo er sie getrennt liefert; ältere Umsätze bleiben leer
+            if spalte not in cols('bank'): self.db.execute(f'ALTER TABLE bank ADD COLUMN {spalte} TEXT');self.db.commit()
         # Zuordnungen stornierter Runden (Rechnung/Eingangsrechnung), damit dieselbe Zuordnung erneut möglich ist
         self.db.execute("CREATE TABLE IF NOT EXISTS reversed_allocations(id INTEGER PRIMARY KEY,bank_id INTEGER NOT NULL REFERENCES bank(id),kind TEXT NOT NULL CHECK(kind IN ('invoice','bill')),target_id INTEGER NOT NULL,amount INTEGER NOT NULL,reversal INTEGER NOT NULL,reversed_on TEXT)")
         self.db.commit()
@@ -511,7 +513,7 @@ class Store:
                 item.update(selected=False,warning='Sehr ähnlicher Umsatz vorhanden (gleicher Betrag, gleicher Name oder Zweck, höchstens 3 Tage auseinander) – nur auswählen, wenn es wirklich eine zweite Zahlung ist')
             elif any((amount,tag(booked)+d) in excel for d in range(-5,6)):
                 item.update(selected=False,warning='Möglicherweise schon aus der Excel-Übernahme vorhanden – nur auswählen, wenn es ein weiterer Umsatz ist')
-            item.update(booked=booked,amount=amount,name=name,reference=ref,bank_ref=bid,fingerprint=fp)
+            item.update(booked=booked,amount=amount,name=name,reference=ref,bank_ref=bid,fingerprint=fp,**{k:parsed.get(k) for k in ('valuta','iban','bic')})
             merken(booked,amount,name,ref,bid,fp)
             if bid: local_refs.add(bid)
             out.append(item)
@@ -525,7 +527,7 @@ class Store:
             for r in preview['rows']:
                 if r['row_no'] not in selected: continue
                 if r.get('error') or r.get('duplicate'): raise ValueError('Fehlerhafte oder bereits importierte Zeile gewählt.')
-                self.db.execute('INSERT INTO bank(booked,amount,name,reference,bank_ref,source,row_no,fingerprint,import_hash) VALUES(?,?,?,?,?,?,?,?,?)',tuple(r[k] for k in ('booked','amount','name','reference','bank_ref'))+(preview['filename'],r['row_no'],r['fingerprint'],preview['hash']))
+                self.db.execute('INSERT INTO bank(booked,amount,name,reference,bank_ref,source,row_no,fingerprint,import_hash,valuta,iban,bic) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',tuple(r[k] for k in ('booked','amount','name','reference','bank_ref'))+(preview['filename'],r['row_no'],r['fingerprint'],preview['hash'])+tuple(r.get(k) for k in ('valuta','iban','bic')))
                 count+=1
             if not count: raise ValueError('Keine Zeilen ausgewählt.')
             self.db.execute('INSERT INTO imports VALUES(?,?,?)',(preview['hash'],preview['filename'],datetime.now().isoformat()))

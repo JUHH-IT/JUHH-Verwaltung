@@ -67,6 +67,11 @@ class Basis(unittest.TestCase):
 
 
 class NotizTests(Basis):
+    def test_liste_zeigt_nur_den_anfang(self):
+        bid = self.umsatz()
+        umsatzakte.notiz(self.s, bid, 'x' * 500, 'Lena')
+        self.assertEqual(self.zeile(bid)['notiz'], 'x' * umsatzakte.NOTIZ_KURZ)   # ganz nur im Umsatz selbst
+
     def test_speichern_aendern_loeschen(self):
         bid = self.umsatz()
         self.assertEqual(umsatzakte.akte(self.s, bid), {'notiz': None, 'belege': []})
@@ -76,7 +81,7 @@ class NotizTests(Basis):
         self.assertRegex(n['am'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$')
         zeile = self.zeile(bid)
         self.assertTrue(zeile['hat_notiz'])
-        self.assertNotIn('Beleg folgt', json.dumps(zeile))                          # der Text steht nicht in den Gesamtdaten
+        self.assertEqual(zeile['notiz'], 'Beleg folgt per Post.\nRückfrage beim Kreisverband')   # ab 0.64 der Anfang für die Spalte „Notiz“
         self.assertEqual(self.protokoll('Kontoumsatz: Notiz geändert'), [{'bank_id': bid, 'leer': False}])   # im Protokoll ohne den Text
         umsatzakte.notiz(self.s, bid, 'Beleg folgt per Post.\nRückfrage beim Kreisverband', 'Tom')   # unverändert: kein neuer Eintrag, wer bleibt
         self.assertEqual(umsatzakte.akte(self.s, bid)['notiz']['von'], 'Lena')

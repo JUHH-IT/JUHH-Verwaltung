@@ -15,6 +15,7 @@ import kasse
 import verbindlichkeiten
 
 MAX_NOTIZ = 1000
+NOTIZ_KURZ = 120   # so viel der Notiz steht in der Liste (Gesamtdaten); ganz im Umsatz
 MAX_BELEGE = 20   # je Umsatz
 ARTEN = ('.pdf', '.png', '.jpg', '.jpeg')
 _RUNDE = "b.id||CASE WHEN b.reversals>0 THEN '/'||b.reversals ELSE '' END"   # geltende Zuordnungsrunde, wie core.bank_source
@@ -57,12 +58,12 @@ def _umsatz(store, bid):
 
 
 def ergaenzen(store, rows):
-    """Umsätze der Gesamtdaten um das ergänzen, was die Liste der Kontoumsätze zeigt – ohne Notiztext und Dateinamen:
-    `hat_notiz`, `belege` (Anzahl), `ohne_beleg` (Regel `OHNE_BELEG`) und bei verbuchten Kontoumsätzen `bezug`
+    """Umsätze der Gesamtdaten um das ergänzen, was die Liste der Kontoumsätze zeigt – ohne Dateinamen:
+    `hat_notiz`, `notiz` (die ersten NOTIZ_KURZ Zeichen, ab 0.64 für die Spalte „Notiz“), `belege` (Anzahl), `ohne_beleg` (Regel `OHNE_BELEG`) und bei verbuchten Kontoumsätzen `bezug`
     (`{art, titel, zusatz}`: Rechnung bzw. Eingangsrechnung mit Nummer, Beitrag mit Mitglied bzw. Anzahl)."""
     from core import bank_source
     db = store.db
-    notiz = {r[0] for r in db.execute('SELECT bank_id FROM umsatz_notizen')}
+    notiz = {r[0]: r[1] for r in db.execute('SELECT bank_id,substr(text,1,?) FROM umsatz_notizen', (NOTIZ_KURZ,))}
     belege = {r[0]: r[1] for r in db.execute('SELECT bank_id,COUNT(*) FROM umsatz_belege GROUP BY bank_id')}
     ohne = {r[0] for r in db.execute(f'SELECT b.id FROM bank b WHERE {OHNE_BELEG}')}
     rechnung, eingang, beitrag = {}, {}, {}
@@ -80,7 +81,7 @@ def ergaenzen(store, rows):
                 'zusatz': treffer[0][1] if len(treffer) == 1 else ', '.join(t[0] for t in treffer)}
 
     for b in rows:
-        b.update(hat_notiz=b['id'] in notiz, belege=belege.get(b['id'], 0), ohne_beleg=b['id'] in ohne)
+        b.update(hat_notiz=b['id'] in notiz, notiz=notiz.get(b['id'], ''), belege=belege.get(b['id'], 0), ohne_beleg=b['id'] in ohne)
         if b['state'] != 'booked' or b['ledger'] != 'bank':
             continue
         namen = [n for kind in ('bank', 'resolve') for n in beitrag.get(bank_source(kind, b), [])]   # nur die geltende Zuordnungsrunde

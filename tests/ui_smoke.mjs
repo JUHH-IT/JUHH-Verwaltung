@@ -491,29 +491,32 @@ try {
   await page.selectOption('#year', '2026');
   await page.waitForSelector('.ku-zeile');
   check(await page.locator('h1').textContent() === 'Kontoumsätze' && await zeilen(4) && (await page.locator('.ku-lage h2').textContent()) === '4 Umsätze sind noch nicht verbucht.'
-    && (await page.locator('.ku-monat strong').textContent()) === 'Juni 2026', 'Kontoumsätze: Liste zeigt die 4 importierten Umsätze im jüngsten Monat');
-  check((await page.locator('.ku-tag h3').allTextContents()).join('|') === 'Montag, 8. Juni|Sonntag, 7. Juni|Samstag, 6. Juni|Freitag, 5. Juni'
-    && (await page.locator('.ku-tag .zahl').first().textContent()).includes('9,90') && (await page.locator('.ku-zeile .ku-betrag.ein').textContent()).includes('+30,00'),
-  'Kontoumsätze: nach Tagen mit Tagessumme, Eingänge mit Plus');
+    && (await page.locator('#ku-zeitraum option:checked').textContent()) === 'Ganzes Jahr 2026', 'Kontoumsätze: Liste zeigt die 4 importierten Umsätze, Vorgabe ganzes Jahr');
+  // 0.64: Spalten wie in DATEV Unternehmen online, das Gegenkonto direkt hinter dem Betrag
+  check((await page.locator('.ku-tab thead th').allTextContents()).map((t) => t.replace(/\u00ad/g, '').trim()).join('|')
+      === 'Buchungsdatum|Valuta|Betrag (EUR)|Gegenkonto|Empfänger / Auftraggeber|Verwendungszweck|Bankverbindung|Notiz|Beleg|Geprüft'
+    && (await page.locator('.ku-zeile td.datum').first().textContent()) === '8.6.2026' && (await page.locator('.ku-zeile .ku-betrag.ein').textContent()).includes('+30,00')
+    && (await page.locator('.ku-tab tfoot').textContent()).includes('4 Umsätze') && (await page.locator('.ku-zeile .ku-geprueft').first().textContent()).includes('Offen'),
+  'Kontoumsätze: Tabelle mit den Spalten wie DATEV, neueste zuerst, Summe im Fuß, Stand je Zeile');
   check((await page.locator('.kz .wert').allTextContents()).map((t) => t.trim()).join('|') === '30,00\u00a0€|62,40\u00a0€|4|0'
-    && await standZahl('alle') === 4 && await standZahl('open') === 4 && await standZahl('booked') === 0, 'Kontoumsätze: Kennzahlen des Monats und Zahlen je Stand');
+    && await standZahl('alle') === 4 && await standZahl('open') === 4 && await standZahl('booked') === 0, 'Kontoumsätze: Kennzahlen des Jahres und Zahlen je Stand');
   await shot('01-kontoumsaetze');
-  // Suche (Name, Zweck, Betrag) und Monatswähler
+  // Suche (Name, Zweck, Betrag) und Zeitraum
   await page.fill('#ku-suche', 'stammtisch');
-  check(await zeilen(1) && (await page.locator('.ku-zeile').textContent()).includes('Getränke Demo') && (await page.locator('.ku-monat').textContent()).includes('Ganzes Jahr 2026'), 'Suche nach Zweck im ganzen Jahr');
+  check(await zeilen(1) && (await page.locator('.ku-zeile').textContent()).includes('Getränke Demo') && await page.locator('#ku-zeitraum').isDisabled(), 'Suche nach Zweck im ganzen Jahr');
   await page.fill('#ku-suche', '12,50');
   check(await zeilen(1) && (await page.locator('.ku-zeile').textContent()).includes('Büro Demo'), 'Suche nach Betrag');
   await page.fill('#ku-suche', 'gibt-es-nicht');
   check(await zeilen(0) && (await page.locator('.ku-leer').textContent()).includes('passt zur Suche'), 'Suche ohne Treffer sagt es');
   await page.fill('#ku-suche', '');
-  await page.click('[data-monat="-1"]');
-  check(await zeilen(0) && (await page.locator('.ku-monat strong').textContent()) === 'Mai 2026' && (await page.locator('.ku-leer').textContent()).includes('Im Mai 2026 gibt es keine Umsätze')
-    && (await page.locator('.kz .wert').first().textContent()).trim() === '0,00\u00a0€', 'Monat zurück: Mai ohne Umsätze, Kennzahlen des Monats');
+  await page.selectOption('#ku-zeitraum', '2026-05');
+  check(await zeilen(0) && (await page.locator('.ku-leer').textContent()).includes('Mai 2026: keine Umsätze')
+    && (await page.locator('.kz .wert').first().textContent()).trim() === '0,00\u00a0€', 'Zeitraum Mai: ohne Umsätze, Kennzahlen des Monats');
   await page.fill('#ku-suche', 'unklar');
   check(await zeilen(1), 'Suche findet auch aus einem anderen Monat');
   await page.fill('#ku-suche', '');
-  await page.click('[data-monat="1"]');
-  check(await zeilen(4), 'Monat vor: wieder Juni');
+  await page.selectOption('#ku-zeitraum', '');
+  check(await zeilen(4), 'Zeitraum wieder ganzes Jahr');
 
   // 0.55: dieselbe Zahlung aus einem zweiten Abruf (andere Schreibweise) – abgewählt und markiert; trotzdem importiert, lässt sie sich für ungültig erklären
   writeFileSync(join(base, 'auszug-zweiter-abruf.csv'), 'Datum;Betrag;Name;Verwendungszweck\n06.06.2026;-12,50;Bürobedarf Zweitabruf;Drucker-Patronen\n');
@@ -526,25 +529,23 @@ try {
   await page.click('#confirm-import');
   check((await toast()).includes('1 Umsätze importiert') && await zeilen(5) && await standZahl('open') === 5, 'Import: ausdrücklich gewählt wird er übernommen');
   await page.click('.ku-zeile:has-text("Bürobedarf Zweitabruf")');
-  await page.click('main [data-void]');
+  await page.click('main .ku-detail [data-void]');
   await page.waitForSelector('#bank-void');
   await page.click('#bank-void button[type=submit]');
   check((await toast()).includes('ungültig') && await standZahl('open') === 4 && (await page.locator('.ku-lage h2').textContent()).startsWith('4 Umsätze'),
     'Doppelter Kontoumsatz für ungültig erklärt – nicht mehr offen');
   check(await zeilen(5) && await page.locator('.ku-zeile.ungueltig:has-text("Bürobedarf Zweitabruf")').count() === 1
-    && (await page.locator('.ku-tag:has-text("6. Juni") .zahl').textContent()).includes('12,50'), 'Ungültiger Umsatz steht durchgestrichen unter „Alle“ und zählt nicht in der Tagessumme');
-  await page.click('.ku-zeile:has-text("Bürobedarf Zweitabruf")');
+    && (await page.locator('.ku-tab tfoot .ku-betrag').textContent()).includes('32,40'), 'Ungültiger Umsatz steht durchgestrichen unter „Alle“ und zählt nicht in der Summe');
   check((await page.locator('main .ku-detail .ku-abschnitt').textContent()).includes('doppelt importiert') && await page.locator('main [data-jetzt]').count() === 0
     && (await page.locator('.ku-zeile.ungueltig .ku-konto').textContent()).includes('doppelt importiert'), 'Ungültiger Umsatz bleibt unter „Alle“ mit Grund sichtbar, ohne Verbuchen');
   await page.click('[data-stand=open]');
   check(await zeilen(4) && await page.locator('.ku-zeile.ungueltig').count() === 0, 'Filter „Offen“ zeigt den ungültigen nicht');
   await page.click('[data-stand=alle]');
   await page.click('.ku-zeile:has-text("Bürobedarf Zweitabruf")');
-  await page.click('main [data-unvoid]');
+  await page.click('main .ku-detail [data-unvoid]');
   await page.click('#modal [data-ok]');
   check((await toast()).includes('wieder offen') && await standZahl('open') === 5, 'Ungültig zurückgenommen – wieder offen');
-  await page.click('.ku-zeile:has-text("Bürobedarf Zweitabruf")');
-  await page.click('main [data-void]');
+  await page.click('main .ku-detail [data-void]');
   await page.click('#bank-void button[type=submit]');
   check((await toast()).includes('ungültig') && await standZahl('open') === 4, 'Erneut ungültig – wieder 4 offene Umsätze');
 
@@ -680,12 +681,12 @@ try {
   await page.click('[data-ohne]');
   check(await zeilen(2) && (await page.locator('.ku-liste').textContent()).includes('Büro Demo') && !(await page.locator('.ku-liste').textContent()).includes('Getränke Demo'), '„Nur diese zeigen“: die Ausgaben ohne Beleg');
   // Prüfung 0.58: im Filter bleibt der gewählte Umsatz nach dem Anheften gewählt (sonst landet der zweite Beleg am falschen Umsatz), und es gibt einen Weg zurück
-  check(await page.evaluate(() => getComputedStyle(document.querySelector('.ku-detail')).position) === 'sticky', 'Kontoumsätze: der gewählte Umsatz bleibt beim Rollen neben der Liste stehen');
   await page.locator('.ku-zeile').last().click();
-  const ohneId = await page.locator('.ku-zeile[aria-pressed=true]').getAttribute('data-id');
+  check(await page.locator('.ku-zeile[aria-expanded=true] + tr.ku-auf .ku-detail').count() === 1, 'Kontoumsätze: der gewählte Umsatz klappt direkt unter seiner Zeile auf');
+  const ohneId = await page.locator('.ku-zeile[aria-expanded=true]').getAttribute('data-id');
   await page.waitForSelector('.ku-detail [data-datei]', { state: 'attached' });
   await page.setInputFiles('.ku-detail [data-datei]', join(base, 'quittung.pdf'));
-  check((await toast()).includes('Beleg angeheftet') && await page.locator('.ku-zeile[aria-pressed=true]').getAttribute('data-id') === ohneId
+  check((await toast()).includes('Beleg angeheftet') && await page.locator('.ku-zeile[aria-expanded=true]').getAttribute('data-id') === ohneId
     && (await page.locator('[data-ohne]').textContent()).includes('Wieder alle zeigen'), 'Filter „ohne Beleg“: nach dem Anheften bleibt der Umsatz gewählt, „Wieder alle zeigen“ bleibt');
   await page.click('.ku-detail [data-weg]');
   await page.click('#modal [data-ok]');
@@ -1604,7 +1605,7 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
   const ppDaten = await page.evaluate(async () => (await (await fetch('/api/data?year=' + new Date().getFullYear())).json()).bank.find((b) => /Lastschrift PP Plakate/.test(b.reference)));
   check((await ppZeile.locator('.ku-konto').textContent()).includes('1431 PayPal') && (await page.locator('.ku-gebucht').textContent()).includes('1431 PayPal')
     && (await page.locator('.ku-stand').textContent()).includes('Verbucht'), 'Kontoumsätze: der Einzug steht als zugeordnet mit Konto und Namen der Kasse');
-  check(ppDaten.state === 'booked' && ppDaten.ohne_beleg === false && (await page.locator('.kz:has-text("Ausgaben ohne Beleg") .wert').textContent()).trim() === '0',
+  check(ppDaten.state === 'booked' && ppDaten.ohne_beleg === false && (await ppZeile.locator('.ku-beleg').textContent()).trim() === '',   // die Kennzahl zählt ab 0.64 das ganze Jahr
     'Umbuchung auf das Konto der Kasse zählt nicht als Ausgabe ohne Beleg');
   check(await imMenue() === offenVorher - 1 && (await page.locator('.ku-lage h2').textContent()) === (offenVorher === 2 ? '1 Umsatz ist noch nicht verbucht.' : `${offenVorher - 1} Umsätze sind noch nicht verbucht.`),
     'Kontoumsätze: Zahl im Menü und Satz nach dem Verbuchen');
