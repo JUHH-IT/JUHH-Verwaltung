@@ -597,6 +597,10 @@ Sperrliste, Schutztabelle, Kern-Einstellungen und Updates gelten dann unverände
     vom jetzigen Stand ab, bricht `uebernehmen` ab und nennt die Benutzernamen; nach Prüfung mit `--zugaenge`
     wiederholen. Das betrifft auch eine Tagessicherung nach einem Passwortwechsel. Der Notzugang ist nach einer
     Rücksicherung immer geschlossen. Die Quelldatei liest der Dienstbenutzer selbst, wenn sie im Datenordner liegt.
+  - Belege und ihr Spiegel unter `Sicherungen/Belege` bekommen ab 0.62 ihren Namen erst als vollständige Datei; eine
+    abgebrochene Kopie holt der nächste Lauf nach. Versteckte `.teilweise-*`-Dateien in `Daten/Belege` oder
+    `Sicherungen/Belege` sind Reste eines Abbruchs und dürfen bei beendetem Programm gelöscht werden.
+    Sicherung herunterladen und Kassenprüfer-Paket brauchen freien Platz von etwa 2 × Datenbestand + 64 MiB.
 
 ## Updates
 

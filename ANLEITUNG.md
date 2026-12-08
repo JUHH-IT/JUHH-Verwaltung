@@ -195,6 +195,7 @@ Die Wahl gilt sofort – auf der Anmeldeseite schon vor dem Anmelden – und ble
 - Zusätzlich über **Einstellungen → Sicherung → Sicherung herunterladen** eine ZIP-Datei erstellen und getrennt aufbewahren (z. B. USB-Stick).
 - Wiederherstellung: auf dem Server mit `sudo ju-finanzen uebernehmen <ZIP-Datei> --ersetzen` (`SERVER.md`); die bisherigen Daten werden vorher zur Seite gelegt. Weichen Rechte oder Anmeldedaten einer Person ab, nennt der Befehl die Benutzernamen und übernimmt erst nach Prüfung mit `--zugaenge` (ab 0.62).
 - Sicherungen „Vor Änderungen“ (ab 0.62): je Anlass bleiben die 20 jüngsten; ändert ein Schritt nichts, entsteht keine.
+- Exporte (Sicherung herunterladen, Kassenprüfer-Paket, OP-Listen als ZIP, Mitgliederlisten) laufen ab 0.62 je Person nur einmal gleichzeitig; ein zweiter meldet „Es läuft schon ein Export.“. Bei zu wenig Speicherplatz auf dem Server lehnt das Programm Sicherung und Kassenprüfer-Paket ab; ein Download bricht nach 15 Minuten ab.
 
 ## Kontoauszüge importieren
 
