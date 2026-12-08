@@ -209,6 +209,7 @@ function zeichne(main) {
       <section class="blatt-teil ku-liste" aria-label="Umsätze">
         ${liste.length ? html`<div class="ku-tab-rahmen" tabindex="0" role="region" aria-label="Umsätze ${zeitName}, seitlich verschiebbar">
           <table class="ku-tab">
+            <colgroup><col class="c-datum"><col class="c-datum"><col class="c-betrag"><col class="c-konto"><col class="c-wer"><col class="c-zweck"><col class="c-bank"><col class="c-notiz"><col class="c-beleg"><col class="c-geprueft"></colgroup>
             <thead><tr><th scope="col">Buchungs&shy;datum</th><th scope="col">Valuta</th><th scope="col" class="ku-betrag">Betrag (EUR)</th><th scope="col">Gegenkonto</th>
               <th scope="col">Empfänger / Auftraggeber</th><th scope="col">Verwendungszweck</th><th scope="col">Bankverbindung</th>
               <th scope="col">Notiz</th><th scope="col">Beleg</th><th scope="col">Geprüft</th></tr></thead>

@@ -1345,14 +1345,17 @@ table.blatt-tab tr:focus-visible { outline: 2px solid var(--teal); outline-offse
 .ku-betrag.ein, .vb-zeile .betrag.ein, .vb-betrag.ein { color: var(--navy); font-weight: 600; }
 /* Tabelle wie DATEV Unternehmen online: alle Spalten nebeneinander, auf schmalen Bildschirmen seitlich verschiebbar (der Rahmen ist fokussierbar) */
 .ku-liste { padding: 0; }
-.ku-tab-rahmen { overflow-x: auto; }
+.ku-tab-rahmen { overflow-x: auto; container-type: inline-size; }   /* der aufgeklappte Umsatz bleibt so breit wie der sichtbare Rahmen (100cqw) */
 .ku-tab-rahmen:focus-visible { outline: 2px solid var(--navy); outline-offset: -2px; }
-.ku-tab { width: 100%; min-width: 1000px; border-collapse: collapse; font-size: 13px; }
+.ku-tab { width: 100%; min-width: 960px; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
 .ku-tab th, .ku-tab td { padding: 10px 8px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
 .ku-tab th:first-child, .ku-tab td:first-child { padding-left: 24px; } .ku-tab th:last-child, .ku-tab td:last-child { padding-right: 24px; }
 .ku-tab thead th { position: sticky; top: 0; z-index: 1; border-top: 0; background: var(--surface); font-weight: 400; color: var(--muted); white-space: nowrap; }
-.ku-tab td.datum { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.ku-tab td.datum { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .ku-tab .ku-betrag { font-size: 14px; text-align: right; }
+/* Anteile wie in DATEV: Zweck am breitesten, Beleg und Geprüft schmal */
+.ku-tab col.c-datum { width: 8%; } .ku-tab col.c-betrag { width: 9%; } .ku-tab col.c-konto { width: 13%; } .ku-tab col.c-wer { width: 12%; }
+.ku-tab col.c-zweck { width: 17%; } .ku-tab col.c-bank { width: 13%; } .ku-tab col.c-notiz { width: 8%; } .ku-tab col.c-beleg { width: 5%; } .ku-tab col.c-geprueft { width: 7%; }
 .ku-tab th.ku-betrag { font-size: 13px; font-weight: 400; }
 .ku-zeile { cursor: pointer; }
 .ku-zeile:hover { background: var(--surface-2); }
@@ -1360,15 +1363,15 @@ table.blatt-tab tr:focus-visible { outline: 2px solid var(--teal); outline-offse
 .ku-zeile[aria-expanded="true"] { background: var(--navy-50); }
 .ku-zeile[aria-expanded="true"] td { border-bottom: 0; }
 .ku-auf > td { padding: 4px 32px 28px; border-top: 0; background: var(--navy-50); cursor: default; }
-.ku-konto { min-width: 120px; max-width: 200px; }
+.ku-konto { overflow-wrap: anywhere; }
 .ku-konto .t, .ku-konto .z { display: block; }
 .ku-konto .t { display: flex; align-items: center; gap: 6px; font-weight: 500; color: var(--ink); }
 .ku-konto .z { margin-top: 2px; color: var(--muted); }
 .ku-konto.offen .t { color: var(--orange-ink); }
-.ku-wer { min-width: 110px; max-width: 180px; } .ku-wer strong { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
-.ku-zweck { min-width: 160px; color: var(--ink-2); overflow-wrap: anywhere; }
-.ku-bank { color: var(--ink-2); } .ku-bank span { display: block; white-space: nowrap; }
-.ku-notiz { max-width: 150px; color: var(--ink-2); } .ku-notiz [role="img"] { float: left; margin-right: 6px; color: var(--muted); }
+.ku-wer strong { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.ku-zweck { color: var(--ink-2); overflow-wrap: anywhere; }
+.ku-bank { color: var(--ink-2); } .ku-bank span { display: block; }
+.ku-notiz { color: var(--ink-2); } .ku-notiz [role="img"] { float: left; margin-right: 6px; color: var(--muted); }
 .ku-notiz .text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ku-beleg { white-space: nowrap; color: var(--muted); } .ku-beleg [role="img"] { display: inline-flex; align-items: center; gap: 2px; }
 .ku-beleg .fehlt { color: var(--orange-ink); }
@@ -1376,7 +1379,7 @@ table.blatt-tab tr:focus-visible { outline: 2px solid var(--teal); outline-offse
 .ku-geprueft .stand { white-space: nowrap; color: var(--muted); } .ku-geprueft .stand.open, .ku-geprueft .stand.parked { color: var(--orange-ink); }
 .ku-zeile.ungueltig .ku-wer strong, .ku-zeile.ungueltig .ku-betrag { text-decoration: line-through; color: var(--muted); }
 .ku-tab tfoot td { border-top: 1px solid var(--line); font-weight: 600; color: var(--ink); }
-.ku-detail { position: sticky; left: 32px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 20px 40px; max-width: min(1100px, calc(100vw - 96px)); padding: 24px; border-radius: 14px; background: var(--surface); }
+.ku-detail { position: sticky; left: 24px; max-width: calc(100cqw - 48px); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 20px 40px; padding: 24px; border-radius: 14px; background: var(--surface); }
 .ku-detail > .ku-kopf, .ku-detail > .ku-aktionen { grid-column: 1 / -1; }
 .ku-kopf { display: flex; flex-direction: column; gap: 4px; }
 .ku-kopf p { margin: 0; }
@@ -1472,7 +1475,7 @@ table.blatt-tab tr:focus-visible { outline: 2px solid var(--teal); outline-offse
   .ku-leiste .segmented button { flex: 1 1 auto; padding: 0 6px; font-size: 13px; }
   .ku-zeitraum, .ku-zeitraum select { flex: 1 1 100%; width: 100%; }
   .ku-auf > td { padding: 4px 16px 20px; }
-  .ku-detail { left: 16px; grid-template-columns: minmax(0, 1fr); max-width: calc(100vw - 48px); padding: 18px; }
+  .ku-detail { left: 16px; grid-template-columns: minmax(0, 1fr); max-width: calc(100cqw - 32px); padding: 18px; }
   .ku-tab th:first-child, .ku-tab td:first-child { padding-left: 16px; } .ku-tab th:last-child, .ku-tab td:last-child { padding-right: 16px; }
   .ku-leer { padding: 32px 16px; }
   .ku-lage .btn { width: 100%; }
