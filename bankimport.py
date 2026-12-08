@@ -21,10 +21,16 @@ FIELDS = {
              'begünstigter/zahlungspflichtiger', 'auftraggeber/empfänger', 'empfänger/auftraggeber', 'name zahlungsbeteiligter'],
     'reference': ['verwendungszweck', 'beschreibung', 'buchungstext'],
     'bank_ref': ['bankreferenz', 'referenz'],
+    # ab 0.64: Valuta, IBAN und BIC des Zahlungspartners getrennt, wo der Export sie liefert. Nie die Spalten des eigenen Kontos
+    # („IBAN Auftragskonto“) – darum nur diese genauen Bezeichnungen. Hat die Datei nur „Valuta“, ist sie Buchungsdatum und Valuta zugleich.
+    'valuta': ['valuta', 'valutadatum', 'wertstellung', 'wertstellungsdatum'],
+    'iban': ['iban zahlungsbeteiligter', 'kontonummer/iban', 'iban auftraggeber/empfänger', 'iban empfänger/auftraggeber', 'iban'],
+    'bic': ['bic (swift-code) zahlungsbeteiligter', 'bic zahlungsbeteiligter', 'bic (swift-code)', 'bic'],
     'currency': ['währung', 'waehrung'],
 }
 PLACEHOLDER_REFS = {'', 'notprovided', 'nonref', 'keine angabe'}
 IBAN = re.compile(r'[A-Z]{2}\d{2}[A-Z0-9]{11,30}')
+BIC = re.compile(r'[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?')
 MAX_ROWS = 20000
 
 
@@ -95,8 +101,15 @@ def _row(row_no, values, mapping, combined):
         if combined and not name:
             name = split_combined(reference)
         bank_ref = str(get('bank_ref') or '').strip()
+        valuta = booked_day(get('valuta')) if 'valuta' in mapping and str(get('valuta') or '').strip() else None
+        iban = ''.join(str(get('iban') or '').split()).upper()
+        if not IBAN.fullmatch(iban):   # ohne eigene Spalte (oder unlesbar): die IBAN aus dem Verwendungszweck, wie in der Oberfläche
+            treffer = IBAN.search(reference)
+            iban = treffer.group(0) if treffer else ''
+        bic = ''.join(str(get('bic') or '').split()).upper()
         item.update(booked=booked, amount=amount, name=name, reference=reference,
-                    bank_ref=None if bank_ref.casefold() in PLACEHOLDER_REFS else bank_ref)
+                    bank_ref=None if bank_ref.casefold() in PLACEHOLDER_REFS else bank_ref,
+                    valuta=valuta, iban=iban or None, bic=bic if BIC.fullmatch(bic) else None)
     except ValueError as e:
         item['error'] = str(e)
     return item

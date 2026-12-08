@@ -747,7 +747,7 @@ Tabellen: `umsatz_belege`, `umsatz_notizen`
 Tests: test_umsatzakte.py
 
 - `init(db)`
-- `ergaenzen(store, rows)` – Umsätze der Gesamtdaten um das ergänzen, was die Liste der Kontoumsätze zeigt – ohne Notiztext und Dateinamen:
+- `ergaenzen(store, rows)` – Umsätze der Gesamtdaten um das ergänzen, was die Liste der Kontoumsätze zeigt – ohne Dateinamen:
 - `stand(store)` – Stand des Kontoauszugs für den Satz über der Liste: `am` = letzter Import (Zeitpunkt), `bis` = jüngster Buchungstag.
 - `ohne_beleg(store, year)` – Anzahl verbuchter Ausgaben eines Jahres ohne Beleg (Regel `OHNE_BELEG`) – für das Prüfpaket.
 - `akte(store, bid)` – Notiz (Text, wer, wann) und Belege (Kennung, Name, Größe, wer, wann) eines Kontoumsatzes – Abruf für die Oberfläche.
