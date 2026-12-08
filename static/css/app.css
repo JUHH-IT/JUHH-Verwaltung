@@ -1350,7 +1350,7 @@ table.blatt-tab tr:focus-visible { outline: 2px solid var(--teal); outline-offse
 .ku-tab { width: 100%; min-width: 960px; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
 .ku-tab th, .ku-tab td { padding: 10px 8px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
 .ku-tab th:first-child, .ku-tab td:first-child { padding-left: 24px; } .ku-tab th:last-child, .ku-tab td:last-child { padding-right: 24px; }
-.ku-tab thead th { position: sticky; top: 0; z-index: 1; border-top: 0; background: var(--surface); font-weight: 400; color: var(--muted); hyphens: manual; }
+.ku-tab thead th { position: sticky; top: 0; z-index: 1; border-top: 0; background: var(--surface); font-weight: 400; color: var(--muted); white-space: normal; hyphens: manual; }
 .ku-tab td.datum { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .ku-tab .ku-betrag { font-size: 14px; text-align: right; }
 /* Anteile wie in DATEV: Zweck am breitesten, Beleg und Geprüft schmal */
