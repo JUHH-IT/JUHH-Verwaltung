@@ -73,7 +73,7 @@ GET = {
     **{path: _r(_B) for path in (
         '/api/suggestions', '/api/dues-preview', '/api/invoice.pdf', '/api/invoices.pdf', '/api/preview.pdf',
         '/api/mail-preview', '/api/kasse', '/api/kasse.pdf', '/api/kasse.csv', '/api/kasse-datei', '/api/bill-file', '/api/umsatz-akte', '/api/umsatz-beleg',
-        '/api/refund-form.pdf', '/api/bill-transfers', '/api/bill-qr.svg', '/api/monatsbericht.pdf', '/api/pruefpaket.zip',
+        '/api/refund-form.pdf', '/api/bill-transfers', '/api/bill-qr.svg', '/api/monatsbericht.pdf', '/api/pruefpaket.zip', '/api/kontoumsaetze.zip',
         '/api/konten', '/api/konto', '/api/konto.csv', '/api/beitraege-offen', '/api/member-dues', '/api/member-account.pdf',
         '/api/op-liste', '/api/op-liste.pdf', '/api/op-liste.csv', '/api/op-listen.zip', '/api/mitgliederkonten.csv',
         '/api/donations', '/api/sepa', '/api/mandate.pdf', '/api/reminders', '/api/quarter-review',

@@ -355,6 +355,14 @@ def paid_amount(store, iid):
                             "WHERE p.invoice_id=? AND b.state='booked'", (iid,)).fetchone()[0]
 
 
+def rechnung_datei(store, iid):
+    """Eine Rechnung als PDF wie beim Download (E-Rechnung, wenn vollständig; mit offenem Betrag) → (PDF, Dateiname).
+    Einziger Weg für `/api/invoice.pdf` und den Beleg am Kontoumsatz (ab 0.66)."""
+    inv = rechnung_pdf.invoice_data(store, iid)
+    inv['paid'] = paid_amount(store, iid)
+    return zugferd.pdf(inv)[0], rechnung_pdf.filename(inv)
+
+
 def plan(store, ids, resend=False):
     """Welche Rechnungen werden versendet, welche übersprungen (mit Grund).
 
