@@ -1347,27 +1347,28 @@ table.blatt-tab tr:focus-visible { outline: 2px solid var(--teal); outline-offse
 .ku-liste { padding: 0; }
 .ku-tab-rahmen { overflow-x: auto; }
 .ku-tab-rahmen:focus-visible { outline: 2px solid var(--navy); outline-offset: -2px; }
-.ku-tab { width: 100%; min-width: 1180px; border-collapse: collapse; font-size: 13px; }
-.ku-tab th, .ku-tab td { padding: 10px 12px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
-.ku-tab th:first-child, .ku-tab td:first-child { padding-left: 32px; } .ku-tab th:last-child, .ku-tab td:last-child { padding-right: 32px; }
+.ku-tab { width: 100%; min-width: 1000px; border-collapse: collapse; font-size: 13px; }
+.ku-tab th, .ku-tab td { padding: 10px 8px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
+.ku-tab th:first-child, .ku-tab td:first-child { padding-left: 24px; } .ku-tab th:last-child, .ku-tab td:last-child { padding-right: 24px; }
 .ku-tab thead th { position: sticky; top: 0; z-index: 1; border-top: 0; background: var(--surface); font-weight: 400; color: var(--muted); white-space: nowrap; }
 .ku-tab td.datum { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .ku-tab .ku-betrag { font-size: 14px; text-align: right; }
+.ku-tab th.ku-betrag { font-size: 13px; font-weight: 400; }
 .ku-zeile { cursor: pointer; }
 .ku-zeile:hover { background: var(--surface-2); }
 .ku-zeile:focus-visible { outline: 2px solid var(--navy); outline-offset: -2px; }
 .ku-zeile[aria-expanded="true"] { background: var(--navy-50); }
 .ku-zeile[aria-expanded="true"] td { border-bottom: 0; }
 .ku-auf > td { padding: 4px 32px 28px; border-top: 0; background: var(--navy-50); cursor: default; }
-.ku-konto { min-width: 150px; max-width: 220px; }
+.ku-konto { min-width: 120px; max-width: 200px; }
 .ku-konto .t, .ku-konto .z { display: block; }
 .ku-konto .t { display: flex; align-items: center; gap: 6px; font-weight: 500; color: var(--ink); }
 .ku-konto .z { margin-top: 2px; color: var(--muted); }
 .ku-konto.offen .t { color: var(--orange-ink); }
-.ku-wer { min-width: 140px; max-width: 200px; } .ku-wer strong { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
-.ku-zweck { min-width: 220px; color: var(--ink-2); overflow-wrap: anywhere; }
-.ku-bank { white-space: nowrap; color: var(--ink-2); } .ku-bank span { display: block; }
-.ku-notiz { max-width: 180px; color: var(--ink-2); } .ku-notiz [role="img"] { float: left; margin-right: 6px; color: var(--muted); }
+.ku-wer { min-width: 110px; max-width: 180px; } .ku-wer strong { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.ku-zweck { min-width: 160px; color: var(--ink-2); overflow-wrap: anywhere; }
+.ku-bank { color: var(--ink-2); } .ku-bank span { display: block; white-space: nowrap; }
+.ku-notiz { max-width: 150px; color: var(--ink-2); } .ku-notiz [role="img"] { float: left; margin-right: 6px; color: var(--muted); }
 .ku-notiz .text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ku-beleg { white-space: nowrap; color: var(--muted); } .ku-beleg [role="img"] { display: inline-flex; align-items: center; gap: 2px; }
 .ku-beleg .fehlt { color: var(--orange-ink); }

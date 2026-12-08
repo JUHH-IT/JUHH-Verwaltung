@@ -1605,7 +1605,7 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
   const ppDaten = await page.evaluate(async () => (await (await fetch('/api/data?year=' + new Date().getFullYear())).json()).bank.find((b) => /Lastschrift PP Plakate/.test(b.reference)));
   check((await ppZeile.locator('.ku-konto').textContent()).includes('1431 PayPal') && (await page.locator('.ku-gebucht').textContent()).includes('1431 PayPal')
     && (await page.locator('.ku-stand').textContent()).includes('Verbucht'), 'Kontoumsätze: der Einzug steht als zugeordnet mit Konto und Namen der Kasse');
-  check(ppDaten.state === 'booked' && ppDaten.ohne_beleg === false && (await page.locator('.kz:has-text("Ausgaben ohne Beleg") .wert').textContent()).trim() === '0',
+  check(ppDaten.state === 'booked' && ppDaten.ohne_beleg === false && (await ppZeile.locator('.ku-beleg').textContent()).trim() === '',   // die Kennzahl zählt ab 0.64 das ganze Jahr
     'Umbuchung auf das Konto der Kasse zählt nicht als Ausgabe ohne Beleg');
   check(await imMenue() === offenVorher - 1 && (await page.locator('.ku-lage h2').textContent()) === (offenVorher === 2 ? '1 Umsatz ist noch nicht verbucht.' : `${offenVorher - 1} Umsätze sind noch nicht verbucht.`),
     'Kontoumsätze: Zahl im Menü und Satz nach dem Verbuchen');
