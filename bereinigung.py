@@ -7,7 +7,9 @@ Der Stichtag wird als Datenbeginn gespeichert: Kontoauszug und Excel-Übernahme 
 
 Nur bei beendetem Programm und auf einer Kopie der Datenbank ausführen (Aufruf siehe unten); die Kopie ersetzt nach
 Prüfung die Datenbank im Ordner Daten. Rechnungen, Eingangsrechnungen, Zahlungen oder Lastschriften vor dem
-Stichtag werden nicht automatisch gelöscht – dann bricht die Bereinigung ab.
+Stichtag werden nicht automatisch gelöscht – dann bricht die Bereinigung ab. Belegdateien der gelöschten Umsätze und
+Kassenbelege (`*_von_hand_loeschen` im Ergebnis) liegen außerhalb der Datenbank: von Hand in Daten/Belege und in
+Sicherungen/Belege löschen.
 
     python3 bereinigung.py <kopie.sqlite3> 2025-01-01 "Name"
 """
@@ -142,6 +144,7 @@ def purge_before(store, cutoff, actor):
         store.db.execute(f'DELETE FROM umsatz_notizen WHERE bank_id IN ({marks(ids)})', ids)   # Notiz und Belege am Kontoumsatz (0.58)
         belege = [r['attachment'] for r in store.db.execute(f'SELECT attachment FROM umsatz_belege WHERE bank_id IN ({marks(ids)})', ids) if r['attachment']]
         store.db.execute(f'DELETE FROM umsatz_belege WHERE bank_id IN ({marks(ids)})', ids)
+        kassenbelege = [r['attachment'] for r in store.db.execute(f"SELECT attachment FROM bank WHERE ledger='cash' AND id IN ({marks(ids)})", ids) if r['attachment']]
         store.db.execute(f'DELETE FROM bank WHERE id IN ({marks(ids)})', ids)
         plans = 0
         for table in PLAN_TABLES:
@@ -181,7 +184,8 @@ def purge_before(store, cutoff, actor):
         result = {'umsaetze': len(ids), 'buchungen': len(journals), 'planwerte': plans + rpj_rows, 'protokolleintraege_bereinigt': redacted,
                   'protokolleintraege_entfernt': removed, 'datenbeginn': cutoff,
                   **({'sepa_belege_von_hand_loeschen': sepa} if sepa else {}),   # Dateien in Daten/Belege (wie Daten/Importe, siehe REGELN Punkt 11)
-                  **({'umsatz_belege_von_hand_loeschen': belege} if belege else {})}
+                  **({'umsatz_belege_von_hand_loeschen': belege} if belege else {}),
+                  **({'kassenbelege_von_hand_loeschen': kassenbelege} if kassenbelege else {})}
         store.audit(actor, f'Daten vor dem {cutoff} endgültig gelöscht', result)
     store.db.execute('VACUUM')                  # gelöschte Inhalte auch aus dem freien Speicher der Datei entfernen
     return result
@@ -203,6 +207,9 @@ if __name__ == '__main__':
     if not known:
         sys.exit('Keine Datenbank des Finanzprogramms.')
     s = Store(path)
-    print(json.dumps(purge_before(s, sys.argv[2], sys.argv[3]), ensure_ascii=False))
+    result = purge_before(s, sys.argv[2], sys.argv[3])
+    print(json.dumps(result, ensure_ascii=False))
+    if any(key.endswith('_von_hand_loeschen') for key in result):
+        print('Die genannten Belegdateien in Daten/Belege und in Sicherungen/Belege von Hand löschen.')
     print('integrity', s.db.execute('PRAGMA integrity_check').fetchone()[0])
     s.db.close()

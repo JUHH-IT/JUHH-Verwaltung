@@ -417,7 +417,7 @@ def events(store, kv, until=None, ctx=None):
             recipient = None
         else:
             kind = 'spende' if r['donation'] else 'ausgabe' if r['amount'] < 0 else 'gutschrift'
-            label = short_text(r['description'])
+            label = 'Spende' if kind == 'spende' else short_text(r['description'])   # Buchungstext kann den Spender nennen (leerer Zweck = Name)
             recipient = None if kind == 'spende' else (   # keine Spendernamen im Bericht für den Kreisvorsitz
                 banks.get(_bank_id(r['source'])) or (bills.get(int(r['source'][5:])) if r['source'].startswith('bill:') else None))
         item = {'day': r['day'], 'kind': kind, 'amount': r['amount'], 'journal': r['id'], 'label': label, 'recipient': recipient, 'auto': True}

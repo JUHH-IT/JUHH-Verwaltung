@@ -5,7 +5,7 @@
 import { api, fileToBase64 } from '../api.js';
 import { html, mount } from '../html.js';
 import { eur, date, toInput, todayIso, parseCents } from '../format.js';
-import { store, refresh, render, kvName } from '../store.js';
+import { store, refresh, render, kvName, can } from '../store.js';
 import { dialog, table, empty, badge, safe, toast, icon } from '../ui.js';
 import { postenField, bindPosten, postenCodes, setPosten } from '../account-picker.js';
 import { sortName } from '../member-picker.js';
@@ -191,7 +191,7 @@ export function kvPage(code) {
       </section>`
     : store.year > currentYear() ? html`<p class="notice">Das Budget ${store.year} beginnt am 01.01.${store.year}. Freundes- und Förderkreis und Beitragsanteil lassen sich schon festlegen („Werte ${store.year}“).</p>`
     : html`<p class="notice">Die KV-Budgets beginnen ${d.start || startYear()} (Einstellungen → „KV-Finanzrahmen ab Haushaltsjahr“).</p>`}
-    ${su ? '' : html`<section class="panel"><div class="panel-head"><h2>Beitragseingänge ${store.year}</h2><span class="small muted">Grundlage des 25-%-Anteils, wenn kein Betrag festgelegt ist</span></div>
+    ${su || !can('buchhaltung') ? '' : html`<section class="panel"><div class="panel-head"><h2>Beitragseingänge ${store.year}</h2><span class="small muted">Grundlage des 25-%-Anteils, wenn kein Betrag festgelegt ist</span></div>
       ${d.payments.length ? table(['Datum', 'Mitglied', 'Weg', { label: 'Betrag', className: 'num' }], d.payments.map((x) => html`<tr>
         <td class="nowrap">${date(x.day)}</td><td><strong style="font-weight:500">${x.last_name ? sortName(x) : x.name || '—'}</strong><span class="sub">${x.external ? `nicht in der Mitgliederliste${x.number ? ` · ${x.number}` : ''}` : x.number || ''}</span></td>
         <td class="small">${x.invoice ? `Beitragsrechnung ${x.invoice_number}` : `Zahlung auf 8100 (Buchung #${x.journal_id})`}</td><td class="num">${eur(x.amount)}</td></tr>`))
@@ -277,7 +277,7 @@ export function masterDialog() {
         el.close();
         reloadKv();
         await refresh();
-        toast(`Übernommen: ${r.counts.jahreswerte} Jahreswerte, ${r.counts.bezeichnungen} Bezeichnungen. Sicherung: ${r.backup}`);
+        toast(`Übernommen: ${r.counts.jahreswerte} Jahreswerte, ${r.counts.bezeichnungen} Bezeichnungen.${r.backup ? ` Sicherung: ${r.backup}` : ''}`);   // nichts geändert: keine Sicherung
       } finally { ev.target.disabled = false; }
     });
   });

@@ -7,6 +7,7 @@ Zahlungserinnerungen nur für überfällige, offene Rechnungen ohne Zahlungseing
 Abstand zur letzten Erinnerung (Stammdaten).
 """
 import base64
+import ipaddress
 import json
 import smtplib
 import socket
@@ -21,6 +22,7 @@ from html import escape
 import geheimnis
 import lastschrift
 import rechnung_pdf
+import sicherheit
 import stammdaten
 import zugferd
 from formate import email_address, euro, german_date, iban_pretty
@@ -139,11 +141,42 @@ class _Tracking:
         return super().data(msg)
 
 
-class _SMTP(_Tracking, smtplib.SMTP):
+MAIL_PORTS = (25, 465, 587, 2525)
+
+
+def _oeffentlich(addr):
+    try:
+        ip = ipaddress.ip_address(addr.split('%', 1)[0])
+    except ValueError:
+        return False
+    return (getattr(ip, 'ipv4_mapped', None) or ip).is_global   # ::ffff:127.0.0.1 zählt als 127.0.0.1
+
+
+class _Ziel(smtplib.SMTP):
+    """Nur öffentliche Adressen auf Mail-Ports: geprüft nach der Namensauflösung, verbunden genau zur geprüften Adresse."""
+
+    def _get_socket(self, host, port, timeout):
+        if stammdaten.LOKALE_TESTS and host in stammdaten.LOCAL_HOSTS:
+            return super()._get_socket(host, port, timeout)
+        if port not in MAIL_PORTS:
+            raise ValueError('Port des Mailservers: 465 (SSL/TLS), 587 (STARTTLS), 25 oder 2525.')
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        if not all(_oeffentlich(info[4][0]) for info in infos):
+            raise ValueError('Mailserver im eigenen Netz oder auf diesem Rechner sind nicht erlaubt – nur öffentliche Server.')
+        error = OSError('keine Adresse')
+        for *_, addr in infos:
+            try:
+                return socket.create_connection(addr[:2], timeout, self.source_address)
+            except OSError as e:
+                error = e
+        raise error
+
+
+class _SMTP(_Tracking, _Ziel):
     pass
 
 
-class _SMTP_SSL(_Tracking, smtplib.SMTP_SSL):
+class _SMTP_SSL(_Tracking, smtplib.SMTP_SSL, _Ziel):   # SMTP_SSL verschlüsselt die Verbindung, die _Ziel geöffnet hat
     pass
 
 
@@ -176,8 +209,12 @@ def friendly(error):
         return 'Zeitüberschreitung – Mailserver antwortet nicht.'
     if isinstance(error, (ConnectionLost, smtplib.SMTPServerDisconnected)):
         return 'Verbindung zum Mailserver verloren – E-Mail nicht versendet.'
+    if isinstance(error, smtplib.SMTPNotSupportedError):
+        return 'Mailserver unterstützt die gewählte Verschlüsselung oder Anmeldung nicht – Port und Verschlüsselung prüfen.'
+    if isinstance(error, smtplib.SMTPResponseException):   # nie Text der Gegenstelle zeigen
+        return f'Mailserver meldet einen Fehler (Code {error.smtp_code}).'
     if isinstance(error, smtplib.SMTPException):
-        return 'Mailserver meldet einen Fehler: ' + str(error)[:200]
+        return 'Mailserver meldet einen Fehler.'
     if isinstance(error, OSError):
         return 'Mailserver nicht erreichbar – Servername, Port und Internetverbindung prüfen.'
     if isinstance(error, UnicodeError):
@@ -210,7 +247,7 @@ def connect(cfg, password, timeout=30):
         smtp.ehlo()
         smtp.starttls(context=tls_context())
         smtp.ehlo()
-    elif security == 'none' and host in stammdaten.LOCAL_HOSTS:
+    elif security == 'none' and stammdaten.LOKALE_TESTS and host in stammdaten.LOCAL_HOSTS:
         smtp = _SMTP(host, port, timeout=timeout)
     else:
         raise ValueError('Unverschlüsselte Verbindung ist nicht erlaubt.')
@@ -450,6 +487,12 @@ def start(db_path, ids, actor, resend=False, kind='invoice'):
     with _job_lock:
         if _job.get('state') == 'running':
             raise ValueError('Es läuft bereits ein Versand.')
+        store = Store(db_path)   # Notfall frisch lesen: ein cancel() während der Vorbereitung ginge mit _cancel.clear() verloren
+        try:
+            if _notfall(store.db):
+                raise ValueError('Notfallmodus: Der E-Mail-Versand ist angehalten.')
+        finally:
+            store.db.close()
         _cancel.clear()
         _job.clear()
         _job.update(state='running', kind=kind, total=len(items), done=0, sent=0, failed=0, unknown=0, current='', errors=[], einfach={},
@@ -461,6 +504,10 @@ def start(db_path, ids, actor, resend=False, kind='invoice'):
 
 def cancel():
     _cancel.set()
+
+
+def _notfall(db):
+    return (sicherheit.sperre(db) or {}).get('art') == 'notfall'
 
 
 def _log(store, iid, to, subject, outcome, error, message_id, actor, kind='invoice', erechnung=None):
@@ -479,14 +526,14 @@ def _log(store, iid, to, subject, outcome, error, message_id, actor, kind='invoi
 
 def _recheck(store, item, kind, resend):
     """Unmittelbar vor dem Senden erneut prüfen (Zahlung verbucht, storniert, Zahlungseingang importiert …).
-    Liefert den Grund zum Überspringen oder None; bei Erinnerungen wird die Stufe aktualisiert."""
+    Liefert den Grund zum Überspringen oder None; Empfänger und Betrag (bei Erinnerungen auch die Stufe) aus dieser Prüfung."""
     if kind == 'reminder':
         r = reminders(store, [item['id']], resend)[0]
-        item.update(level=r['level'], paid=r['paid'])
+        item.update(level=r['level'], paid=r['paid'], to=r['to'])
         return r['reason']
     send, skipped = plan(store, [item['id']], resend)
     if send:
-        item['paid'] = send[0]['paid']
+        item.update(paid=send[0]['paid'], to=send[0]['to'])
     return skipped[0]['reason'] if skipped else None
 
 
@@ -504,7 +551,11 @@ def _run(db_path, items, cfg, password, actor, kind='invoice', resend=False):
                 _job['current'] = f"{item['number']} an {item['to']}"
             subject, outcome, error, msgid, stop, einfach, erechnung = item['number'], 'failed', None, None, False, None, None
             try:
+                if _notfall(store.db):   # der gespeicherte Notfall entscheidet, nicht nur _cancel (start() setzt es zurück)
+                    final = 'cancelled'
+                    break
                 reason = _recheck(store, item, kind, resend)
+                cfg = {**cfg, **{k: v for k, v in store.config().items() if k in ('mail_bcc', 'mail_reply_to', 'mail_from_name')}}   # wie jetzt eingestellt
             except Exception:
                 reason = 'konnte vor dem Senden nicht geprüft werden'
             if reason:

@@ -39,12 +39,15 @@ const SICHTEN = [['struktur', 'Struktur'], ['erreichbar', 'Erreichbarkeit'], ['o
 const KURZ = 20;
 const WARN = 0.8;                               // Daten vollständig unter 80 %: auffälliger Wert
 
-const zahl = (v) => Number(v).toLocaleString('de-DE');
+const zahl = (v) => (v === null || v === undefined ? '—' : Number(v).toLocaleString('de-DE'));
 const komma = (v, stellen = 1) => Number(v).toLocaleString('de-DE', { minimumFractionDigits: stellen, maximumFractionDigits: stellen });
 const pct = (v) => `${Math.round((v || 0) * 100)} %`;
 const part = (v) => (v === null || v === undefined ? '—' : pct(v));   // Anteil, den es nicht gibt (zu kleine Gruppe, keine Angaben)
 const num = (v) => (v === null || v === undefined ? '—' : komma(v));
-const few = (v) => (v === null ? '< 3' : zahl(v));   // Rollen ohne Mitgliederrecht: der Server nennt Gruppen unter 3 Personen nicht (auswertung.redact)
+// Rollen ohne Mitgliederrecht (auswertung.redact): None = nicht ausgewiesen – unter 3 Personen oder verdeckte Gruppe, deshalb „—“ statt „< 3“
+const few = zahl;
+/** Auswahl verdeckt (unter 3 Mitglieder oder zum Schutz einer kleinen Gruppe): der Server nennt nur Bestand, Ein- und Austritte. */
+const ausgeblendet = (r) => r.cards.women === null;
 const signed = (v) => `${v > 0 ? '+' : v < 0 ? '−' : '±'}${zahl(Math.abs(v))}`;
 const mz = (n, eins, viele) => `${zahl(n)} ${n === 1 ? eins : viele}`;
 const mitglieder = (n) => mz(n, 'Mitglied', 'Mitglieder');
@@ -71,6 +74,7 @@ export function aussageBestand(r) {
 export function aussageStruktur(r) {
   const mit = r.ages.filter((a) => a.count);
   if (!r.cards.active) return 'Keine Mitglieder in dieser Auswahl.';
+  if (ausgeblendet(r)) return 'Alter und Geschlecht sind für diese Auswahl ausgeblendet.';
   if (!mit.length) return 'Für diese Auswahl sind keine Geburtsdaten eingetragen.';
   const max = Math.max(...mit.map((a) => a.count)), top = mit.filter((a) => a.count === max);
   if (top.length > 1) return 'Mehrere Altersgruppen sind gleich stark besetzt.';
@@ -178,7 +182,7 @@ function bestand(r) {
       ${kopf('Bestand', aussageBestand(r), 'aw-t-bestand')}
       ${legende([['linie', 'Bestand zum Jahresende'], ['zwei', 'Eintritte'], ['x', 'Austritte']])}
       ${verlauf(r)}
-      <p class="aw-notiz">${teil ? `${teil.year} bis zum ${date(teil.until)}. ` : ''}Im Jahr ${year}: ${mz(c.joined_year, 'Eintritt', 'Eintritte')} und ${mz(c.left_year, 'Austritt', 'Austritte')}, Saldo ${signed(c.net_year)}. Unter den Mitgliedern ${c.guests === 1 ? 'ist' : 'sind'} ${mz(c.guests, 'Gast', 'Gäste')}, beitragsfrei ${c.dues_free === 1 ? 'ist' : 'sind'} ${zahl(c.dues_free)}. Austritt ist der letzte Tag der Mitgliedschaft.</p>
+      <p class="aw-notiz">${teil ? `${teil.year} bis zum ${date(teil.until)}. ` : ''}Im Jahr ${year}: ${mz(c.joined_year, 'Eintritt', 'Eintritte')} und ${mz(c.left_year, 'Austritt', 'Austritte')}, Saldo ${signed(c.net_year)}.${c.guests === null ? '' : ` Unter den Mitgliedern ${c.guests === 1 ? 'ist' : 'sind'} ${mz(c.guests, 'Gast', 'Gäste')}, beitragsfrei ${c.dues_free === 1 ? 'ist' : 'sind'} ${zahl(c.dues_free)}.`} Austritt ist der letzte Tag der Mitgliedschaft.</p>
       <details class="aw-details"><summary>Zahlen als Tabelle</summary>${tab(['Jahr', N('Eintritte'), N('Austritte'), N('Saldo'), N('Bestand')],
         r.development.map((d) => html`<tr><th scope="row">${d.year}${d.until.slice(5) !== '12-31' ? html`<span class="sub">bis ${date(d.until)}</span>` : ''}</th>
           <td class="num">${zahl(d.joined)}</td><td class="num">${zahl(d.left)}</td><td class="num">${signed(d.joined - d.left)}</td><td class="num">${zahl(d.end)}</td></tr>`), { klasse: 'aw-eng' })}</details>
@@ -196,6 +200,10 @@ function bestand(r) {
 }
 
 function struktur(r) {
+  if (ausgeblendet(r)) {
+    return html`<div class="blatt-teil" aria-labelledby="aw-t-struktur">${kopf('Struktur', aussageStruktur(r), 'aw-t-struktur')}
+      <p class="aw-notiz">Unter 3 Mitgliedern oder zum Schutz einer kleinen Gruppe nennt die Auswertung ohne das Recht „Mitglieder“ weder Alter noch Geschlecht, Vereinigungen oder Zahlweg – sonst wären einzelne Personen erkennbar.</p></div>`;
+  }
   const c = r.cards, x = c.active - c.women - c.men, max = Math.max(1, ...r.ages.flatMap((a) => [a.w ?? 1, a.m ?? 1]));
   const top = Math.max(...r.ages.map((a) => a.count));
   // Breite als Anteil der Spalte ohne den Platz für die Zahl; unter 3 Personen (null) nur ein Stummel
@@ -276,7 +284,7 @@ function gliederung(r) {
   } else if (art === 'ov') {
     inhalt = tab(['Ortsverband', 'Kreisverband', N('Mitglieder'), N('Frauenanteil'), N('Ø Alter'), ...BANDS.map(N)],
       r.ov_rows.map((o) => html`<tr><th scope="row">${o.label}</th><td>${kvName(o.kv)}</td>${z('Mitglieder', zahl(o.active))}${z('Frauenanteil', part(o.women_share))}${z('Ø Alter', num(o.avg_age))}
-        ${BANDS.map((label, i) => z(label, o.band_n[i] === null ? '< 3' : part(o.bands[i])))}</tr>`), { klasse: 'aw-ov aw-karten' });
+        ${BANDS.map((label, i) => z(label, o.band_n[i] === null ? '—' : part(o.bands[i])))}</tr>`), { klasse: 'aw-ov aw-karten' });
     notiz = 'Unter 18, 18–24 und ab 25: Anteil an den Mitgliedern des Ortsverbands nach dem Alter am Stichtag.';
   } else {
     const sum = (key) => rows.reduce((t, k) => t + k[key], 0);
@@ -309,15 +317,15 @@ function bindung(r) {
     </div>
     <div class="blatt-teil schmal" aria-label="Austritte, Altersgrenze und Werbung">
       <div class="blatt-kopf"><h3>Wann Mitglieder gehen</h3><span class="small">${mz(l.total, 'Austritt', 'Austritte')} ${r.year}</span></div>
-      <ul class="aw-reihen">${l.groups.map((g) => html`<li title="${g.label}: ${g.count === null ? 'unter 3 Austritte' : mz(g.count, 'Austritt', 'Austritte')}"><span class="name">${g.label}</span>${strich((g.count || 0) / lMax)}
+      <ul class="aw-reihen">${l.groups.map((g) => html`<li title="${g.label}: ${g.count === null ? 'nicht ausgewiesen' : mz(g.count, 'Austritt', 'Austritte')}"><span class="name">${g.label}</span>${strich((g.count || 0) / lMax)}
         <span class="n">${few(g.count)}</span><span class="p">${l.total && g.count !== null ? pct(g.count / l.total) : ''}</span></li>`)}</ul>
       <p class="aw-notiz eng">Mitgliedsdauer am Austrittstag.${l.total ? ` ${l.age_limit === null ? 'Unter 3 Austritte fielen' : l.age_limit === 0 ? 'Kein Austritt fiel' : l.age_limit === 1 ? '1 Austritt fiel' : `${zahl(l.age_limit)} Austritte fielen`} auf die Altersgrenze von 35 Jahren${ohne > 0 ? `, bei ${zahl(ohne)} fehlt das Eintrittsdatum` : ''}.` : ''}</p>
       <div class="blatt-kopf aw-zwischen"><h3>Altersgrenze in den nächsten Jahren</h3></div>
-      <ul class="aw-reihen kurz">${r.age_limit_ahead.map((a, i) => html`<li title="${a.year}: ${a.count === null ? 'unter 3 Mitglieder' : mitglieder(a.count)} werden 35"><span class="name">${i ? a.year : `noch ${a.year}`}</span>${strich((a.count || 0) / aMax)}
+      <ul class="aw-reihen kurz">${r.age_limit_ahead.map((a, i) => html`<li title="${a.year}: ${a.count === null ? 'nicht ausgewiesen' : `${mitglieder(a.count)} werden 35`}"><span class="name">${i ? a.year : `noch ${a.year}`}</span>${strich((a.count || 0) / aMax)}
         <span class="n">${few(a.count)}</span></li>`)}</ul>
       <p class="aw-notiz eng">So viele der heutigen Mitglieder werden im jeweiligen Jahr 35. Wer die Grenze schon erreicht hat, steht in der Liste „Altersgrenze 35“.</p>
       <div class="blatt-kopf aw-zwischen"><h3>Geworben</h3></div>
-      ${gross(w.share, `${few(w.count)} von ${mz(w.joined, 'Eintritt', 'Eintritten')} ${r.year} mit eingetragenem Werber`, `${r.year} gab es bis zum Stichtag keinen Eintritt, also auch keinen Anteil mit eingetragenem Werber.`)}
+      ${gross(w.share, `${few(w.count)} von ${mz(w.joined, 'Eintritt', 'Eintritten')} ${r.year} mit eingetragenem Werber`, w.joined === null ? 'Für diese Auswahl ausgeblendet.' : `${r.year} gab es bis zum Stichtag keinen Eintritt, also auch keinen Anteil mit eingetragenem Werber.`)}
     </div>`;
 }
 
@@ -331,7 +339,7 @@ function listen(r) {
     const max = Math.max(1, ...items.map((i) => i.count || 0));
     return html`<div class="blatt-kopf ${titel === 'Vereinigungen' ? '' : 'aw-zwischen'}"><h3>${titel}</h3></div>
       ${items.length ? html`<ul class="aw-reihen">${items.map((i) => html`<li title="${i.label}: ${few(i.count)}"><span class="name">${i.label}</span>${strich((i.count ?? 1) / max)}
-        <span class="n">${few(i.count)}</span><span class="p">${i.count !== null && r.cards.active ? pct(i.count / r.cards.active) : ''}</span></li>`)}</ul>` : html`<p class="aw-notiz eng">Keine Angaben.</p>`}`;
+        <span class="n">${few(i.count)}</span><span class="p">${i.count !== null && r.cards.active ? pct(i.count / r.cards.active) : ''}</span></li>`)}</ul>` : html`<p class="aw-notiz eng">${ausgeblendet(r) ? 'Für diese Auswahl ausgeblendet.' : 'Keine Angaben.'}</p>`}`;
   };
   return html`<div class="blatt-teil" aria-labelledby="aw-t-listen">
       <div class="blatt-kopf"><h2 id="aw-t-listen">Listen zum Handeln</h2></div>

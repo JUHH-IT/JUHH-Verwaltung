@@ -397,17 +397,28 @@ def _tokens(text):
     return {t for t in re.findall(r'[a-zäöüß0-9]{4,}', str(text or '').lower()) if t not in {'gmbh', 'mbh', 'und', 'bank', 'hamburg'}}
 
 
-def bill_candidates(store, bank):
+def open_bills_by_amount(store):
+    """Offene Eingangsrechnungen nach offenem Betrag (Cent) – einmal laden, wenn viele Umsätze nacheinander geprüft werden."""
+    found = {}
+    for b in store.rows(f"SELECT b.*,{_paid_sql()} paid FROM bills b WHERE b.status='open'"):
+        found.setdefault(_open(b), []).append(b)
+    return found
+
+
+def bill_candidates(store, bank, open_bills=None):
     """Offene Eingangsrechnungen, deren offener Betrag genau zur Abbuchung passt – mit Begründung, beste zuerst.
 
     stark (für Abgleich und Hinweis): IBAN oder Rechnungsnummer/Verwendungszweck passen, keine abweichende IBAN im
-    Umsatz und Abbuchung nicht deutlich vor dem Rechnungsdatum; sicher (vorausgewählt): mindestens zwei Belege."""
+    Umsatz und Abbuchung nicht deutlich vor dem Rechnungsdatum; sicher (vorausgewählt): mindestens zwei Belege.
+    open_bills: Ergebnis von open_bills_by_amount (sonst wird jedes Mal neu gelesen)."""
     if bank['amount'] >= 0:
         return []
     text = f"{bank['name'] or ''} {bank['reference'] or ''}"
     ibans, tokens = _ibans(text), _tokens(bank['name'])
     found = []
-    for b in store.rows(f"SELECT b.*,{_paid_sql()} paid FROM bills b WHERE b.status='open'"):
+    rows = (open_bills.get(-bank['amount'], []) if open_bills is not None
+            else store.rows(f"SELECT b.*,{_paid_sql()} paid FROM bills b WHERE b.status='open'"))
+    for b in rows:
         open_ = _open(b)
         if open_ != -bank['amount']:
             continue
@@ -429,9 +440,9 @@ def bill_candidates(store, bank):
     return sorted(found, key=lambda c: (not c['strong'], -len(c['evidence'])))
 
 
-def unique_bill(store, bank):
+def unique_bill(store, bank, open_bills=None):
     """Genau eine stark passende Eingangsrechnung für diese Abbuchung, sonst None."""
-    strong = [c for c in bill_candidates(store, bank) if c['strong']]
+    strong = [c for c in bill_candidates(store, bank, open_bills) if c['strong']]
     return strong[0] if len(strong) == 1 else None
 
 

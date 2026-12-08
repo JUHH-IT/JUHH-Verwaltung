@@ -21,13 +21,13 @@ gleichen Betrag, Datum ±5 Tage und den ähnlichsten Verwendungszweck – nur be
 eindeutig gefunden wird, wird nicht angelegt (Status „fehlt“) und bleibt für den Buchungsplatz.
 """
 import hashlib
-import io
 import json
 import re
+from bisect import bisect_left, bisect_right
 from datetime import date, datetime, timedelta
 
-from bankimport import split_combined
-from formate import cents_from_number, iso, money
+from bankimport import booked_day, split_combined
+from formate import cents_from_number, money
 from core import bank_source
 from haushalt import CODE_TITLES, KV_ROWS, TITLES
 
@@ -43,6 +43,9 @@ PARK = '1370'
 SOURCE_NOTE = 'Excel-Übernahme'
 WINDOW_DAYS = 5              # Buchungs- und Wertstellungsdatum weichen zwischen Excel und Kontoauszug ab
 STATUSES = ('neu', 'zuordnen', 'parken', 'offen', 'vorhanden', 'fehlt', 'fehler')
+MAX_ROWS = 50_000            # Umsätze aller Blätter zusammen (Masterdatei über viele Jahre)
+MAX_JE_ZEILE = 20            # mehr starke Kandidaten für eine Excel-Zeile: mehrdeutig, ohne Paare zu speichern
+MAX_PAARE = 500_000          # Paare gleicher Betrag im Datumsfenster je Vorschau, darüber Ablehnung (schützt den gemeinsamen Prozess)
 
 
 def _norm(value):
@@ -103,18 +106,17 @@ def _kst_matches(code, kst):
 
 
 def parse(raw):
-    import openpyxl
-    try:
-        book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-    except Exception:
-        raise ValueError('Excel-Datei (.xlsx) konnte nicht gelesen werden.')
+    import tabellen
+    book = tabellen.xlsx(raw)
     rows, sheets, ignored = [], [], []
     for sheet in book.worksheets:
         match = SHEET.match(sheet.title)
         if not match:
             ignored.append(sheet.title)
             continue
-        values = list(sheet.iter_rows(values_only=True))
+        values = list(sheet.iter_rows(values_only=True, max_row=MAX_ROWS + 1, max_col=tabellen.MAX_SPALTEN))
+        if len(values) > MAX_ROWS:   # ablehnen statt Buchungen still abzuschneiden
+            raise ValueError(f'Blatt „{sheet.title}“ hat mehr als {MAX_ROWS} Zeilen (leere Zeilen am Ende löschen oder die Datei teilen).')
         header = None
         for index, row in enumerate(values[:10]):
             header = _header(row)
@@ -133,8 +135,7 @@ def parse(raw):
             item = {'sheet': sheet.title, 'year_sheet': int(match.group(1)), 'row_no': offset}
             try:
                 raw_date, raw_amount = get('booked'), get('amount')
-                booked = raw_date.date().isoformat() if isinstance(raw_date, datetime) else (
-                    raw_date.isoformat() if isinstance(raw_date, date) else iso(raw_date))
+                booked = booked_day(raw_date)
                 amount = cents_from_number(raw_amount) if isinstance(raw_amount, (int, float)) else money(raw_amount)
                 if not amount:
                     raise ValueError('Betrag fehlt oder ist 0.')
@@ -144,6 +145,8 @@ def parse(raw):
                             code=_code(get('posten')), kst=kst)
             except (ValueError, TypeError, AttributeError) as e:
                 item['error'] = str(e) if isinstance(e, ValueError) else 'Datum oder Betrag fehlt.'
+            if len(rows) == MAX_ROWS:
+                raise ValueError(f'Höchstens {MAX_ROWS} Umsätze je Datei.')
             rows.append(item)
     if not sheets:
         raise ValueError('Keine Blätter „Umsatz JJJJ“ mit den Spalten Valuta/Buchungsdatum, Verwendungszweck und Betrag gefunden.')
@@ -193,21 +196,21 @@ def _note(item, text):
     item['note'] = f'{item["note"]} {text}' if item.get('note') else text
 
 
-def _bill_for(store, item, bank=None):
+def _bill_for(store, item, bank=None, bills=None):
     """Erfasste Rechnung zu einem Umsatz – Eingangsrechnung bei Abbuchungen, Ausgangsrechnung bei Eingängen –
-    geprüft mit dem Excel-Text und dem Text des Kontoauszugs."""
+    geprüft mit dem Excel-Text und dem Text des Kontoauszugs. bills: offene Eingangsrechnungen nach Betrag (einmal je Datei)."""
     texts = [item] + ([{**item, 'name': bank['name'], 'reference': bank['reference'], 'booked': bank['booked']}] if bank is not None else [])
     for variant in texts:
-        hit = _bill_hit(store, variant, item['plan'])
+        hit = _bill_hit(store, variant, item['plan'], bills)
         if hit:
             return hit
     return None
 
 
-def _decide(store, item, match):
+def _decide(store, item, match, bills=None):
     """Status einer Excel-Zeile, nachdem feststeht, ob es den Umsatz schon gibt (match = Bankzeile oder None)."""
     status = item['plan']
-    bill = _bill_for(store, item, match)
+    bill = _bill_for(store, item, match, bills)
     if match and match['state'] == 'open' and match['reversals']:
         item.update(status='vorhanden', bank_id=match['id'])
         _note(item, 'Im Buchungsplatz storniert – bitte dort neu zuordnen (Rechnung oder Eingangsrechnung prüfen).')
@@ -231,6 +234,22 @@ def _plan_key(item):
     return (item['plan'], item.get('code'), item.get('account'), item.get('kv'), item.get('title'), item['year_sheet'], item['amount'])
 
 
+def _nach_betrag(banks):
+    """Bankumsätze je Betrag, nach Tag sortiert: {Betrag: [(Tagesnummer, Bankzeile)]} – für die Suche mit `_im_fenster`."""
+    index = {}
+    for bank in banks:
+        index.setdefault(bank['amount'], []).append((date.fromisoformat(bank['booked']).toordinal(), bank))
+    for near in index.values():
+        near.sort(key=lambda x: x[0])
+    return index
+
+
+def _im_fenster(index, amount, day, days):
+    """Bankumsätze aus `_nach_betrag` mit diesem Betrag, höchstens `days` Tage um `day` (Tagesnummer)."""
+    near = index.get(amount, [])
+    return near[bisect_left(near, day - days, key=lambda x: x[0]):bisect_right(near, day + days, key=lambda x: x[0])]
+
+
 def match_loose(items, banks, days=WINDOW_DAYS):
     """Excel-Zeilen ohne Fingerabdruck-Treffer den freien Bankumsätzen zuordnen.
 
@@ -238,34 +257,42 @@ def match_loose(items, banks, days=WINDOW_DAYS):
     (`strong`). Rangfolge: Wortähnlichkeit, dann Datumsnähe. Zugeordnet wird in einem Durchgang nur, was gegenseitig
     strikt am besten passt – kein Ausschlussverfahren. Gleichwertige Mehrdeutigkeit (gleiche Excel-Kontierung,
     dieselben Kandidaten, gleich viele) wird der Reihe nach verteilt: Die Buchungen sind identisch.
+    Hat eine Zeile mehr als MAX_JE_ZEILE Kandidaten, ist sie mehrdeutig ('tie') und ihre Kandidaten bekommt auch keine
+    andere Zeile; mehr als MAX_PAARE Paare gleicher Betrag im Datumsfenster: ValueError.
     Liefert ({id(item): bankzeile}, {id(item): 'tie'|'lost'} für nicht zugeordnete Zeilen mit Kandidaten,
     {id(item) gleichwertig verteilter Zeilen}).
     """
-    by_amount = {}
-    for bank in banks:
-        by_amount.setdefault(bank['amount'], []).append(
-            (bank, date.fromisoformat(bank['booked']), words(f'{bank["name"] or ""} {bank["reference"] or ""}')))
-    scored = []
+    index = _nach_betrag(banks)
+    theirs = {bank['id']: words(f'{bank["name"] or ""} {bank["reference"] or ""}') for bank in banks}
+    per_item, per_bank, found, unclear, blocked, examined = {}, {}, {}, {}, set(), 0
     for item in items:
-        day, mine = date.fromisoformat(item['booked']), words(f'{item["name"]} {item["reference"]}')
-        for bank, bank_day, theirs in by_amount.get(item['amount'], ()):
-            gap = abs((bank_day - day).days)
-            common = mine & theirs
-            if gap > days or not strong(common):
-                continue
-            scored.append(((round(len(common) / len(mine | theirs), 9), -gap), id(item), bank))
+        day, mine = date.fromisoformat(item['booked']).toordinal(), words(f'{item["name"]} {item["reference"]}')
+        near = _im_fenster(index, item['amount'], day, days)
+        examined += len(near)
+        if examined > MAX_PAARE:
+            raise ValueError(f'Zu viele Umsätze mit gleichem Betrag nah beieinander (über {MAX_PAARE} mögliche Paare mit dem Kontoauszug) – '
+                             'bitte die Excel-Datei aufteilen.')
+        entries = []
+        for bank_day, bank in near:
+            common = mine & theirs[bank['id']]
+            if strong(common):
+                entries.append(((round(len(common) / len(mine | theirs[bank['id']]), 9), -abs(bank_day - day)), id(item), bank))
+                if len(entries) > MAX_JE_ZEILE:
+                    break
+        if len(entries) > MAX_JE_ZEILE:   # mehrdeutig; ihre Umsätze sind für andere Zeilen nicht eindeutig
+            unclear[id(item)] = 'tie'
+            blocked.update(bank['id'] for _, bank in near if strong(mine & theirs[bank['id']]))
+            continue
+        for entry in entries:
+            per_item.setdefault(entry[1], []).append(entry)
+            per_bank.setdefault(entry[2]['id'], []).append(entry)
 
     def strict_best(entries):
         entries = sorted(entries, key=lambda e: e[0], reverse=True)
         return entries[0] if len(entries) == 1 or entries[0][0] != entries[1][0] else None
-    per_item, per_bank = {}, {}
-    for entry in scored:
-        per_item.setdefault(entry[1], []).append(entry)
-        per_bank.setdefault(entry[2]['id'], []).append(entry)
-    found, unclear = {}, {}
     for key, entries in per_item.items():
         best = strict_best(entries)
-        if best is None:
+        if best is None or best[2]['id'] in blocked:
             unclear[key] = 'tie'                       # mehrere gleich gute Umsätze
             continue
         other = strict_best(per_bank[best[2]['id']])
@@ -282,7 +309,7 @@ def match_loose(items, banks, days=WINDOW_DAYS):
             return None
         best = max(e[0] for e in entries)
         return frozenset(pick(e) for e in entries if e[0] == best)
-    item_top = {key: tops([e for e in per_item[key] if e[2]['id'] not in taken], lambda e: e[2]['id']) for key in unclear}
+    item_top = {key: tops([e for e in per_item.get(key, ()) if e[2]['id'] not in taken], lambda e: e[2]['id']) for key in unclear}
     bank_top = {bid: tops([e for e in entries if e[1] in unclear], lambda e: e[1])
                 for bid, entries in per_bank.items() if bid not in taken}
     groups = {}
@@ -291,7 +318,7 @@ def match_loose(items, banks, days=WINDOW_DAYS):
             groups.setdefault((_plan_key(lookup[key]), ids), []).append(key)
     equal = set()
     for (_, ids), keys in groups.items():
-        if len(keys) != len(ids) or any(bank_top.get(bid) != frozenset(keys) for bid in ids):
+        if len(keys) != len(ids) or ids & blocked or any(bank_top.get(bid) != frozenset(keys) for bid in ids):
             continue
         banks_by_id = {e[2]['id']: e[2] for e in per_item[keys[0]]}
         ordered_items = sorted(keys, key=lambda k: (lookup[k]['booked'], lookup[k]['sheet'], lookup[k]['row_no']))
@@ -345,6 +372,8 @@ def preview(store, raw, filename):
     existing, used = {}, set()
     for b in banks:
         existing.setdefault(b['fingerprint'], []).append(b)
+    import verbindlichkeiten
+    bills = verbindlichkeiten.open_bills_by_amount(store)
     files = {r[0] for r in store.db.execute('SELECT filename FROM imports')}
     spans = statement_spans(banks, files)
     inside = lambda day: any(low <= day <= high for low, high in spans)                                   # noqa: E731
@@ -362,24 +391,24 @@ def preview(store, raw, filename):
         match = candidates.pop(0) if candidates else None
         if match:
             used.add(match['id'])
-            _decide(store, item, match)
+            _decide(store, item, match, bills)
         else:
             pending.append(item)                       # unscharf gegen alle freien Umsätze (Auszug und frühere Übernahmen)
     free = [b for b in banks if b['id'] not in used]
     found, unclear, equal = match_loose(pending, free)
-    taken = {b['id'] for b in found.values()}
+    taken, index = {b['id'] for b in found.values()}, _nach_betrag(free)
     for item in pending:
         match = found.get(id(item))
         if match:
-            _decide(store, item, match)
+            _decide(store, item, match, bills)
             how = 'gleichwertig der Reihe nach (gleiche Kontierung)' if id(item) in equal else 'über Betrag und Text'
             when = '' if match['booked'] == item['booked'] else f' am {_de(match["booked"])}'
             _note(item, f'Zugeordnet {how}: Kontoauszug{when} „{(match["name"] or match["reference"] or "")[:40]}“.')
             if id(item) in equal:
                 item['equal'] = True
             continue
-        nearby = [b for b in free if b['id'] not in taken and b['amount'] == item['amount']
-                  and abs((date.fromisoformat(b['booked']) - date.fromisoformat(item['booked'])).days) <= WINDOW_DAYS]
+        nearby = [b for _, b in _im_fenster(index, item['amount'], date.fromisoformat(item['booked']).toordinal(), WINDOW_DAYS)
+                  if b['id'] not in taken]
         if unclear.get(id(item)) == 'tie':
             item['status'] = 'fehlt'
             _note(item, 'Mehrere passende Umsätze im Kontoauszug – nicht zugeordnet, wird nicht angelegt.')
@@ -391,9 +420,10 @@ def preview(store, raw, filename):
             _note(item, 'Im Kontoauszug nicht gefunden – wird nicht angelegt. Prüfen, ob der Umsatz im Kontoauszug fehlt.')
         elif nearby:
             item['status'] = 'fehlt'                   # am Rand eines Auszugs bzw. neben früheren Übernahmen: lieber prüfen
-            _note(item, f'Möglicherweise schon vorhanden (gleicher Betrag am {_de(nearby[0]["booked"])}) – wird nicht angelegt.')
+            first = min(nearby, key=lambda b: b['id'])   # wie bisher der zuerst erfasste
+            _note(item, f'Möglicherweise schon vorhanden (gleicher Betrag am {_de(first["booked"])}) – wird nicht angelegt.')
         else:
-            _decide(store, item, None)
+            _decide(store, item, None, bills)
     summary = {}
     for item in rows:
         key = str(item['year_sheet'])
@@ -422,7 +452,7 @@ def _bank_state(store):
                                  "COALESCE(SUM(state='open'),0), COALESCE(SUM(state='booked'),0) FROM bank WHERE ledger='bank'").fetchone())
 
 
-def _bill_hit(store, item, status):
+def _bill_hit(store, item, status, bills=None):
     """Eindeutig passende erfasste Rechnung für einen zu buchenden Umsatz (wie im Buchungsplatz), sonst None.
 
     Abbuchung → offene Eingangsrechnung; Eingang → offene Ausgangsrechnung (Nummer im Text, Betrag passt).
@@ -432,7 +462,7 @@ def _bill_hit(store, item, status):
     import verbindlichkeiten
     bank = {k: item[k] for k in ('amount', 'name', 'reference', 'booked')}
     if item['amount'] < 0:
-        hit = verbindlichkeiten.unique_bill(store, bank)
+        hit = verbindlichkeiten.unique_bill(store, bank, bills)
         return {**hit, 'label': 'Eingangsrechnung'} if hit else None
     found = verbindlichkeiten.invoice_candidates(store, bank)
     return {**found[0], 'label': 'Ausgangsrechnung'} if len(found) == 1 else None
@@ -448,6 +478,8 @@ def execute(store, data, actor):
             raise ValueError('Diese Datei wurde bereits übernommen.')
         if data.get('bank_state') is not None and _bank_state(store) != list(data['bank_state']):
             raise ValueError('Seit der Vorschau haben sich die Bankumsätze geändert. Bitte die Vorschau neu laden.')
+        import verbindlichkeiten
+        bills = verbindlichkeiten.open_bills_by_amount(store)   # einmal: je Zeile neu lesen hielt die Schreibsperre Zeilen × Rechnungen lang
         for item in data['rows']:
             status = item['status']
             counts[status] += 1
@@ -467,7 +499,7 @@ def execute(store, data, actor):
                 bid, rounds = cur.lastrowid, 0
             if item['plan'] == 'offen':
                 continue
-            if _bill_for(store, item, bank):
+            if _bill_for(store, item, bank, bills):
                 raise ValueError('Eine Abbuchung passt inzwischen zu einer Eingangsrechnung. Bitte die Vorschau neu laden.')
             a = item['amount']
             label = (bank['reference'] or bank['name']) if item.get('equal') and bank is not None else (item['reference'] or item['name'])

@@ -1,6 +1,7 @@
 """Kontoumsatz für ungültig erklären und strengere Prüfung beim Import (0.55, Wunsch Lennert Gust 23.11.2026: nach dem Import
 stand ein Umsatz doppelt da – er muss sich entfernen lassen, und der Import soll das verhindern). Nur erfundene Daten."""
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -112,6 +113,15 @@ class AehnlicherUmsatzTests(Basis):
     def test_zweimal_in_einer_datei(self):
         rows = self.vorschau('2026-06-01;-50;Saal Muster GmbH;Rechnung 4711 Saalmiete Juni', '2026-06-01;-50;Saal Muster GmbH;RECHNUNG 4711 SAALMIETE JUNI')['rows']
         self.assertEqual([r['selected'] for r in rows], [True, False])
+
+    def test_grosse_datei_mit_gleichen_betraegen_bleibt_schnell(self):
+        # Audit 0.61: jede Zeile wurde mit jeder früheren Zeile gleichen Betrags verglichen – 4000 Zeilen dauerten fast eine Minute
+        zeilen = [f'2026-06-01;24;Testperson {i:05d};Testzweck {i:05d} Beitrag' for i in range(4000)]
+        start = time.monotonic()
+        rows = self.vorschau(*zeilen, '2026-06-03;24;Jemand anders;TESTZWECK 00007 / BEITRAG')['rows']
+        self.assertLess(time.monotonic() - start, 5)
+        self.assertEqual(sum(r['selected'] for r in rows), 4000)
+        self.assertIn('Sehr ähnlicher Umsatz', rows[-1]['warning'])         # die Prüfung gilt weiter
 
     def test_verschiedene_bankreferenzen_sind_zwei_umsaetze(self):
         kopf = 'Datum;Betrag;Name;Verwendungszweck;Bankreferenz\n'

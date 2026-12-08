@@ -288,6 +288,37 @@ class ReviewTests(Base):
         prev = rpj.preview_import(self.s, out.getvalue(), 'x.xlsx')
         self.assertEqual([r['action'] for r in prev['rows']], ['new', 'new', 'new'])
 
+    def test_csv_stoppt_an_der_zeilengrenze(self):
+        import tracemalloc
+        raw = ('Jahr;Nr;Name;a\n' + 'a\n' * 100_000).encode()
+        tracemalloc.start()
+        try:
+            with self.assertRaisesRegex(ValueError, f'Höchstens {rpj.MAX_ROWS} Projekte'):
+                rpj._table(raw)
+            spitze = tracemalloc.get_traced_memory()[1] / 2 ** 20
+        finally:
+            tracemalloc.stop()
+        self.assertLess(spitze, 5)                      # bisher alle Zeilen als Liste vor der Grenze: rund 20 MiB
+
+    def test_formelsuche_bleibt_linear(self):
+        import time
+        import openpyxl
+        wb = openpyxl.Workbook()
+        wb.active.append(['Jahr', 'Nr.', 'Veranstaltung', 'a) Raummiete'])
+        wb.active.append([YEAR, 1, 'Podium', 100])
+        buf, out = BytesIO(), BytesIO()
+        wb.save(buf)
+        src = zipfile.ZipFile(BytesIO(buf.getvalue()))
+        with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:      # 10 000 Formelzellen <f/> ohne </f> hinter der Zeilengrenze
+            for item in src.infolist():
+                data = src.read(item)
+                if item.filename == 'xl/worksheets/sheet1.xml':
+                    data = data.replace(b'</sheetData>', b'<row r="300">' + b'<c r="A300"><f/></c>' * 10000 + b'</row></sheetData>')
+                z.writestr(item, data)
+        start = time.perf_counter()
+        self.assertTrue(rpj._never_calculated(out.getvalue()))
+        self.assertLess(time.perf_counter() - start, 1)                     # bisher quadratisch: rund 9 s, ganzer Server blockiert
+
     def test_fiscal_year_of_rebooked_rows(self):
         bid = self.bank('-20', when=day(3))
         self.s.book(bid, [{'amount': '-20', 'account': '4210', 'kv': 'LV'}], 'Test', confirm_no_bill=True)

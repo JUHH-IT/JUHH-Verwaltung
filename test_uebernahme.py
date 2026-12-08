@@ -9,6 +9,7 @@ import unittest
 import urllib.request
 from datetime import date, datetime
 from pathlib import Path
+from unittest import mock
 
 import openpyxl
 
@@ -66,6 +67,18 @@ class UebernahmeTests(unittest.TestCase):
     def tearDown(self):
         self.s.db.close()
         self.tmp.cleanup()
+
+    def test_unplausibles_buchungsdatum_ist_zeilenfehler(self):
+        book = openpyxl.Workbook()
+        book.active.title = 'Umsatz 2026'
+        book.active.append(['Valuta', 'Verwendungszweck', 'Haushaltposten', 'Betrag'])
+        book.active.append([datetime(9999, 12, 31), 'GUTSCHRIFT Test', 8100, 30])
+        book.active.append([date(2026, 6, 2), 'GUTSCHRIFT Test', 8100, 30])
+        out = io.BytesIO()
+        book.save(out)
+        fern, nah = uebernahme.parse(out.getvalue())[0]
+        self.assertIn('unplausibel weit in der Zukunft', fern['error'])
+        self.assertEqual(nah['booked'], '2026-06-02')
 
     def test_preview_statuses_and_summary(self):
         p = uebernahme.preview(self.s, self.raw, 'master.xlsx')
@@ -414,6 +427,57 @@ class AbgleichTests(unittest.TestCase):
         found, unclear, _ = uebernahme.match_loose(items, banks)
         self.assertEqual((len(found), len(unclear)), (1500, 0))
         self.assertLess(time.monotonic() - start, 20)
+
+    def test_many_equal_rows_against_equal_banks_fast(self):
+        # Befund uebernahme.py:match_loose:scored-list-of-all-equal-amount-strong-pairs: 2500 Zeilen gegen 1000 gleiche Bankzeilen
+        # (gleicher Betrag, gleiche Namenswörter) ergaben 2,5 Mio. gespeicherte Paare (fast 800 MiB) – jetzt Ablehnung vorher
+        import time
+        self.s.db.executemany('INSERT INTO bank(booked,amount,name,reference,source,row_no,fingerprint) VALUES(?,?,?,?,?,?,?)',
+                              [('2026-03-02', -1, 'Erika Beispiel', f'Erika Beispiel Auslage {i}', 'alt.xlsx', i, f'fp-{i}') for i in range(1000)])
+        self.s.db.commit()
+        raw = self.master([(date(2026, 3, 3), f'Erika Beispiel Rueckgabe {i}', 4430, -0.01, None) for i in range(2500)])
+        start = time.monotonic()
+        with self.assertRaisesRegex(ValueError, 'gleichem Betrag'):
+            uebernahme.preview(self.s, raw, 'master.xlsx')
+        self.assertLess(time.monotonic() - start, 30)
+
+    def test_open_bills_read_once_per_takeover(self):
+        # Befund uebernahme.py:execute:per-row-open-bill-scan-inside-begin-immediate: je Zeile wurden alle offenen
+        # Eingangsrechnungen neu gelesen – unter der Schreibsperre Zeilen × Rechnungen lang (2000 × 500: über 7 s)
+        import verbindlichkeiten
+        for i in range(30):
+            verbindlichkeiten.create(self.s, {'creditor': f'Lieferant Beispiel {i}', 'iban': None, 'ext_number': f'RE-D{i}',
+                                              'issued': '2026-01-05', 'due': '', 'kv': 'LV',
+                                              'lines': [{'description': 'Dummy', 'amount': f'{100 + i},00', 'account': '4430', 'title': 'H32'}]}, 'Test')
+        rows = [(date(2026, 2, 1 + i % 28), f'LASTSCHRIFT Dummy Lieferant {i}', 4210, -1.0 - i / 100, None) for i in range(200)]
+        rows.append((date(2026, 2, 2), 'LASTSCHRIFT Lieferant Beispiel 7 RE-D7', 4430, -107.0, None))
+        statements = []
+        self.s.db.set_trace_callback(statements.append)
+        try:
+            p, by_ref = self.preview(rows)
+            reads_preview = sum("FROM bills b WHERE b.status='open'" in q for q in statements)
+            statements.clear()
+            counts = uebernahme.execute(self.s, p, 'Test')
+        finally:
+            self.s.db.set_trace_callback(None)
+        self.assertEqual(reads_preview, 1)
+        self.assertEqual(sum("FROM bills b WHERE b.status='open'" in q for q in statements), 1)
+        self.assertEqual(by_ref['LASTSCHRIFT Lieferant Beispiel 7 RE-D7']['status'], 'offen')   # Rechnung weiterhin erkannt
+        self.assertEqual((counts['neu'], counts['offen']), (200, 1))
+
+    def test_row_with_too_many_candidates_is_ambiguous(self):
+        # Über MAX_JE_ZEILE Kandidaten ist eine Zeile mehrdeutig, ohne ihre Paare zu speichern; ihre Umsätze bekommt auch keine
+        # andere Zeile, die schwächer passt (sonst gewönne sie nur, weil die stärkere Zeile nicht mitzählt)
+        banks = [{'id': i, 'booked': '2026-03-02', 'amount': -500, 'name': 'Erika Beispiel', 'reference': f'Auslage {w}'}
+                 for i, w in enumerate(('Alpha', 'Beta', 'Gamma'), start=1)]
+        row = lambda text, n: {'booked': '2026-03-02', 'amount': -500, 'name': '', 'reference': text, 'plan': 'neu',   # noqa: E731
+                               'year_sheet': 2026, 'sheet': 'Umsatz 2026', 'row_no': n}
+        viele, schwach = row('Erika Beispiel', 2), row('Gamma Auslage Nachtrag', 3)   # erste passt auf alle drei, zweite nur auf Gamma
+        with mock.patch.object(uebernahme, 'MAX_JE_ZEILE', 2):
+            found, unclear, _ = uebernahme.match_loose([viele, schwach], banks)
+        self.assertEqual((found, unclear), ({}, {id(viele): 'tie', id(schwach): 'tie'}))
+        found, unclear, _ = uebernahme.match_loose([schwach], banks)                     # allein: eindeutig
+        self.assertEqual(found, {id(schwach): banks[2]})
 
     def test_edges_and_gaps(self):
         start = self.bank('2026-01-05', -4500, 'Muster Vermietung', 'DAUERAUFTRAG Muster Vermietung Miete', 'auszug-1')

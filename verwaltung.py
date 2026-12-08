@@ -11,7 +11,9 @@
   notzugang            Keycloak-Betrieb: Passwort-Anmeldung der Verwaltung (Notzugang) für --minuten N freischalten
                        (Standard 60, höchstens 240); --aus schließt ihn wieder
   uebernehmen DATEI    Daten aus einer Sicherung übernehmen: ZIP aus „Sicherung herunterladen“ oder eine .sqlite3-Datei;
-                       nur bei gestopptem Dienst; vorhandene Daten nur mit --ersetzen (werden vorher gesichert)
+                       nur bei gestopptem Dienst; vorhandene Daten nur mit --ersetzen (werden vorher gesichert);
+                       weichen Rechte oder Anmeldedaten vom jetzigen Stand ab, nur mit --zugaenge (der Notzugang
+                       bleibt immer geschlossen)
 
 Ordner aus --data/--backups bzw. JU_FINANZEN_DATEN/JU_FINANZEN_SICHERUNGEN (siehe /etc/ju-finanzen/ju-finanzen.env).
 JU_FINANZEN_KEYCLOAK_* und JU_FINANZEN_ANMELDUNG liest der Befehl selbst aus dieser Datei (`einstellungen`), damit das
@@ -306,7 +308,7 @@ def cmd_sicherung(args):
     db = data / 'finanzen.sqlite3'
     if not db.exists():
         raise SystemExit(f'Keine Datenbank gefunden: {db}')
-    target = sicherung.named_backup(db, backups / 'Manuell', 'sicherung')
+    target = sicherung.named_backup(db, backups / 'Manuell', 'sicherung', keep=None)   # von Hand: nie automatisch löschen
     check = sqlite3.connect(target)
     try:
         ok = check.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
@@ -392,6 +394,21 @@ def check_db(path):
         con.close()
 
 
+def zugaenge(path):
+    """Rechte und Anmeldedaten je Person (Rechte, Passwort-Hash, Keycloak, Zwei-Faktor-Pflicht); None = nicht vergleichbar."""
+    import rollen
+    con = sqlite3.connect(path)
+    try:
+        if not con.execute('SELECT 1 FROM roles LIMIT 1').fetchone():
+            return None   # ohne Rollen bekäme beim Start jede Person alle Rechte (rollen.init)
+        rows = con.execute('SELECT name, password, keycloak_id, totp_pflicht FROM users').fetchall()
+        return {r[0]: (sorted(rollen.rights_of(con, r[0]).items()), *r[1:]) for r in rows}
+    except sqlite3.OperationalError:   # ältere Tabellen
+        return None
+    finally:
+        con.close()
+
+
 def cmd_uebernehmen(args):
     data, backups = folders(args)
     source = Path(args.datei)
@@ -444,6 +461,21 @@ def cmd_uebernehmen(args):
             finally:
                 src.close()
         result = check_db(new / 'finanzen.sqlite3')
+        if db.exists() and not is_fresh(db):
+            # eine Sicherung trägt keinen Herkunftsnachweis: abweichende Rechte und Anmeldedaten nennen und bestätigen lassen
+            alt, neu = zugaenge(db), zugaenge(new / 'finanzen.sqlite3')
+            anders = ['(nicht vergleichbar)'] if alt is None or neu is None else sorted(n for n, v in neu.items() if alt.get(n) != v)
+            if anders:
+                print('Rechte oder Anmeldedaten in der Sicherung weichen vom jetzigen Stand ab: ' + ', '.join(anders))
+                if not args.zugaenge:
+                    raise SystemExit('Bitte prüfen und mit --zugaenge bestätigen. Nichts übernommen.')
+        con = sqlite3.connect(new / 'finanzen.sqlite3')
+        try:
+            with con:   # die Freischaltung des Notzugangs ist Laufzeitzustand, nie aus einer Sicherung
+                if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sicherheit_zustand'").fetchone():
+                    con.execute("DELETE FROM sicherheit_zustand WHERE key='notzugang'")
+        finally:
+            con.close()
         if not zipfile.is_zipfile(source) and data.exists():
             # nur die Datenbank zurückgeholt (z. B. Tagessicherung): vorhandene Belege und Importe bleiben in Gebrauch
             for folder in ('Belege', 'Importe'):
@@ -510,6 +542,7 @@ def main(argv=None):
     p = sub.add_parser('uebernehmen', help='Daten aus einer Sicherung übernehmen (ZIP aus „Sicherung herunterladen“)')
     p.add_argument('datei')
     p.add_argument('--ersetzen', action='store_true', help='vorhandene Daten ersetzen (werden vorher gesichert)')
+    p.add_argument('--zugaenge', action='store_true', help='abweichende Rechte und Anmeldedaten aus der Sicherung bewusst übernehmen')
     args = parser.parse_args(argv)
     os.umask(0o077)
     return {'passwort': cmd_passwort, 'benutzer': cmd_benutzer, 'rolle': cmd_rolle, 'notfall-aus': cmd_notfall_aus, 'schutz-aus': cmd_schutz_aus, 'keycloak-verbinden': cmd_keycloak_verbinden, 'notzugang': cmd_notzugang, 'sicherung': cmd_sicherung,

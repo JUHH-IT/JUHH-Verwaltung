@@ -15,6 +15,8 @@ import mitglieder
 
 SONDER = ('LV', '5800')   # Landesverband und Schüler Union: kein Kreisverband nach dem Wohnort
 MAX_AUSWAHL = 5000
+# aktive Mitglieder mit allem, wovon ihr Abgleich abhängt (abgleich und die Prüfung in uebernehmen lesen dieselben Spalten)
+AKTIVE = "SELECT id,kv,ov_id,ov_fest,street,zip,city,country FROM members WHERE (COALESCE(left_on,'')='' OR left_on>?)"
 
 
 def init(db):
@@ -112,11 +114,12 @@ def _hinweis(r):
     return karte._hint(r)
 
 
-def abgleich(store, data_dir, today=None):
+def abgleich(store, data_dir, today=None, gesehen=None):
     """Alle aktiven Mitglieder mit dem Ortsverband nach ihrer Adresse vergleichen.
     aendern: genau ein Vorschlag (`ov`); mehrdeutig: Stadtteil gehört zu mehreren Ortsverbänden (`ovs`); ohne_gebiet: Stadtteil keinem
     Ortsverband zugeordnet; fehler: Adresse außerhalb Hamburgs, nicht gefunden oder leer (`art`, `hinweis`). `kv_anders`: der
-    Wohnort liegt in einem anderen Kreisverband. Zahlen: passt, fest (Ortsverband fest), sonder (Landesverband/Schüler Union)."""
+    Wohnort liegt in einem anderen Kreisverband. Zahlen: passt, fest (Ortsverband fest), sonder (Landesverband/Schüler Union).
+    gesehen (für uebernehmen): {id: Zeile aus AKTIVE}, aus der das Ergebnis je Mitglied stammt."""
     today = today or date.today().isoformat()
     out = {'verfuegbar': False, 'gebiete': bool(store.db.execute('SELECT 1 FROM ortsverband_gebiete LIMIT 1').fetchone()),
            'aendern': [], 'mehrdeutig': [], 'ohne_gebiet': [], 'fehler': [], 'passt': 0, 'fest': 0, 'sonder': 0}
@@ -126,8 +129,9 @@ def abgleich(store, data_dir, today=None):
     out['verfuegbar'] = True
     cache = {}
     try:
-        for m in store.rows("SELECT id,kv,ov_id,ov_fest,street,zip,city,country FROM members WHERE COALESCE(left_on,'')='' OR left_on>? ORDER BY id",
-                            (today,)):
+        for m in store.rows(AKTIVE + ' ORDER BY id', (today,)):
+            if gesehen is not None:
+                gesehen[m['id']] = tuple(m.values())
             if m['kv'] in SONDER:
                 out['sonder'] += 1
                 continue
@@ -188,22 +192,37 @@ def auswahl(aenderungen, fest):
     return paare, fest_ids
 
 
+def _gliederung(db):
+    return ([tuple(r) for r in db.execute('SELECT stadtteil,ov_id FROM ortsverband_gebiete ORDER BY 1,2')],
+            [tuple(r) for r in db.execute('SELECT id,kv,active FROM ortsverbaende ORDER BY id')])
+
+
 def uebernehmen(store, data_dir, aenderungen, fest, actor, today=None):
     """Ausgewählte Vorschläge übernehmen – der Kreisverband folgt dem Ortsverband – und Mitglieder als „Ortsverband fest“ markieren.
-    In einer Transaktion wird alles neu berechnet: Passt ein Vorschlag nicht mehr (Adresse, Gebiet oder Ortsverband inzwischen
-    geändert) oder steht ein Mitglied gar nicht im Abgleich, bleibt es unverändert und zählt als übersprungen. Der Aufrufer prüft
-    vorher mit `auswahl` und sichert die Datenbank."""
+    Alles wird neu abgeglichen, die Adressprüfung aber vor der Transaktion (sie kann dauern; Audit 0.61: sonst warteten alle anderen
+    Schreibzugriffe vergeblich). In der Transaktion nur prüfen und schreiben: Haben sich Gebiete oder Ortsverbände seitdem geändert,
+    bricht sie ab; passt ein Vorschlag nicht mehr (Mitglied, Adresse, Gebiet oder Ortsverband inzwischen geändert) oder steht ein
+    Mitglied gar nicht im Abgleich, bleibt es unverändert und zählt als übersprungen. Der Aufrufer prüft vorher mit `auswahl` und
+    sichert die Datenbank."""
     paare, fest_ids = auswahl(aenderungen, fest)
-    ovs = gliederung.ov_map(store.db)
+    today = today or date.today().isoformat()
+    vorher, gesehen = _gliederung(store.db), {}
+    jetzt = abgleich(store, data_dir, today, gesehen)
+    erlaubt = {e['id']: {e['ov']} for e in jetzt['aendern']} | {e['id']: set(e['ovs']) for e in jetzt['mehrdeutig']}
+    im_abgleich = set(erlaubt) | {e['id'] for e in jetzt['ohne_gebiet'] + jetzt['fehler']}
     geaendert = uebersprungen = markiert = 0
     with store.db:
-        store.db.execute('BEGIN IMMEDIATE')                 # Abgleich und Änderung sehen denselben Stand
-        jetzt = abgleich(store, data_dir, today)
-        erlaubt = {e['id']: {e['ov']} for e in jetzt['aendern']} | {e['id']: set(e['ovs']) for e in jetzt['mehrdeutig']}
-        im_abgleich = set(erlaubt) | {e['id'] for e in jetzt['ohne_gebiet'] + jetzt['fehler']}
+        store.db.execute('BEGIN IMMEDIATE')                 # ab hier gilt der Stand, gegen den geprüft und geschrieben wird
+        if _gliederung(store.db) != vorher:
+            raise ValueError('Gebiete oder Ortsverbände wurden eben geändert – bitte neu abgleichen.')
+        ovs = gliederung.ov_map(store.db)
+
+        def wie_gesehen(mid):   # Mitglied noch aktiv und unverändert seit der Adressprüfung
+            r = store.db.execute(AKTIVE + ' AND id=?', (today, mid)).fetchone()
+            return r is not None and tuple(r) == gesehen.get(mid)
         for mid, (ov, ov_alt, kv_alt) in paare.items():
             old = store.db.execute('SELECT kv,ov_id,number FROM members WHERE id=?', (mid,)).fetchone()
-            if not old or ov not in erlaubt.get(mid, ()) or ov not in ovs or (old['kv'], old['ov_id']) != (kv_alt, ov_alt):
+            if not old or ov not in erlaubt.get(mid, ()) or ov not in ovs or (old['kv'], old['ov_id']) != (kv_alt, ov_alt) or not wie_gesehen(mid):
                 uebersprungen += 1
                 continue
             kv = ovs[ov]['kv']
@@ -213,7 +232,7 @@ def uebernehmen(store, data_dir, aenderungen, fest, actor, today=None):
             geaendert += 1
         for mid in sorted(fest_ids):
             old = store.db.execute('SELECT number,ov_fest FROM members WHERE id=?', (mid,)).fetchone()
-            if not old or old['ov_fest'] or mid not in im_abgleich:   # nur Mitglieder, die der Abgleich gerade nennt (aktiv, nicht LV/SU)
+            if not old or old['ov_fest'] or mid not in im_abgleich or not wie_gesehen(mid):   # nur Mitglieder, die der Abgleich gerade nennt (aktiv, nicht LV/SU)
                 uebersprungen += 1
                 continue
             store.db.execute('UPDATE members SET ov_fest=1 WHERE id=?', (mid,))

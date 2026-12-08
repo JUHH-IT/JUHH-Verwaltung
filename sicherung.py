@@ -56,33 +56,64 @@ def daily_backup(db_path, backup_dir, keep=30, today=None):
 
 
 def mirror_files(source, target):
-    """Neue Dateien (z. B. Belege) in die Sicherung kopieren; vorhandene werden nie überschrieben. Liefert die Anzahl."""
+    """Neue Dateien (z. B. Belege) in die Sicherung kopieren; vorhandene werden nie überschrieben. Liefert die Anzahl.
+
+    Ein vorhandener Name gilt als vollständige Kopie – deshalb entsteht jede Kopie versteckt (`.teilweise-…`) im Spiegelordner und
+    bekommt ihren Namen erst nach fsync per os.link: eine abgebrochene Kopie (Platte voll, Absturz) holt der nächste Lauf nach."""
+    import os
     import shutil
+    import tempfile
     source, target = Path(source), Path(target)
     if not source.is_dir():
         return 0
     target.mkdir(parents=True, exist_ok=True)
     copied = 0
     for f in source.iterdir():
+        if f.name.startswith('.'):   # versteckt, z. B. `.teilweise-…` eines Belegs, der gerade entsteht (app.save_receipt)
+            continue
         if f.is_file() and not (target / f.name).exists():
-            shutil.copy2(f, target / f.name)
-            copied += 1
+            fd, tmp = tempfile.mkstemp(dir=target, prefix='.teilweise-')
+            os.close(fd)
+            try:
+                shutil.copy2(f, tmp)
+                with open(tmp, 'rb') as h:
+                    os.fsync(h.fileno())
+                os.link(tmp, target / f.name)   # nie überschreiben: kam ein paralleler Lauf zuvor, gilt seine Kopie
+                copied += 1
+            except FileExistsError:
+                pass
+            finally:
+                Path(tmp).unlink(missing_ok=True)
     return copied
 
 
-def named_backup(db_path, backup_dir, label):
-    """Sicherung vor einer größeren Änderung (z. B. Excel-Übernahme). Gibt den Pfad zurück."""
+def named_backup(db_path, backup_dir, label, keep=20):
+    """Sicherung vor einer größeren Änderung (z. B. Excel-Übernahme). Gibt den Pfad zurück.
+
+    Überschreibt nie eine vorhandene Sicherung. Vorher bleiben je Anlass (``label``) nur die ``keep`` jüngsten Stände (None: alle),
+    mit der neuen also höchstens ``keep`` + 1. Weil vor dem Anlegen aufgeräumt wird, verdrängt eine Sicherung, die der Aufrufer
+    gleich wieder löscht (es wurde nichts geändert), keinen echten Stand.
+    """
     from datetime import datetime
     db_path, backup_dir = Path(db_path), Path(backup_dir)
     backup_dir.mkdir(parents=True, exist_ok=True)
-    target = backup_dir / f'{label}-{datetime.now().strftime("%Y%m%d-%H%M%S")}.sqlite3'
-    source = sqlite3.connect(db_path)
+    if keep is not None:
+        old = sorted(backup_dir.glob(f'{label}-[0-9]*.sqlite3'))
+        for f in old[:max(0, len(old) - keep)]:
+            f.unlink(missing_ok=True)
+    target = backup_dir / f'{label}-{datetime.now().strftime("%Y%m%d-%H%M%S-%f")}.sqlite3'
+    target.touch(exist_ok=False)   # nie eine vorhandene Sicherung überschreiben
     try:
-        dest = sqlite3.connect(target)
+        source = sqlite3.connect(db_path)
         try:
-            source.backup(dest)
+            dest = sqlite3.connect(target)
+            try:
+                source.backup(dest)
+            finally:
+                dest.close()
         finally:
-            dest.close()
-    finally:
-        source.close()
+            source.close()
+    except BaseException:
+        target.unlink(missing_ok=True)   # eine halbe Sicherung zählte sonst bei der Rotation mit
+        raise
     return target

@@ -94,5 +94,14 @@ class FinanceTests(unittest.TestCase):
         iid=self.dues();self.pay(self.bank('30'),iid,'30')
         dest=sqlite3.connect(Path(self.tmp.name)/'backup.db');self.s.db.backup(dest);dest.close()
         other=Store(Path(self.tmp.name)/'backup.db');self.assertEqual(other.invoices(),self.s.invoices());self.assertEqual(other.budget_view(2026),self.s.budget_view(2026));other.db.close()
+    def test_snapshot_abschnitt_scheitert_allein(self):
+        # Audit 0.61: scheiterte ein Abschnitt (hier die Lastschriften), brach /api/data für alle Rollen mit 500 ab
+        import lastschrift,rollen
+        from unittest import mock
+        self.dues();gut=self.s.snapshot(2026);self.assertEqual(gut['fehler'],[])
+        for key,leer in Store.SNAPSHOT_LEER.items(): self.assertEqual(leer,{} if key=='settings' else rollen.blank(gut[key]),key)   # leere Form wie ohne Recht
+        with mock.patch.object(lastschrift,'collectable',side_effect=OverflowError):snap=self.s.snapshot(2026)
+        self.assertEqual((snap['fehler'],snap['sepa_ready']),(['sepa_ready'],0))
+        self.assertEqual({k:v for k,v in snap.items() if k not in ('fehler','sepa_ready')},{k:v for k,v in gut.items() if k not in ('fehler','sepa_ready')})
 
 if __name__=='__main__':unittest.main(verbosity=2)

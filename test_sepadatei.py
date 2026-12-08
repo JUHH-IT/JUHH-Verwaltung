@@ -375,6 +375,14 @@ class ApplyTests(Base):
         sepadatei.init(self.s.db)
         self.assertEqual([(r['creditor'], r['mandate']) for r in sepadatei.learned_for(self.s, self.cem)], [('', 'MV-0001')])
 
+    def test_payer_matching_is_bounded(self):
+        """Audit: Abgleich der Zeilen ist begrenzt – viele gleiche EndToEndIds auf einer Grundlinie ohne gültigen Zahler (erfunden)."""
+        import time
+        raw = raw_pdf(b'BT /F1 7 Tf 20 500 Td (Zahler) Tj ET\n' + b'BT /F1 7 Tf 20 20 Td (E1) Tj ET\n' * 4000)
+        t = time.monotonic()
+        self.assertEqual(sepadatei.payers_in_pdf(raw, [{'e2e': 'E1', 'mandate': '', 'name': 'X'}]), {})
+        self.assertLess(time.monotonic() - t, 2)                                                 # vorher je Stück die ganze Zeile sortiert
+
     def test_unclear_payments_become_cases(self):
         """0.31: unklare Einzelzahlungen als Klärfall melden – bleiben auf 8100 ohne Mitglied; nach dem Klären ist das Mandat gemerkt."""
         import klaerfaelle

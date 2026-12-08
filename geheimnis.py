@@ -117,11 +117,12 @@ def where(account):
 
 
 def forget(account):
+    """Entfernt das Passwort aus Arbeitsspeicher und Ablage; bleibt es in der Ablage, ValueError statt stillem Weiterverwenden."""
+    with _lock:
+        _cache[account] = (None, None)
     backend = _ablage()
     if backend is not None and account:
         try:
             backend.delete_password(SERVICE, account)
         except Exception:
-            pass
-    with _lock:
-        _cache[account] = (None, None)
+            raise ValueError('Gespeichertes Passwort des E-Mail-Kontos konnte nicht entfernt werden – Ablage auf dem Server prüfen.') from None

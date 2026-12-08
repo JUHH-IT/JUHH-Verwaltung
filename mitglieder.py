@@ -17,8 +17,10 @@ legt der Import an), kennwortgeschützte Excel-Dateien (Kennwort nur für das En
 """
 import csv
 import io
+import itertools
 import json
 import re
+import struct
 import unicodedata
 from datetime import date, datetime, timedelta
 
@@ -565,6 +567,25 @@ OLE = b'\xd0\xcf\x11\xe0'
 MAX_PASSWORD = 255   # Obergrenze von Excel
 
 
+def _ole_lesbar(raw):
+    """Öffnet olefile (in msoffcrypto) die Datei? ValueError, wenn sie eine Tabelle oder einen Datenstrom größer als sich selbst angibt:
+    olefile liest beides in der angegebenen Größe (32-Bit-Felder) ohne Abbruch – 2 KB belegten so Hunderte MB, eine DIFAT-Kette rechnete
+    beliebig lange (Sicherheitsprüfung 12/2026)."""
+    import olefile
+    try:
+        sektor = {9: 512, 12: 4096}.get(struct.unpack_from('<H', raw, 30)[0])  # MS-CFB kennt nur diese Sektorgrößen
+        fat, minifat, difat = struct.unpack_from('<I16xI4xI', raw, 44)         # Zahl der FAT-, MiniFAT- und DIFAT-Sektoren
+        zu_gross = not sektor or max(fat, minifat, difat) * sektor > len(raw)
+        if not zu_gross:
+            with olefile.OleFileIO(io.BytesIO(raw)) as ole:                       # auch der Wurzeleintrag: Größe des Mini-Streams
+                zu_gross = any(e is not None and e.size > len(raw) for e in ole.direntries)
+    except Exception:
+        return False
+    if zu_gross:
+        raise ValueError('Excel-Datei (.xls) konnte nicht gelesen werden.')
+    return True
+
+
 def unlock(raw, password=None):
     """Kennwortgeschützte Excel-Datei (Office-Verschlüsselung, „Kennwort zum Öffnen“) im Arbeitsspeicher entschlüsseln.
     Ungeschützte Dateien kommen unverändert zurück. Das Kennwort wird nirgends gespeichert, protokolliert oder gesichert."""
@@ -577,6 +598,8 @@ def unlock(raw, password=None):
         if 'EncryptionInfo'.encode('utf-16-le') in raw:
             raise ValueError('Die Datei ist mit einem Kennwort geschützt; zum Öffnen fehlt das Paket msoffcrypto-tool.') from None
         return raw
+    if not _ole_lesbar(raw):
+        return raw                                # olefile und damit msoffcrypto scheitern: die normale Prüfung meldet den Fehler
     try:
         office = msoffcrypto.OfficeFile(io.BytesIO(raw))
         encrypted = office.is_encrypted()
@@ -610,38 +633,34 @@ def unlock(raw, password=None):
 
 def read_table(raw, filename, mapper, password=None, missing='Kopfzeile nicht erkannt.'):
     """Erste Tabelle (Excel .xlsx/.xls, auch kennwortgeschützt, oder CSV) mit erkannter Kopfzeile:
-    (Zeilennummer der Kopfzeile, Zuordnung Feld → Spalte, Datenzeilen mit Zeilennummer)."""
+    (Zeilennummer der Kopfzeile, Zuordnung Feld → Spalte, Datenzeilen mit Zeilennummer).
+    Gelesen werden höchstens MAX_ROWS + 21 Zeilen; eine längere Tabelle wird abgelehnt, nie gekürzt."""
     raw = unlock(raw, password)
     def scan(rows):
         for index, row in enumerate(rows[:15]):
             mapping = mapper(row)
             if mapping:
+                if len(rows) > MAX_ROWS + 20:
+                    raise ValueError(f'Höchstens {MAX_ROWS} Zeilen je Datei.')
                 return index, mapping, [(index + 2 + n, r) for n, r in enumerate(rows[index + 1:]) if any(_clean(c) for c in r)]
         return None
     if raw[:2] == b'PK':
-        import openpyxl
-        try:
-            book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-        except Exception:
-            raise ValueError('Excel-Datei (.xlsx) konnte nicht gelesen werden.') from None
-        for sheet in book.worksheets:
-            found = scan([list(r) for r in sheet.iter_rows(values_only=True, max_row=MAX_ROWS + 20)])
+        import tabellen
+        for sheet in tabellen.xlsx(raw).worksheets:
+            found = scan([list(r) for r in sheet.iter_rows(values_only=True, max_row=MAX_ROWS + 21, max_col=tabellen.MAX_SPALTEN)])
             if found:
                 return found
     elif raw[:4] == OLE:
         import xlrd
-        try:
-            book = xlrd.open_workbook(file_contents=raw)
-        except Exception:
-            raise ValueError('Excel-Datei (.xls) konnte nicht gelesen werden.') from None
-        for sheet in book.sheets():
+        import tabellen
+        for sheet in tabellen.xls_blaetter(raw):
             rows = []
-            for r in range(min(sheet.nrows, MAX_ROWS + 20)):
+            for r in range(min(sheet.nrows, MAX_ROWS + 21)):
                 row = []
-                for c in range(sheet.ncols):
+                for c in range(sheet.row_len(r)):
                     cell = sheet.cell(r, c)
                     if cell.ctype == xlrd.XL_CELL_DATE:
-                        row.append(xlrd.xldate_as_datetime(cell.value, book.datemode))
+                        row.append(xlrd.xldate_as_datetime(cell.value, sheet.book.datemode))
                     elif cell.ctype == xlrd.XL_CELL_NUMBER:
                         row.append(int(cell.value) if float(cell.value).is_integer() else cell.value)
                     else:
@@ -655,11 +674,10 @@ def read_table(raw, filename, mapper, password=None, missing='Kopfzeile nicht er
             text = raw.decode('utf-8-sig')
         except UnicodeDecodeError:
             text = raw.decode('cp1252')
-        lines = text.splitlines()
-        sample = '\n'.join(lines[:15])
+        sample = ''.join(itertools.islice(io.StringIO(text, newline=None), 15))
         delimiter = max((';', '\t', ','), key=sample.count)
         try:   # newline='': csv erkennt CR (CSV für Macintosh), LF und CRLF, auch in Feldern mit Zeilenumbruch
-            found = scan(list(csv.reader(io.StringIO(text, newline=''), delimiter=delimiter)))
+            found = scan(list(itertools.islice(csv.reader(io.StringIO(text, newline=''), delimiter=delimiter), MAX_ROWS + 21)))
         except csv.Error:
             raise ValueError('Die CSV-Datei ist nicht lesbar (Trennzeichen, Anführungszeichen oder Zeilenenden prüfen).') from None
         if found:

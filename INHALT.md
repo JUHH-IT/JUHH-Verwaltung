@@ -121,25 +121,39 @@ Tests: test_austritte.py, test_doppelte.py, test_http.py, test_karte.py, test_ke
 - `allowed_hosts(port)`
 - `allowed_origins(port)`
 - `wait_text(seconds)`
+- `belegt(e)` – SQLite meldet „database is locked“: eine andere Verbindung hält die Sperre länger als Store.WARTEN_MS (kein Fehler der Anfrage).
 - `user_fingerprint(name)` – Fingerabdruck aus Passwort-Hash und Sitzungsstand (Servermodus): ändert sich das Passwort – auch über verwaltung.py –
+- `anmeldung_festhalten(db, art, person, geraet, detail=…)` – Sicherheitsereignis einer erfolgreichen Anmeldung. Ist die Datenbank belegt, gilt die Anmeldung trotzdem – das Serverprotokoll
 - `log(text)`
 - `log_error(where)` – Unerwarteten Fehler ohne Inhalte protokollieren: Art und Programmstelle, keine Werte (keine Daten im Protokoll).
 - `static_file(path)` – Datei der Oberfläche zu einem URL-Pfad – nur innerhalb von static/, ohne versteckte Dateien.
-- `keep_original(preview, raw)`
+- `keep_original(store, p, run)` – Import `run()` mit dem Original in Daten/Importe; scheitert er, bleibt keine Datei ohne Eintrag in imports zurück.
+- `platz_pruefen()` – Vor einer temporären Kopie unter DATA (Sicherung, Kassenprüfer-Paket): frei sein muss das Doppelte von Datenbank, Belegen und Importen
+- Klasse `Frist` – Lesen der Anfrage mit fester Frist `bis` (time.monotonic): die Zeitgrenze je Lesevorgang allein ließe eine Verbindung, die
+  - `Frist.readable()`
+  - `Frist.readinto(b)`
+  - `Frist.close()`
 - Klasse `LocalServer`
+  - `LocalServer.gegenstelle(client_address)` – Schlüssel für die Plätze je Gegenstelle (vor den Kopfzeilen: schutz.aufrufer nur mit der Verbindung); None = lokal.
   - `LocalServer.process_request(request, client_address)`
   - `LocalServer.process_request_thread(request, client_address)`
+  - `LocalServer.freigeben(peer)` – Platz einer beendeten Verbindung zurückgeben (insgesamt und je Gegenstelle).
   - `LocalServer.server_bind()`
 - Klasse `LocalServer6`
 - `preview_invoice(store, query, actor)` – Rechnung für Vorschau oder Testmail: festgeschrieben (id), Beitragsentwurf (dues+year),
 - `anhang_art(inv)` – Zusatz zur Zeile „Anhang“ der E-Mail-Vorschau: ob die PDF einer festgeschriebenen Rechnung eine E-Rechnung ist, sonst der Grund
 - `mail_preview_page(cfg, inv)` – HTML-Seite für die Vorschau im Programm: Kopfangaben und die E-Mail, wie sie verschickt wird.
 - `prune_previews()`
+- `keep_preview(actor, **entry)` – Einzige Stelle, die PREVIEWS füllt: erst Abgelaufenes entfernen, dann Obergrenze je Person und insgesamt; liefert den Schlüssel.
+- `drop_previews(actor)` – Offene Vorschauen einer Person verwerfen (beim Abmelden der letzten Sitzung).
+- `auswahl_pruefen(rows, selected, feld, erlaubt, meldung)` – Vor der Sicherung: die Auswahl trifft mindestens eine übernehmbare Zeile der Vorschau – sonst Fehler, keine Sicherung, die Vorschau bleibt.
+- `vor_aenderung(store, label, aendern, token=…, nichts=…)` – Sicherung unter „Vor Änderungen“, dann `aendern()`; liefert (Sicherung oder None, Ergebnis). `token`: die Vorschau wird vorher
 - Klasse `Handler`
   - `Handler.log_message(*args)`
   - `Handler.send(status, data, ctype=…, cookie=…, attachment=…, inline=…, frame=…)`
-  - `Handler.send_file(fileobj, size, ctype, attachment)` – Große Antwort (z. B. Kassenprüfer-Paket) stückweise aus einer Datei senden.
+  - `Handler.send_file(fileobj, size, ctype, attachment)` – Große Antwort (z. B. Kassenprüfer-Paket) stückweise aus einer Datei senden – höchstens SENDEN_SEKUNDEN insgesamt: die Zeitgrenze
   - `Handler.head(status, ctype, length, cookie=…, attachment=…, inline=…, frame=…, encoding=…)`
+  - `Handler.setup()`
   - `Handler.valid_host()`
   - `Handler.via_https()` – Kam die Anfrage über HTTPS (Tailscale Serve auf demselben Rechner bzw. eingetragene https-Adresse)?
   - `Handler.cookie_name(base=…)`
@@ -150,13 +164,15 @@ Tests: test_austritte.py, test_doppelte.py, test_http.py, test_karte.py, test_ke
   - `Handler.keycloak_start(query)` – Anmeldung über Keycloak beginnen (`aktion`: passwort = danach Passwort ändern, bestaetigen = erneut anmelden als
   - `Handler.keycloak_rueckkehr(store, query)` – Rückkehr von Keycloak: Vorgang einmalig einlösen, Person NUR über keycloak_id = sub finden (nie über den Namen),
   - `Handler.session()`
-  - `Handler.new_session(actor)`
+  - `Handler.new_session(actor, fp)` – Neue Sitzung, gebunden an den Fingerabdruck `fp` des Stands, den die Anmeldung geprüft hat (nie neu gelesen).
   - `Handler.sitzungen()` – Aktive Sitzungen für die Sicherheit – mit öffentlicher Kennung (Prüfsumme), nie dem Sitzungsschlüssel selbst.
   - `Handler.sperren(store)` – Gesperrte Schlüssel mit Kennung (Prüfsumme) statt Schlüssel – ein unbekannter „Name“ kann ein vertipptes Passwort sein.
   - `Handler.system_info()`
   - `Handler.verweigert(store, path)`
   - `Handler.gesperrt(store, rights, method, path)` – Notfall/Wartung: 503 für alle ohne „Sicherheit ändern“, außer den wenigen erlaubten Wegen. True = Antwort gesendet.
   - `Handler.braucht_bestaetigung(method, path)`
+  - `Handler.export_beginnen(method, path)` – Export aller Daten (EXPORT_WEGE): je Person höchstens einer gleichzeitig, insgesamt EXPORTE_MAX – sonst 429. True = Antwort gesendet.
+  - `Handler.export_ende()` – Platz eines Exports wieder freigeben (siehe export_beginnen).
   - `Handler.sperre_info(store, s)` – Sperre für /api/status: nur für Angemeldete; Grund und Auslöser nur mit „Sicherheit lesen“.
   - `Handler.rights(store)` – Rechte der angemeldeten Person (rollen.py).
   - `Handler.from_proxy()`
@@ -222,13 +238,13 @@ Tests: test_austritte.py, test_auswertung.py, test_beitraege.py, test_bereinigun
   - `Store.reverse_bank(bid, actor)`
   - `Store.bank_rows()` – Umsätze und Kassenbelege für die Oberfläche (mit `hat_notiz`, `belege`, `ohne_beleg`, `bezug` aus umsatzakte.ergaenzen); 'fy' = Haushaltsjahr, in das eine neue Zuordnung fällt, wenn es vom Buchungsdatum
   - `Store.budget_view(year)` – Kreisverbände eines Jahres: Plan und Ist-Budget (kvbudget.year_overview).
-  - `Store.snapshot(year)`
+  - `Store.snapshot(year)` – Gesamtdaten (/api/data); ein Abschnitt, der scheitert, kommt leer (SNAPSHOT_LEER) und steht mit Namen in `fehler`.
 
 ### formate.py
 
 Geld- und Datumsformate. Alle Geldbeträge werden als ganze Cent geführt.
 
-Tests: test_import.py, test_kasse.py, test_zugferd.py
+Tests: test_auswertung.py, test_import.py, test_kasse.py, test_zugferd.py
 
 - `money(value)` – Liest einen Betrag im deutschen oder englischen Format und liefert Cent.
 - `cents_from_number(value)` – Zahl aus einer Tabellenzelle (float) exakt in Cent umrechnen.
@@ -245,7 +261,7 @@ Tests: test_import.py, test_kasse.py, test_zugferd.py
 
 Stammdaten (Einstellungen): erlaubte Felder, Standardwerte und Prüfung an einer Stelle.
 
-Tests: test_kenntnis.py, test_rechnungen.py, test_regelwerk.py, test_zugferd.py
+Tests: test_kenntnis.py, test_mahnung.py, test_rechnungen.py, test_regelwerk.py, test_rollen.py, test_sicherheit.py, test_zugferd.py
 
 - `unknown_placeholders(text)`
 - `clean(data, current)` – Prüft geänderte Felder; liefert {Schlüssel: Text}. current = bisherige Stammdaten (mit Standards).
@@ -281,6 +297,16 @@ Tests: test_regelwerk.py
 - `termine(cfg, today=…)` – Nächste Termine der Mitgliederverwaltung: Beitrittsstichtag, Rechnungsausgang, Beitragsstichtag, Liste an den LMA (§ 17).
 - `regeln(cfg, today=…)` – Regelwerk für die Seite: Quellen, Bereiche, Regeln mit heutigem Wert und Stand, Termine, offene Fragen.
 
+### tabellen.py
+
+Tabellendateien aus Uploads begrenzt öffnen (Excel .xlsx und .xls) – gemeinsam für alle Importe.
+
+Tests: test_tabellen.py
+
+- Klasse `_Abbruch`
+- `xlsx(raw, data_only=…)` – Arbeitsmappe (.xlsx) nur lesend öffnen, nach Prüfung von Größe, Aufbau und DOCTYPE; Fehler als ValueError mit Meldung.
+- `xls_blaetter(raw, fehler=…)` – Blätter einer .xls-Datei nacheinander (xlrd, Zeilen ungleich lang); jedes Blatt wird erst geladen, wenn es dran ist, und danach entladen.
+
 ## Mitgliederverwaltung
 
 ### mitglieder.py
@@ -289,7 +315,7 @@ Mitglieder-Stammdaten: Vorname/Nachname und Anschrift in Feldern, Prüfung, Mitg
 
 Tabellen: `deleted_members`, `dues_rates`
 
-Tests: test_austritte.py, test_doppelte.py, test_gliederung.py, test_kenntnis.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_ovabgleich.py, test_pruefung.py, test_wahlrecht.py
+Tests: test_austritte.py, test_doppelte.py, test_gliederung.py, test_kenntnis.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_ovabgleich.py, test_pruefung.py, test_tabellen.py, test_wahlrecht.py
 
 - `next_id(db)` – Nächste Mitglieds-id: nie eine schon einmal vergebene (auch nicht die eines gelöschten Mitglieds).
 - `insert(db, v)` – Mitglied mit geprüften Werten (values) anlegen; liefert die id.
@@ -325,7 +351,7 @@ Tests: test_austritte.py, test_doppelte.py, test_gliederung.py, test_kenntnis.py
 
 Listen der Mitgliederverwaltung (ab 0.43, Wunsch Lennert Gust 21.11.2026): eine Auswahl aus der Mitgliederliste als CSV, als
 
-Tests: test_mitgliedbank.py, test_mitgliederverwaltung.py
+Tests: test_http.py, test_mitgliedbank.py, test_mitgliederverwaltung.py
 
 - `auswahl(store, ids)` – Mitglieder zu den Kennungen der Auswahl (sortiert nach Name) – prüft die Eingabe: Liste ganzer Zahlen, höchstens MAX, alle vorhanden.
 - `postfaehig(m)` – Bekommt Post: vollständige Anschrift (Straße, PLZ, Ort) und kein Postausschluss.
@@ -405,7 +431,7 @@ Tests: test_ovabgleich.py
 - `namensvorschlag(ovs, teile, vorhanden)` – Gebiet aus dem Namen für aktive Ortsverbände ohne Gebiet – nur ein Vorschlag zum Bestätigen. {ov_id: [Stadtteil]}
 - `gebiet_speichern(store, data_dir, ov_id, namen, actor)` – Stadtteile eines Ortsverbands festlegen (ersetzt die bisherigen). Mit Adressdaten muss jeder Stadtteil im Bezirk des
 - `ovs_fuer(db, kv, stadtteil)` – Aktive Ortsverbände eines Kreisverbands, zu deren Gebiet der Stadtteil gehört (Vorschlag im Mitgliedsdialog und im Abgleich).
-- `abgleich(store, data_dir, today=…)` – Alle aktiven Mitglieder mit dem Ortsverband nach ihrer Adresse vergleichen.
+- `abgleich(store, data_dir, today=…, gesehen=…)` – Alle aktiven Mitglieder mit dem Ortsverband nach ihrer Adresse vergleichen.
 - `auswahl(aenderungen, fest)` – Eingabe der Übernahme prüfen (vor der Sicherung): [{id, ov, ov_alt, kv_alt}] und [id]. ov_alt/kv_alt = Stand, den die Person
 - `uebernehmen(store, data_dir, aenderungen, fest, actor, today=…)` – Ausgewählte Vorschläge übernehmen – der Kreisverband folgt dem Ortsverband – und Mitglieder als „Ortsverband fest“ markieren.
 
@@ -520,7 +546,7 @@ Tests: test_auswertung.py
 - `left_by_tenure(left)` – Austritte nach vollendeten Jahren Mitgliedschaft am Austrittstag (LEFT_GROUPS) und wie viele am Tag danach 35 oder älter waren
 - `age_limit_ahead(active, day)` – Wie viele der Mitglieder im Rest des Jahres (nach dem Tag) und in jedem der nächsten AHEAD_YEARS Jahre 35 werden. Reine Zahlen.
 - `recruited(joined)` – Eintritte mit eingetragenem Werber (Mitglied `geworben_von` oder Freitext `geworben_text`): Anzahl und Anteil. Reine Zahlen.
-- `report(store, stichtag=…, kv=…, ov=…, today=…)` – Auswertung zum Stichtag (JJJJ-MM-TT); kv: Kostenstelle, ov: id oder 'none' (ohne Ortsverband).
+- `report(store, stichtag=…, kv=…, ov=…, today=…)` – Auswertung zum Stichtag (JJJJ-MM-TT); kv: Kostenstelle, ov: id oder 'none' (ohne Ortsverband). `schutz` sagt, was ohne
 - `redact(r, amounts=…, names=…)` – Auswertung für eine Rolle (rollen.py, ab 0.34): ohne Buchhaltung keine Beitragsbeträge, ohne Mitgliederverwaltung
 - `pdf(store, stichtag=…, kv=…, ov=…, amounts=…)` – Mitgliederstatistik als PDF – nur Zahlen, keine Namen (für Vorstand und Gremien); `amounts=False`: ohne Beitragsbeträge.
 - `csv(store, stichtag=…, kv=…, ov=…, amounts=…)` – Kennzahlen je Kreis- und Ortsverband, Altersgruppen, Eintrittsalter, Geschlecht, Ein- und Austritte je Monat als CSV (nur Zahlen);
@@ -625,7 +651,7 @@ SEPA-Basislastschrift (CORE) für Mitgliedsbeiträge – Mandate, Vorabankündig
 
 Tabellen: `debit_batches`, `debit_notices`, `debits`, `mandates`
 
-Tests: test_lastschrift.py, test_mitgliedbank.py, test_sepadatei.py, test_wahlrecht.py, test_zugferd.py
+Tests: test_core.py, test_lastschrift.py, test_mitgliedbank.py, test_sepadatei.py, test_wahlrecht.py, test_zugferd.py
 
 - `init(db)`
 - `creditor_id_valid(value)` – Gläubiger-Identifikationsnummer: Land, Prüfziffer (ISO 7064 Mod 97, ohne Geschäftsbereich), Geschäftsbereich, Kennung.
@@ -668,10 +694,11 @@ Tests: test_lastschrift.py, test_mitgliedbank.py, test_sepadatei.py, test_wahlre
 
 Kontoauszüge (CSV oder Excel .xls) in ein einheitliches Zeilenformat überführen.
 
-Tests: test_import.py
+Tests: test_import.py, test_tabellen.py, test_wahlrecht.py
 
 - `map_header(cells)` – Ordnet Spaltenüberschriften Feldern zu. Liefert {feld: spaltenindex} oder None.
 - `split_combined(text)` – Leitet bei Bankexporten ohne Namensspalte den Zahlungspartner aus dem Verwendungszweck ab.
+- `booked_day(value)` – Buchungstag aus einer Datei (Datum oder Text) als ISO-Datum; mehr als ein Jahr in der Zukunft ist ein Fehler der Zeile.
 - `parse_csv(raw)`
 - `parse_xls(raw)`
 - `parse_statement(raw, filename=…)` – Erkennt das Format am Dateiinhalt und liefert die Datenzeilen.
@@ -680,7 +707,7 @@ Tests: test_import.py
 
 Übernahme der vorkontierten Umsätze aus der Excel-Masterdatei („Umsatz JJJJ“-Blätter).
 
-Tests: test_bereinigung.py, test_uebernahme.py
+Tests: test_bereinigung.py, test_tabellen.py, test_uebernahme.py
 
 - `fingerprint(booked, amount, name, reference)` – Gleiche Berechnung wie beim Kontoauszugsimport – erkennt dieselben Umsätze wieder.
 - `plan_row(code, amount, kst)` – Ermittelt die Buchung für einen Haushaltposten: (status, account, kv, title, hinweis).
@@ -737,7 +764,7 @@ Kassenbuch (Bargeld) – Kassenbelege werden wie Bankumsätze verbucht.
 
 Tabellen: `kassen`
 
-Tests: test_kasse.py, test_klaerfaelle.py, test_rpj.py, test_umsatz_ungueltig.py, test_umsatzakte.py
+Tests: test_bereinigung.py, test_kasse.py, test_klaerfaelle.py, test_rpj.py, test_umsatz_ungueltig.py, test_umsatzakte.py
 
 - Klasse `Kasse` – Eintrag einer Kasse – entsteht nur in `liste`. Daten einer Anfrage (JSON) sind nie von diesem Typ.
 - `init(db)`
@@ -777,7 +804,7 @@ Eingangsrechnungen (Verbindlichkeiten), Zahlungsvorschlag und Abgleich mit Konto
 
 Tabellen: `bill_lines`, `bill_payments`, `bills`
 
-Tests: test_berichte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_haushaltsposten.py, test_kasse.py, test_lastschrift.py, test_pruefung.py, test_rpj.py, test_storno.py, test_uebernahme.py, test_umsatzakte.py, test_verbindlichkeiten.py
+Tests: test_berichte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_haushaltsposten.py, test_http.py, test_kasse.py, test_lastschrift.py, test_pruefung.py, test_rollen.py, test_rpj.py, test_storno.py, test_uebernahme.py, test_umsatzakte.py, test_verbindlichkeiten.py
 
 - `invoice_numbers(text)` – Rechnungsnummern in beliebiger Schreibweise, normalisiert auf B-JJJJ-nnnnn.
 - `init(db)`
@@ -796,8 +823,9 @@ Tests: test_berichte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py
 - `on_bank_reversed(store, bank_id)` – Zahlung storniert: betroffene Eingangsrechnungen sperren (nicht automatisch erneut überweisen).
 - `write_off(store, bill_id, reason, actor)` – Restbetrag ausbuchen (z. B. Skonto, Kürzung): mindert den Aufwand, Verbindlichkeit wird ausgeglichen.
 - `book_part(store, bank_id, part_bill_id, amount)` – Teil einer Bankzuordnung: Abbuchung bezahlt Eingangsrechnung. amount in Cent (negativ). Liefert Buchungszeile.
-- `bill_candidates(store, bank)` – Offene Eingangsrechnungen, deren offener Betrag genau zur Abbuchung passt – mit Begründung, beste zuerst.
-- `unique_bill(store, bank)` – Genau eine stark passende Eingangsrechnung für diese Abbuchung, sonst None.
+- `open_bills_by_amount(store)` – Offene Eingangsrechnungen nach offenem Betrag (Cent) – einmal laden, wenn viele Umsätze nacheinander geprüft werden.
+- `bill_candidates(store, bank, open_bills=…)` – Offene Eingangsrechnungen, deren offener Betrag genau zur Abbuchung passt – mit Begründung, beste zuerst.
+- `unique_bill(store, bank, open_bills=…)` – Genau eine stark passende Eingangsrechnung für diese Abbuchung, sonst None.
 - `invoice_candidates(store, bank)` – Offene Ausgangsrechnungen, deren Nummer im Verwendungszweck steht und deren offener Betrag genau passt.
 - `invoices_in_bank(store)` – Ausgangsrechnungen, deren Nummer in einem noch nicht zugeordneten Zahlungseingang steht (Nummer → Datum).
 - `incoming_hint(store)` – Zahlungserinnerung und Lastschrift: Hinweis auf einen noch nicht zugeordneten Zahlungseingang zu einer Rechnung
@@ -864,7 +892,7 @@ Tests: test_berichte.py, test_erstattung.py, test_freigabe.py
 
 Berichte: Monatsbericht für den Landesvorstand (PDF) und Kassenprüfer-Paket (ZIP, Satzung § 19 Abs. 2).
 
-Tests: test_beitraege.py, test_berichte.py, test_erechnung.py, test_kasse.py, test_mitgliederkonto.py, test_rpj.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_zugferd.py
+Tests: test_beitraege.py, test_berichte.py, test_erechnung.py, test_http.py, test_kasse.py, test_mitgliederkonto.py, test_rpj.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_zugferd.py
 
 - `balance(store, account, until=…)` – Saldo Soll − Haben eines Kontos bis einschließlich until (Buchungsdatum).
 - `report_day(month=…, data_start=…, today=…)` – Stichtag des Monatsberichts: Monatsende des Monats JJJJ-MM, im laufenden Monat heute; ohne Monat heute.
@@ -928,7 +956,7 @@ Tests: test_zugferd.py
 
 Schrift für alle PDF-Dateien: Liberation Sans (SIL OFL 1.1, Laufweite wie Helvetica/Arial).
 
-Tests: test_pdfschrift.py, test_zugferd.py
+Tests: test_http.py, test_pdfschrift.py, test_zugferd.py
 
 - `exclusive(fn)` – PDF-Erzeugung nacheinander: reportlab bildet Teilschriften über eine gemeinsame Leseposition der TTF-Datei,
 - `covers(text, font=…)` – True, wenn die Schrift jedes Zeichen des Textes darstellen kann. Ausgenommen sind nur Leerzeichen und geschütztes
@@ -937,7 +965,7 @@ Tests: test_pdfschrift.py, test_zugferd.py
 
 E-Mail-Versand von Rechnungen über SMTP (z. B. Strato) – Nachricht, Verbindung, Versandauftrag.
 
-Tests: test_lastschrift.py, test_mahnung.py, test_rechnungen.py, test_zugferd.py
+Tests: test_lastschrift.py, test_mahnung.py, test_rechnungen.py, test_sicherheit.py, test_zugferd.py
 
 - `texts(cfg, inv, test=…)` – Betreff und Text aus der Vorlage für die Rechnungsart (oder die Zahlungserinnerung, wenn inv['reminder']).
 - `html_body(cfg, inv, body)` – Schlichte HTML-Fassung (Inline-Stile, ohne externe Bilder oder Skripte).
@@ -946,6 +974,7 @@ Tests: test_lastschrift.py, test_mahnung.py, test_rechnungen.py, test_zugferd.py
 - `tls_context()`
 - Klasse `_Tracking` – Merkt sich, ob die Nachricht schon übertragen wurde (DATA begonnen).
   - `_Tracking.data(msg)`
+- Klasse `_Ziel` – Nur öffentliche Adressen auf Mail-Ports: geprüft nach der Namensauflösung, verbunden genau zur geprüften Adresse.
 - Klasse `_SMTP`
 - Klasse `_SMTP_SSL`
 - Klasse `RecipientRefused` – Der Hauptempfänger wurde abgelehnt (eine angenommene Bcc-Kopie zählt nicht als Zustellung).
@@ -974,7 +1003,7 @@ Tests: test_lastschrift.py, test_mahnung.py, test_rechnungen.py, test_zugferd.py
 
 Passwort für den E-Mail-Versand: auf dem Server in einer Datei, sonst nur im Arbeitsspeicher.
 
-Tests: test_mahnung.py, test_rechnungen.py, test_server.py, test_zugferd.py
+Tests: test_mahnung.py, test_rechnungen.py, test_rollen.py, test_server.py, test_sicherheit.py, test_zugferd.py
 
 - Klasse `FileStore` – Ablage auf dem Server: eine JSON-Datei {Konto: Passwort} mit Rechten 0600 im eigenen Ordner.
   - `FileStore.get_password(service, account)`
@@ -984,7 +1013,7 @@ Tests: test_mahnung.py, test_rechnungen.py, test_server.py, test_zugferd.py
 - `save(account, password, remember=…)` – Speichert das Passwort; liefert 'datei' oder 'sitzung'.
 - `load(account)`
 - `where(account)` – 'datei', 'sitzung' oder None – ohne das Passwort preiszugeben.
-- `forget(account)`
+- `forget(account)` – Entfernt das Passwort aus Arbeitsspeicher und Ablage; bleibt es in der Ablage, ValueError statt stillem Weiterverwenden.
 
 ## Verband
 
@@ -1050,7 +1079,7 @@ Tests: test_beitraege.py, test_berichte.py, test_klaerfaelle.py, test_kvabgleich
 
 Abgleich der KV-Budgets mit der Excel-Masterdatei (Blätter „KV <Name> 5100“ … „Schüler Union 5800“).
 
-Tests: test_kvabgleich.py
+Tests: test_kvabgleich.py, test_tabellen.py
 
 - `parse(raw)` – Masterdatei → {Bereich: {'sheet', 'blocks': [...]}}; Hinweise zu nicht lesbaren Blättern.
 - `preview(store, raw, filename, today=…, parsed=…)`
@@ -1062,7 +1091,7 @@ RPJ-Schattenhaushalt: Mittel des Rings Politischer Jugend je Projekt (ab 0.26).
 
 Tabellen: `rpj_links`, `rpj_plan`, `rpj_projects`, `rpj_requests`, `rpj_years`
 
-Tests: test_bereinigung.py, test_rpj.py
+Tests: test_bereinigung.py, test_rpj.py, test_tabellen.py
 
 - `init(db)`
 - `kind_of(account, title)` – RPJ-Art einer Buchungszeile: 'cost', 'fee', 'grant' oder None (kein RPJ-Posten).
@@ -1106,10 +1135,10 @@ Tests: test_austritte.py, test_http.py, test_keycloak_app.py, test_rollen.py, te
 - `verify(password, stored)`
 - `burn_time(password)` – Bei unbekanntem Benutzernamen oder unbrauchbarer Eingabe genauso lange rechnen wie bei einer echten Prüfung.
 - `find_user(db, name)` – Benutzer zu einem Namen (Groß-/Kleinschreibung und Leerzeichen am Rand egal).
-- `check_login(db, name, password)` – Name des Benutzers bei richtigem Passwort, sonst None – in jedem Fall mit einer vollen scrypt-Prüfung.
-- `fingerprint(stored)` – Kurzer Fingerabdruck des gespeicherten Hashes: Sitzungen enden, sobald das Passwort neu gesetzt wird.
-- `set_password(db, name, password, actor=…, create=…)` – Passwort setzen (Benutzer ggf. anlegen); schreibt einen Eintrag ins Änderungsprotokoll ohne das Passwort.
-- Klasse `Throttle` – Sperre nach wiederholten Fehlversuchen je Schlüssel (Gerät, Benutzername) und für alle zusammen.
+- `check_login(db, name, password, fingerabdruck=…)` – Name des Benutzers bei richtigem Passwort, sonst None – in jedem Fall mit einer vollen scrypt-Prüfung.
+- `fingerprint(password, stand)` – Kurzer Fingerabdruck aus Passwort-Hash und Sitzungsstand: Sitzungen enden, sobald das Passwort neu gesetzt wird
+- `set_password(db, name, password, actor=…, create=…, vorher=…)` – Passwort setzen (Benutzer ggf. anlegen); schreibt einen Eintrag ins Änderungsprotokoll ohne das Passwort.
+- Klasse `Throttle` – Sperre nach wiederholten Fehlversuchen je Schlüssel (Gerät, Sitzung) und für alle zusammen.
   - `Throttle.wait(keys=…)` – Sekunden bis zum nächsten erlaubten Versuch für diese Schlüssel (0 = sofort), ohne Vormerkung.
   - `Throttle.gesperrt()` – Gerade gesperrte Schlüssel als (Schlüssel, Versuche, Wartezeit in Sekunden); '*' = alle Geräte zusammen.
   - `Throttle.freigeben(key)` – Fehlversuche eines Schlüssels löschen ('*' = die Obergrenze für alle).
@@ -1123,7 +1152,7 @@ Rollen und Rechte im Serverbetrieb (ab 0.34).
 
 Tabellen: `roles`, `user_roles`
 
-Tests: test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_mitgliedbank.py, test_rollen.py, test_schutz.py, test_sicherheit.py, test_umsatz_ungueltig.py
+Tests: test_auswertung.py, test_core.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_mitgliedbank.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_umsatz_ungueltig.py
 
 - `required(method, path)` – Nötiges Recht für eine Adresse; unbekannte Adressen verlangen „Verwaltung schreiben“.
 - `allowed(rights, need)`
@@ -1135,6 +1164,7 @@ Tests: test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_mitgliedbank.
 - `on_user_created(db, user_id)` – Neue Person über den Verwaltungsbefehl: gibt es noch niemanden für die Verwaltung,
 - `rights_of(db, name)` – Rechte einer Person: je Bereich die höchste Stufe ihrer Rollen; inaktiv, abgelaufen oder unbekannt = keine.
 - `overview(db)` – Personen, Rollen und Bereiche für die Verwaltung – ohne Passwörter.
+- `audit_kurz(action, detail)` – Einzelheiten einer Protokollzeile für Ausgaben der Buchhaltung: bei Personen und Rollen nur Benutzer- bzw. Rollenname.
 - `save_role(db, data, actor)` – Rolle anlegen oder ändern (`id` leer = neu). Liefert die Kennung. Das Protokoll hält Rechte vorher und nachher fest.
 - `delete_role(db, role_id, actor)`
 - `sitzungen_beenden(db, user_id)` – Alle Sitzungen einer Person beenden (auch ohne lokales Passwort): `app.user_fingerprint` enthält `sitzung_stand`.
@@ -1146,7 +1176,7 @@ Sicherheit im Serverbetrieb (ab 0.35): Ereignisse, Notfall- und Wartungsmodus, D
 
 Tabellen: `sicherheit_ereignisse`, `sicherheit_zustand`
 
-Tests: test_keycloak_app.py, test_schutz.py, test_sicherheit.py
+Tests: test_keycloak_app.py, test_rechnungen.py, test_schutz.py, test_server.py, test_sicherheit.py
 
 - `init(db)`
 - `ereignis(db, art, person=…, geraet=…, detail=…)` – Ereignis festhalten (eigene Transaktion). Ältere Einträge als AUFBEWAHREN_TAGE fallen dabei weg.
@@ -1249,6 +1279,7 @@ Tests: test_keycloak_app.py, test_rollen.py, test_schutz.py, test_server.py
 - `safe_member(name)` – Erlaubte Einträge der Sicherungs-ZIP: Daten/finanzen.sqlite3, Daten/Importe/<Datei>, Daten/Belege/<Datei>.
 - `is_fresh(db)` – Leere Datenbank einer Neuinstallation (keine Buchungen, Umsätze, Mitglieder, Rechnungen; kein Passwort)?
 - `check_db(path)`
+- `zugaenge(path)` – Rechte und Anmeldedaten je Person (Rechte, Passwort-Hash, Keycloak, Zwei-Faktor-Pflicht); None = nicht vergleichbar.
 - `cmd_uebernehmen(args)`
 - `main(argv=…)`
 
@@ -1258,12 +1289,12 @@ Tests: test_keycloak_app.py, test_rollen.py, test_schutz.py, test_server.py
 
 Automatische tägliche Sicherung der Datenbank beim Programmstart.
 
-Tests: test_sicherung.py
+Tests: test_http.py, test_sicherung.py
 
 - `last_daily(backup_dir)` – Datum (JJJJ-MM-TT) der jüngsten automatischen Sicherung oder ''.
 - `daily_backup(db_path, backup_dir, keep=…, today=…)` – Legt höchstens eine Sicherung pro Tag an und behält die letzten ``keep`` Stände.
 - `mirror_files(source, target)` – Neue Dateien (z. B. Belege) in die Sicherung kopieren; vorhandene werden nie überschrieben. Liefert die Anzahl.
-- `named_backup(db_path, backup_dir, label)` – Sicherung vor einer größeren Änderung (z. B. Excel-Übernahme). Gibt den Pfad zurück.
+- `named_backup(db_path, backup_dir, label, keep=…)` – Sicherung vor einer größeren Änderung (z. B. Excel-Übernahme). Gibt den Pfad zurück.
 
 ### bereinigung.py
 

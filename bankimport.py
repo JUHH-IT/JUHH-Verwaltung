@@ -6,10 +6,11 @@ Dublettenprüfung und Import erfolgen in ``core.Store``.
 """
 import csv
 import io
+import itertools
 import re
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
-from formate import cents_from_number, iso, money
+from formate import cents_from_number, german_date, iso, money
 
 # Spaltenbezeichnungen (normalisiert) je Feld. Die Reihenfolge legt den Vorrang fest:
 # Gibt es Buchungsdatum und Valuta, gilt das Buchungsdatum.
@@ -64,6 +65,16 @@ def split_combined(text):
     return ' '.join(name)[:80]
 
 
+def booked_day(value):
+    """Buchungstag aus einer Datei (Datum oder Text) als ISO-Datum; mehr als ein Jahr in der Zukunft ist ein Fehler der Zeile."""
+    if isinstance(value, datetime):
+        value = value.date()
+    day = value.isoformat() if isinstance(value, date) else iso(value)
+    if day > (date.today() + timedelta(days=366)).isoformat():   # z. B. 31.12.9999: spätere Datumsrechnungen laufen über
+        raise ValueError(f'Buchungsdatum {german_date(day)} liegt unplausibel weit in der Zukunft – Datei prüfen.')
+    return day
+
+
 def _row(row_no, values, mapping, combined):
     def get(field):
         index = mapping.get(field)
@@ -72,10 +83,7 @@ def _row(row_no, values, mapping, combined):
     item = {'row_no': row_no}
     try:
         raw_date, raw_amount = get('booked'), get('amount')
-        if isinstance(raw_date, datetime):
-            booked = raw_date.date().isoformat()
-        else:
-            booked = iso(raw_date)
+        booked = booked_day(raw_date)
         amount = cents_from_number(raw_amount) if isinstance(raw_amount, (int, float)) else money(raw_amount)
         if not amount:
             raise ValueError('Nullbetrag ist kein Bankumsatz.')
@@ -103,17 +111,18 @@ def parse_csv(raw):
         text = raw.decode('utf-8-sig')
     except UnicodeDecodeError:
         text = raw.decode('cp1252')
-    lines = text.splitlines()
-    for start, line in enumerate(lines[:40]):
+    src = io.StringIO(text, newline=None)          # Zeile für Zeile: nie die ganze Datei als Zeilenliste
+    for start, line in enumerate(itertools.islice(src, 40)):
         for delimiter in (';', '\t', ','):
-            cells = next(csv.reader([line], delimiter=delimiter), [])
+            cells = next(csv.reader([line.rstrip('\n')], delimiter=delimiter), [])
             mapping = map_header(cells)
             if mapping:
                 rows = []
-                reader = csv.reader(io.StringIO('\n'.join(lines[start + 1:])), delimiter=delimiter)
-                for offset, values in enumerate(reader):
+                for offset, values in enumerate(csv.reader(src, delimiter=delimiter)):   # liest nach der Kopfzeile weiter
                     if _is_blank(values):
                         continue
+                    if len(rows) == MAX_ROWS:
+                        raise ValueError('Zu viele Zeilen in einer Datei.')
                     rows.append(_row(start + 2 + offset, values, mapping, 'name' not in mapping))
                 return rows
     raise ValueError('Kopfzeile nicht erkannt. Benötigt werden mindestens Datum (oder Buchungstag/Valuta) und Betrag.')
@@ -121,13 +130,10 @@ def parse_csv(raw):
 
 def parse_xls(raw):
     import xlrd
-    try:
-        book = xlrd.open_workbook(file_contents=raw)
-    except Exception:
-        raise ValueError('Excel-Datei konnte nicht gelesen werden. Bitte den Originalexport der Bank (.xls) verwenden.')
-    for sheet in book.sheets():
+    import tabellen
+    for sheet in tabellen.xls_blaetter(raw, 'Excel-Datei konnte nicht gelesen werden. Bitte den Originalexport der Bank (.xls) verwenden.'):
         header = None
-        for r in range(min(sheet.nrows, MAX_ROWS)):
+        for r in range(sheet.nrows):
             mapping = map_header(sheet.row_values(r))
             if mapping:
                 header = (r, mapping)
@@ -136,20 +142,22 @@ def parse_xls(raw):
             continue
         header_row, mapping = header
         rows = []
-        for r in range(min(sheet.nrows, MAX_ROWS)):
+        for r in range(sheet.nrows):
             if r == header_row:
                 continue
             values = []
-            for c in range(sheet.ncols):
+            for c in range(sheet.row_len(r)):
                 cell = sheet.cell(r, c)
                 if cell.ctype == xlrd.XL_CELL_DATE:
-                    values.append(xlrd.xldate_as_datetime(cell.value, book.datemode))
+                    values.append(xlrd.xldate_as_datetime(cell.value, sheet.book.datemode))
                 elif cell.ctype == xlrd.XL_CELL_NUMBER:
                     values.append(cell.value)
                 else:
                     values.append(str(cell.value).strip())
             if _is_blank(values):
                 continue
+            if len(rows) == MAX_ROWS:   # ablehnen statt Buchungszeilen still abzuschneiden
+                raise ValueError('Zu viele Zeilen in einer Datei.')
             rows.append(_row(r + 1, values, mapping, 'name' not in mapping))
         return rows
     raise ValueError('Kopfzeile nicht gefunden. Erwartet werden Spalten wie „Valuta“, „Verwendungszweck“ und „Betrag“.')
