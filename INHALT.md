@@ -121,7 +121,9 @@ Tests: test_austritte.py, test_doppelte.py, test_http.py, test_karte.py, test_ke
 - `allowed_hosts(port)`
 - `allowed_origins(port)`
 - `wait_text(seconds)`
+- `belegt(e)` – SQLite meldet „database is locked“: eine andere Verbindung hält die Sperre länger als Store.WARTEN_MS (kein Fehler der Anfrage).
 - `user_fingerprint(name)` – Fingerabdruck aus Passwort-Hash und Sitzungsstand (Servermodus): ändert sich das Passwort – auch über verwaltung.py –
+- `anmeldung_festhalten(db, art, person, geraet, detail=…)` – Sicherheitsereignis einer erfolgreichen Anmeldung. Ist die Datenbank belegt, gilt die Anmeldung trotzdem – das Serverprotokoll
 - `log(text)`
 - `log_error(where)` – Unerwarteten Fehler ohne Inhalte protokollieren: Art und Programmstelle, keine Werte (keine Daten im Protokoll).
 - `static_file(path)` – Datei der Oberfläche zu einem URL-Pfad – nur innerhalb von static/, ohne versteckte Dateien.
