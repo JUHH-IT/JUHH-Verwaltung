@@ -67,6 +67,11 @@ CONFIRM={('GET','/api/backup'),('GET','/api/pruefpaket.zip'),('GET','/api/op-lis
          ('POST','/api/schutz-einstellungen'),('POST','/api/schutz-sperren'),('POST','/api/schutz-freigeben'),('POST','/api/schutz-liste-laden'),
          ('POST','/api/schutz-mitschnitt')}   # der Mitschnitt zeigt 15 Minuten Adresse und Pfad aller Personen
 CONFIRM_SECONDS=300
+# Exporte aller Daten: je Person höchstens einer gleichzeitig, insgesamt EXPORTE_MAX – sonst 429 (Handler.export_beginnen)
+EXPORT_WEGE={('GET','/api/backup'),('GET','/api/pruefpaket.zip'),('GET','/api/op-listen.zip'),('POST','/api/mitglieder-liste')}
+EXPORTE=set();EXPORT_LOCK=threading.Lock();EXPORTE_MAX=2
+SENDEN_SEKUNDEN=900    # Gesamtfrist für send_file: wer langsamer liest, belegt Verbindung, Export und temporäre Kopie nicht länger
+FREI_MIN=64*1024**2    # Reserve nach der größten temporären Kopie unter DATA (platz_pruefen): Journal der Datenbank, Protokoll – klein, damit Tests auch in einem kleinen tmpfs laufen
 # im Notfall/Wartung auch ohne „Sicherheit ändern“ – bewusst ohne /api/password: ein übernommenes Konto soll die echte Person nicht aussperren
 SPERRE_FREI_POST=('/api/logout','/api/bestaetigen','/api/notfall-an')
 PUBLIC_PATHS=('/api/login',)   # ohne Sitzung erreichbar
@@ -208,6 +213,13 @@ def keep_original(store,p,run):
             # zurückgerollt; ein Eintrag in imports gehört zu einer früheren, gültigen Übernahme derselben Datei
             if not store.db.execute('SELECT 1 FROM imports WHERE hash=?',(p['preview']['hash'],)).fetchone(): target.unlink(missing_ok=True)
             raise
+
+def platz_pruefen():
+    """Vor einer temporären Kopie unter DATA (Sicherung, Kassenprüfer-Paket): frei sein muss das Doppelte von Datenbank, Belegen und Importen
+    (die Sicherung hält Datenbankkopie und ZIP zugleich) plus FREI_MIN – sonst ValueError, bevor etwas geschrieben wird."""
+    groesse=DB.stat().st_size+sum(f.stat().st_size for d in ('Belege','Importe') if (DATA/d).is_dir() for f in (DATA/d).iterdir() if f.is_file())
+    if shutil.disk_usage(DATA).free<2*groesse+FREI_MIN:
+        raise ValueError('Zu wenig freier Speicherplatz auf dem Server für diesen Export. Bitte die Verwaltung informieren.')
 
 class Frist(io.RawIOBase):
     """Lesen der Anfrage mit fester Frist `bis` (time.monotonic): die Zeitgrenze je Lesevorgang allein ließe eine Verbindung, die
@@ -368,8 +380,13 @@ class Handler(BaseHTTPRequestHandler):
         self.head(status,ctype,len(data),cookie,attachment,inline,frame,encoding)
         if self.command!='HEAD': self.wfile.write(data)
     def send_file(self,fileobj,size,ctype,attachment):
-        """Große Antwort (z. B. Kassenprüfer-Paket) stückweise aus einer Datei senden."""
-        self.head(200,ctype,size,attachment=attachment);shutil.copyfileobj(fileobj,self.wfile,1024*1024)
+        """Große Antwort (z. B. Kassenprüfer-Paket) stückweise aus einer Datei senden – höchstens SENDEN_SEKUNDEN insgesamt: die Zeitgrenze
+        je Schreibvorgang allein ließe einen langsam lesenden Client Verbindung, Export und temporäre Kopie beliebig lange belegen."""
+        self.head(200,ctype,size,attachment=attachment);ende=time.monotonic()+SENDEN_SEKUNDEN
+        while chunk:=fileobj.read(1024*1024):
+            rest=ende-time.monotonic()
+            if rest<=0: raise TimeoutError('Frist zum Senden abgelaufen.')
+            self.connection.settimeout(min(rest,self.timeout));self.wfile.write(chunk)
     def head(self,status,ctype,length,cookie=None,attachment=None,inline=None,frame=False,encoding=None):
         self.send_response(status);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(length))
         if encoding: self.send_header('Content-Encoding',encoding)
@@ -544,6 +561,21 @@ class Handler(BaseHTTPRequestHandler):
         if (method,path) in CONFIRM and time.time()-s.get('confirmed',0)>CONFIRM_SECONDS:
             self.send(428,{'error':'Bitte zur Bestätigung dein Passwort eingeben.','confirm':True});return True
         return False
+    def export_beginnen(self,method,path):
+        """Export aller Daten (EXPORT_WEGE): je Person höchstens einer gleichzeitig, insgesamt EXPORTE_MAX – sonst 429. True = Antwort gesendet.
+        Frei wird der Platz in export_ende (finally von do_GET/do_POST)."""
+        if (method,path) not in EXPORT_WEGE: return False
+        actor=self.session()['actor']
+        with EXPORT_LOCK:
+            voll=actor in EXPORTE or len(EXPORTE)>=EXPORTE_MAX
+            if not voll: EXPORTE.add(actor);self._export=actor
+        if voll: self.send(429,{'error':'Es läuft schon ein Export.'})
+        return voll
+    def export_ende(self):
+        """Platz eines Exports wieder freigeben (siehe export_beginnen)."""
+        actor=getattr(self,'_export',None);self._export=None
+        if actor is not None:
+            with EXPORT_LOCK: EXPORTE.discard(actor)
     def sperre_info(self,store,s):
         """Sperre für /api/status: nur für Angemeldete; Grund und Auslöser nur mit „Sicherheit lesen“."""
         sp=sicherheit.sperre(store.db) if s else None
@@ -631,7 +663,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.session(): return self.send(401,{'error':'Bitte anmelden.'})
                 rights=self.rights(store)
                 if not rollen.allowed(rights,rollen.required('GET',path)): return self.verweigert(store,path)
-                if self.gesperrt(store,rights,'GET',path) or self.braucht_bestaetigung('GET',path): return
+                if self.gesperrt(store,rights,'GET',path) or self.braucht_bestaetigung('GET',path) or self.export_beginnen('GET',path): return
                 if path=='/api/sicherheit':
                     lage=sicherheit.lagebild(store.db,self.sitzungen(),self.sperren(store),sicherung.last_daily(backups_dir()/'Automatisch'),ROOT)
                     bericht=schutz.serverschutz();https=bool(ADDRESSES) and all(a.startswith('https://') for a in ADDRESSES)
@@ -738,6 +770,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200,berichte.monthly_pdf(store,day),'application/pdf',inline=f'Monatsbericht-{day[:7]}.pdf')
                 if path=='/api/pruefpaket.zip':
                     year=int(query['year'][0])
+                    platz_pruefen()
                     with tempfile.TemporaryFile(dir=DATA) as tmp:  # Datei für Datei auf die Platte, nicht alles im Speicher
                         berichte.audit_package(store,year,DATA,tmp)
                         size=tmp.tell();tmp.seek(0)
@@ -849,6 +882,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/backup':
                     sicherheit.ereignis(store.db,'sicherung',self.session()['actor'],self.device())
                     # ZIP über eine temporäre Datei (nicht im Arbeitsspeicher, auch bei vielen Belegen)
+                    platz_pruefen()
                     with tempfile.TemporaryDirectory(dir=DATA) as td, tempfile.TemporaryFile(dir=DATA) as out:
                         target=Path(td)/'finanzen.sqlite3'; dest=sqlite3.connect(target);store.db.backup(dest);dest.close()
                         with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
@@ -866,8 +900,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(400,f'<p style="font:14px Helvetica,Arial,sans-serif;padding:16px;color:#a32020">{html_escape(str(e) if not isinstance(e,IndexError) else "Vorschau nicht gefunden.")}</p>','text/html; charset=utf-8',frame=True)
             self.send(400,{'error':str(e) if not isinstance(e,IndexError) else 'Nicht gefunden.'})
         except Exception:
-            log_error('GET '+path);self.send(500,{'error':'Interner Fehler. Die Aktion wurde nicht abgeschlossen.'})
-        finally: store.db.close()
+            log_error('GET '+path)
+            if getattr(self,'_gezaehlt',False): self.close_connection=True   # Antwort hat schon begonnen (Sendefehler, Frist in send_file): kein zweites send(500)
+            else: self.send(500,{'error':'Interner Fehler. Die Aktion wurde nicht abgeschlossen.'})
+        finally: self.export_ende();store.db.close()
     def do_POST(self):
         if self.abwehr(): return
         if not self.valid_host(): return self.send(403,{'error':'Ungültiger Host.'})
@@ -884,7 +920,7 @@ class Handler(BaseHTTPRequestHandler):
             if s is not None:   # auch Recht, Sperre und Bestätigung vor dem Lesen – abgewiesen bleibt der Inhalt ungelesen, die Verbindung endet
                 rights=self.rights(store)
                 if not rollen.allowed(rights,rollen.required('POST',path)): self.close_connection=True;return self.verweigert(store,path)
-                if self.gesperrt(store,rights,'POST',path) or self.braucht_bestaetigung('POST',path): self.close_connection=True;return
+                if self.gesperrt(store,rights,'POST',path) or self.braucht_bestaetigung('POST',path) or self.export_beginnen('POST',path): self.close_connection=True;return
                 if path in ('/api/mail-send','/api/mail-test') and (sicherheit.sperre(store.db) or {}).get('art')=='notfall':
                     self.close_connection=True;return self.send(503,{'error':'Notfallmodus: Der E-Mail-Versand ist angehalten.'})
             limit=15_000_000 if path in UPLOAD_PATHS else 8_192 if path in PUBLIC_PATHS else 2_000_000
@@ -1289,8 +1325,10 @@ class Handler(BaseHTTPRequestHandler):
         except keycloak.KeycloakFehler as e: self.send(502,{'error':str(e)})   # Meldung ohne Tokens oder Antwortinhalte
         except (ValueError,KeyError,TypeError) as e: self.send(400,{'error':str(e)})
         except Exception:
-            log_error('POST '+path);self.send(500,{'error':'Interner Fehler. Die Aktion konnte nicht abgeschlossen werden.'})
-        finally: store.db.close()
+            log_error('POST '+path)
+            if getattr(self,'_gezaehlt',False): self.close_connection=True   # Antwort hat schon begonnen (Sendefehler): kein zweites send(500)
+            else: self.send(500,{'error':'Interner Fehler. Die Aktion konnte nicht abgeschlossen werden.'})
+        finally: self.export_ende();store.db.close()
 
 def write_private(name,text):
     """Datei im Datenordner anlegen, die nur der Benutzer lesen kann."""
