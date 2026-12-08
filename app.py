@@ -89,20 +89,37 @@ def backups_dir(): return BACKUPS or DATA.parent/'Sicherungen'
 def save_receipt(store,table,rid,number,filename,suffix,raw):
     """Beleg (Eingangsrechnung, Kassenbeleg oder Beleg am Kontoumsatz) in Daten/Belege speichern – nie einen vorhandenen überschreiben.
     Der Dateiname ist immer die vom Programm vergebene Nummer (`E-JJJJ-nnnn`, `<Kürzel der Kasse>-JJJJ-nnnn`, `Umsatz-<Umsatz>-<Beleg>`) mit
-    geprüfter Endung, nie ein Pfad."""
+    geprüfter Endung, nie ein Pfad.
+    Den Namen bekommt erst die vollständige Datei: sie entsteht versteckt (`.teilweise-…`, Spiegel und Sicherungs-ZIP überspringen
+    Punkt-Dateien) und wird nach fsync per os.link unter ihren Namen gestellt. Scheitert etwas, bleibt keine Datei zurück und die Zeile
+    verliert ihren Beleg (ValueError – Aufrufer wie umsatzakte.anheften entfernen ihre Zeile); scheitert auch das, nennt die Zeile eine
+    fehlende Datei („Beleg fehlt“), nie einen halben Beleg."""
     if not re.fullmatch(r'[A-Z]{1,4}-[0-9]{4}-[0-9]{4,}|Umsatz-[0-9]+-[0-9]+',number) or filename!=number+suffix or suffix not in verbindlichkeiten.FILE_TYPES:
         with store.db: store.db.execute(f'UPDATE {table} SET attachment=NULL WHERE id=?',(rid,))
         raise ValueError(f'{number} ist erfasst, der Beleg konnte aber nicht gespeichert werden.')
+    def weg(*pfade):
+        for p in pfade:
+            try:
+                if p: os.unlink(p)
+            except OSError: pass
+    folder=DATA/'Belege';tmp=target=None
     try:
-        folder=DATA/'Belege';folder.mkdir(exist_ok=True)
-        target=folder/filename;n=1
-        while target.exists(): n+=1;target=folder/f'{number}-{n}{suffix}'
-        with open(target,'xb') as f: f.write(raw)
-        if target.name!=filename:
-            with store.db: store.db.execute(f'UPDATE {table} SET attachment=? WHERE id=?',(target.name,rid))
-    except OSError:
-        with store.db: store.db.execute(f'UPDATE {table} SET attachment=NULL WHERE id=?',(rid,))
-        raise ValueError(f'{number} ist erfasst, der Beleg konnte aber nicht gespeichert werden.')
+        folder.mkdir(exist_ok=True)
+        fd,tmp=tempfile.mkstemp(dir=folder,prefix='.teilweise-')
+        with open(fd,'wb') as f: f.write(raw);f.flush();os.fsync(f.fileno())
+        name=filename;n=1
+        while True:
+            try: os.link(tmp,folder/name);target=folder/name;break   # nie überschreiben: belegter Name → nächste Nummer
+            except FileExistsError: n+=1;name=f'{number}-{n}{suffix}'
+        if name!=filename:
+            with store.db: store.db.execute(f'UPDATE {table} SET attachment=? WHERE id=?',(name,rid))
+    except (OSError,sqlite3.Error):
+        weg(tmp,target);tmp=None   # erst Platz freigeben – sonst scheitert das UPDATE an derselben vollen Platte
+        try:
+            with store.db: store.db.execute(f'UPDATE {table} SET attachment=NULL WHERE id=?',(rid,))
+        except sqlite3.Error: log_error('Beleg speichern')
+        raise ValueError(f'{number} ist erfasst, der Beleg konnte aber nicht gespeichert werden.') from None
+    finally: weg(tmp)
 
 def keycloak_mode(): return KEYCLOAK is not None
 
@@ -888,7 +905,7 @@ class Handler(BaseHTTPRequestHandler):
                         with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
                             z.write(target,'Daten/finanzen.sqlite3')
                             for f in (DATA/'Importe').glob('*'): z.write(f,'Daten/Importe/'+f.name)
-                            for f in (DATA/'Belege').glob('*'): z.write(f,'Daten/Belege/'+f.name)
+                            for f in (DATA/'Belege').glob('[!.]*'): z.write(f,'Daten/Belege/'+f.name)   # ohne versteckte (.teilweise-… von save_receipt)
                         size=out.tell();out.seek(0)
                         return self.send_file(out,size,'application/zip','JU-Sicherung-'+time.strftime('%Y-%m-%d')+'.zip')
                 return self.send(404,{'error':'Nicht gefunden.'})

@@ -64,6 +64,8 @@ def mirror_files(source, target):
     target.mkdir(parents=True, exist_ok=True)
     copied = 0
     for f in source.iterdir():
+        if f.name.startswith('.'):   # versteckt, z. B. `.teilweise-…` eines Belegs, der gerade entsteht (app.save_receipt)
+            continue
         if f.is_file() and not (target / f.name).exists():
             shutil.copy2(f, target / f.name)
             copied += 1

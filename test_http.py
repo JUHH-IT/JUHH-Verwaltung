@@ -462,6 +462,51 @@ class HttpTests(unittest.TestCase):
                 self.assertEqual((kopien(),NAME in getattr(app,'EXPORTE',())),([],False))
             finally: s.close()
         self.assertTrue(request('/api/pruefpaket.zip?year=2026').read().startswith(b'PK'))   # dieselbe Person darf wieder
+    def test_teilweise_geschriebener_beleg_bleibt_nie_stehen(self):
+        # Sicherheitsaudit (Welle 13): Platte voll mitten im Beleg und auch das Aufräum-UPDATE scheitert – unter dem Namen der Zeile steht
+        # nie ein halber Beleg, keine .teilweise-Datei bleibt zurück, der Abruf meldet „Beleg nicht gefunden“, das Prüfpaket „Beleg fehlt“;
+        # Spiegel und Sicherungs-ZIP überspringen versteckte Dateien
+        import errno, types, berichte, sicherung, verbindlichkeiten
+        from unittest import mock
+        jar=http.cookiejar.CookieJar();client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        def request(path,data=None,csrf=None):
+            headers={'Origin':self.url,**({'Content-Type':'application/json'} if data is not None else {}),**({'X-CSRF-Token':csrf} if csrf else {})}
+            return client.open(urllib.request.Request(self.url+path,json.dumps(data).encode() if data is not None else None,headers))
+        anmelden(request);belege=app.DATA/'Belege'
+        echt_open=open
+        class Halb:   # schreibt die Hälfte, dann ist die Platte voll
+            def __init__(self,f): self.f=f
+            def __enter__(self): return self
+            def __exit__(self,*a): self.f.close()
+            def write(self,b): self.f.write(b[:len(b)//2]);self.f.flush();raise OSError(errno.ENOSPC,'No space left on device')
+        class Voll:   # auch das Aufräum-UPDATE scheitert an der vollen Platte
+            def __init__(self,db): self.db=db
+            def __enter__(self): return self.db.__enter__()
+            def __exit__(self,*a): return self.db.__exit__(*a)
+            def execute(self,sql,*args):
+                if 'attachment=NULL' in sql: raise sqlite3.OperationalError('database or disk is full')
+                return self.db.execute(sql,*args)
+        store=Store(app.DB)
+        try:
+            bill={'creditor':'Druckerei Halbvoll','ext_number':'RE-VOLL-1','issued':'2025-11-03','due':'','kv':'LV',
+                  'lines':[{'description':'Plakate','amount':'119','account':'4210','title':'H27'}]}
+            bid,number,filename=verbindlichkeiten.create(store,bill,NAME,'.pdf')
+            with mock.patch('app.open',lambda f,mode='r',*a,**k: Halb(echt_open(f,mode,*a,**k)),create=True):
+                with self.assertRaises(ValueError): app.save_receipt(types.SimpleNamespace(db=Voll(store.db)),'bills',bid,number,filename,'.pdf',b'%PDF-1.4\n'+b'A'*200_000)
+            self.assertEqual(store.db.execute('SELECT attachment FROM bills WHERE id=?',(bid,)).fetchone()[0],filename)   # Verweis blieb stehen …
+            self.assertEqual((belege/filename).exists(),False)                                                              # … auf keine Datei
+            self.assertEqual(list(belege.glob('.teilweise-*')),[])
+            with self.assertRaises(urllib.error.HTTPError) as cm: request(f'/api/bill-file?id={bid}')
+            self.assertEqual((cm.exception.code,json.load(cm.exception)['error']),(400,'Beleg nicht gefunden.'))
+            self.assertIn(f'Beleg fehlt: {number} (Druckerei Halbvoll)',berichte.audit_files(store,2025,app.DATA)[1])
+        finally: store.db.close()
+        alt=belege/'.teilweise-erfunden';alt.write_bytes(b'%PDF-1.4 halb')   # z. B. nach einem Absturz mitten im Schreiben
+        try:
+            spiegel=Path(self.tmp.name)/'Spiegel-Test';sicherung.mirror_files(belege,spiegel)
+            self.assertEqual([f.name for f in spiegel.iterdir() if f.name.startswith('.')],[])
+            with zipfile.ZipFile(io.BytesIO(request('/api/backup').read())) as z:
+                self.assertEqual([n for n in z.namelist() if n.startswith('Daten/Belege/.')],[])
+        finally: alt.unlink()
     def test_sicherung_vor_aenderung_nur_wenn_sich_etwas_aendert(self):
         # Sicherungen „Vor Änderungen“ rotieren je Anlass (sicherung.named_backup) – deshalb legen Anfragen, die nichts ändern, keine an:
         # leere oder unpassende Auswahl wird vor der Sicherung abgewiesen (Vorschau bleibt), die Vorschau wird vor der Sicherung
