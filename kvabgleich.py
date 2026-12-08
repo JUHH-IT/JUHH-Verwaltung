@@ -12,6 +12,7 @@ Empfänger zu gefundenen Buchungen – nie Buchungen. Von Hand geänderte Bezeic
 """
 import hashlib
 import re
+from bisect import bisect_left, bisect_right
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -19,6 +20,7 @@ import kvbudget
 from formate import euro, iso
 
 WINDOW = 5
+MAX_CAND = 100_000   # Paare gleicher Betrag ± WINDOW Tage je Blatt – weit über echten KV-Blättern; schützt den gemeinsamen Prozess
 SHEET = re.compile(r'(5[1-8]00)\s*$')
 HEADER = ('Bezeichnung', 'Kategorie', 'Datum', 'Betrag')
 
@@ -132,26 +134,36 @@ def _sheet_blocks(sheet):
     return [b for b in blocks if b['year']]
 
 
-def _days(a, b):
-    return abs((date.fromisoformat(a) - date.fromisoformat(b)).days)
-
-
 def _match(program, master):
     """Paare (Programm, Masterdatei, sicher). Gefunden = gleicher Betrag, Datum gleich oder bis WINDOW Tage, und zwar für beide Seiten
     der jeweils nächste Treffer. Sicher (Bezeichnung wird übernommen) nur, wenn es auf keiner Seite einen gleich guten zweiten Treffer gibt –
-    z. B. zwei Erstattungen über denselben Betrag am selben Tag: gefunden, aber Bezeichnungen und Empfänger bleiben, wie sie sind."""
-    cand = {}
+    z. B. zwei Erstattungen über denselben Betrag am selben Tag: gefunden, aber Bezeichnungen und Empfänger bleiben, wie sie sind.
+    Mehr als MAX_CAND mögliche Paare: ValueError, bevor sie gebildet werden."""
+    by_amount = {}
     for pi, p in enumerate(program):
-        for mi, m in enumerate(master):
-            if p['amount'] == m['amount'] and _days(p['day'], m['day']) <= WINDOW:
-                cand[(pi, mi)] = _days(p['day'], m['day'])
+        by_amount.setdefault(p['amount'], []).append((date.fromisoformat(p['day']).toordinal(), pi))
+    for near in by_amount.values():
+        near.sort()
+    cand, rows, cols = [], {}, {}
+    for mi, m in enumerate(master):
+        day, near = date.fromisoformat(m['day']).toordinal(), by_amount.get(m['amount'], [])
+        lo, hi = bisect_left(near, day - WINDOW, key=lambda x: x[0]), bisect_right(near, day + WINDOW, key=lambda x: x[0])
+        if len(cand) + hi - lo > MAX_CAND:
+            raise ValueError(f'Zu viele Bewegungen mit gleichem Betrag nah beieinander (über {MAX_CAND} mögliche Paare in einem Blatt) – '
+                             'bitte die Masterdatei und das Budgetkonto prüfen.')
+        for pday, pi in near[lo:hi]:
+            d = abs(pday - day)
+            cand.append((d, mi, pi))
+            rows.setdefault(pi, []).append(d)
+            cols.setdefault(mi, []).append(d)
+    for dists in (*rows.values(), *cols.values()):
+        dists.sort()
     pairs, used_p, used_m = [], set(), set()
-    for (pi, mi), d in sorted(cand.items(), key=lambda x: (x[1], x[0][1], x[0][0])):
+    for d, mi, pi in sorted(cand):
         if pi in used_p or mi in used_m:
             continue
-        rivals_p = [x for (q, n), x in cand.items() if n == mi and q != pi and x <= d]   # andere Buchung, mindestens so nah
-        rivals_m = [x for (q, n), x in cand.items() if q == pi and n != mi and x <= d]   # andere Masterzeile, mindestens so nah
-        pairs.append((pi, mi, not rivals_p and not rivals_m))
+        # sicher: in Zeile und Spalte ist nur das Paar selbst so nah (keine andere Buchung bzw. Masterzeile mit Abstand ≤ d)
+        pairs.append((pi, mi, bisect_right(cols[mi], d) == 1 and bisect_right(rows[pi], d) == 1))
         used_p.add(pi)
         used_m.add(mi)
     return pairs, [p for i, p in enumerate(program) if i not in used_p], [m for i, m in enumerate(master) if i not in used_m]
@@ -268,25 +280,30 @@ def preview(store, raw, filename, today=None, parsed=None):
 
 
 def execute(store, raw, actor):
-    """Jahreswerte und Bezeichnungen übernehmen – neu berechnet aus derselben Datei, alles in einer Transaktion (alles oder nichts)."""
+    """Jahreswerte und Bezeichnungen übernehmen – neu berechnet aus derselben Datei, alles in einer Transaktion (alles oder nichts).
+    Die Zuordnung (_match) läuft vor der Transaktion; darin wird nur geprüft, dass das Budgetkonto dieselben Bewegungen hat, sonst Abbruch."""
     parsed = parse(raw)
     first = int(kvbudget.start(store)[:4])
     counts = {'jahreswerte': 0, 'bezeichnungen': 0}
+    stand = lambda program: [(p['journal'], p['day'], p['amount']) for p in program]   # noqa: E731  wovon _match abhängt
+    ctx, gesehen = kvbudget._context(store), {}
+    for code, _ in kvbudget.areas():
+        sheet = parsed[0].get(code)
+        if sheet:
+            program, master_rows = kvbudget.events(store, code, ctx=ctx), _rows_from(sheet['blocks'], first)
+            gesehen[code] = (sheet, master_rows, stand(program), _match(program, master_rows)[0])
     with store.db:
-        store.db.execute('BEGIN IMMEDIATE')
+        store.db.execute('BEGIN IMMEDIATE')                 # ab hier gilt der Stand, gegen den geprüft und geschrieben wird
         ctx = kvbudget._context(store)
-        for code, _ in kvbudget.areas():
-            sheet = parsed[0].get(code)
-            if not sheet:
-                continue
+        for code, (sheet, master_rows, vorher, pairs) in gesehen.items():
             values, _, _ = _values_from(store, code, sheet['blocks'], first)
             for year, v in sorted(values.items()):
                 fields = {k: x for k, x in v.items() if x is not None}
                 if fields and kvbudget.set_values(store, year, code, fields, actor, cents=True, source='Masterdatei', in_transaction=True):
                     counts['jahreswerte'] += 1
-            master_rows = _rows_from(sheet['blocks'], first)
             program = kvbudget.events(store, code, ctx=ctx)
-            pairs, _, _ = _match(program, master_rows)
+            if stand(program) != vorher:
+                raise ValueError('Das Budgetkonto wurde eben geändert – bitte den Abgleich mit der Masterdatei neu laden.')
             for pi, mi, sure in pairs:
                 p, m = program[pi], master_rows[mi]
                 if sure and _differs(ctx['labels'].get(p['journal']), p, m):

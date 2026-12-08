@@ -23,6 +23,7 @@ eindeutig gefunden wird, wird nicht angelegt (Status „fehlt“) und bleibt fü
 import hashlib
 import json
 import re
+from bisect import bisect_left, bisect_right
 from datetime import date, datetime, timedelta
 
 from bankimport import booked_day, split_combined
@@ -43,6 +44,8 @@ SOURCE_NOTE = 'Excel-Übernahme'
 WINDOW_DAYS = 5              # Buchungs- und Wertstellungsdatum weichen zwischen Excel und Kontoauszug ab
 STATUSES = ('neu', 'zuordnen', 'parken', 'offen', 'vorhanden', 'fehlt', 'fehler')
 MAX_ROWS = 50_000            # Umsätze aller Blätter zusammen (Masterdatei über viele Jahre)
+MAX_JE_ZEILE = 20            # mehr starke Kandidaten für eine Excel-Zeile: mehrdeutig, ohne Paare zu speichern
+MAX_PAARE = 500_000          # Paare gleicher Betrag im Datumsfenster je Vorschau, darüber Ablehnung (schützt den gemeinsamen Prozess)
 
 
 def _norm(value):
@@ -231,6 +234,22 @@ def _plan_key(item):
     return (item['plan'], item.get('code'), item.get('account'), item.get('kv'), item.get('title'), item['year_sheet'], item['amount'])
 
 
+def _nach_betrag(banks):
+    """Bankumsätze je Betrag, nach Tag sortiert: {Betrag: [(Tagesnummer, Bankzeile)]} – für die Suche mit `_im_fenster`."""
+    index = {}
+    for bank in banks:
+        index.setdefault(bank['amount'], []).append((date.fromisoformat(bank['booked']).toordinal(), bank))
+    for near in index.values():
+        near.sort(key=lambda x: x[0])
+    return index
+
+
+def _im_fenster(index, amount, day, days):
+    """Bankumsätze aus `_nach_betrag` mit diesem Betrag, höchstens `days` Tage um `day` (Tagesnummer)."""
+    near = index.get(amount, [])
+    return near[bisect_left(near, day - days, key=lambda x: x[0]):bisect_right(near, day + days, key=lambda x: x[0])]
+
+
 def match_loose(items, banks, days=WINDOW_DAYS):
     """Excel-Zeilen ohne Fingerabdruck-Treffer den freien Bankumsätzen zuordnen.
 
@@ -238,34 +257,42 @@ def match_loose(items, banks, days=WINDOW_DAYS):
     (`strong`). Rangfolge: Wortähnlichkeit, dann Datumsnähe. Zugeordnet wird in einem Durchgang nur, was gegenseitig
     strikt am besten passt – kein Ausschlussverfahren. Gleichwertige Mehrdeutigkeit (gleiche Excel-Kontierung,
     dieselben Kandidaten, gleich viele) wird der Reihe nach verteilt: Die Buchungen sind identisch.
+    Hat eine Zeile mehr als MAX_JE_ZEILE Kandidaten, ist sie mehrdeutig ('tie') und ihre Kandidaten bekommt auch keine
+    andere Zeile; mehr als MAX_PAARE Paare gleicher Betrag im Datumsfenster: ValueError.
     Liefert ({id(item): bankzeile}, {id(item): 'tie'|'lost'} für nicht zugeordnete Zeilen mit Kandidaten,
     {id(item) gleichwertig verteilter Zeilen}).
     """
-    by_amount = {}
-    for bank in banks:
-        by_amount.setdefault(bank['amount'], []).append(
-            (bank, date.fromisoformat(bank['booked']), words(f'{bank["name"] or ""} {bank["reference"] or ""}')))
-    scored = []
+    index = _nach_betrag(banks)
+    theirs = {bank['id']: words(f'{bank["name"] or ""} {bank["reference"] or ""}') for bank in banks}
+    per_item, per_bank, found, unclear, blocked, examined = {}, {}, {}, {}, set(), 0
     for item in items:
-        day, mine = date.fromisoformat(item['booked']), words(f'{item["name"]} {item["reference"]}')
-        for bank, bank_day, theirs in by_amount.get(item['amount'], ()):
-            gap = abs((bank_day - day).days)
-            common = mine & theirs
-            if gap > days or not strong(common):
-                continue
-            scored.append(((round(len(common) / len(mine | theirs), 9), -gap), id(item), bank))
+        day, mine = date.fromisoformat(item['booked']).toordinal(), words(f'{item["name"]} {item["reference"]}')
+        near = _im_fenster(index, item['amount'], day, days)
+        examined += len(near)
+        if examined > MAX_PAARE:
+            raise ValueError(f'Zu viele Umsätze mit gleichem Betrag nah beieinander (über {MAX_PAARE} mögliche Paare mit dem Kontoauszug) – '
+                             'bitte die Excel-Datei aufteilen.')
+        entries = []
+        for bank_day, bank in near:
+            common = mine & theirs[bank['id']]
+            if strong(common):
+                entries.append(((round(len(common) / len(mine | theirs[bank['id']]), 9), -abs(bank_day - day)), id(item), bank))
+                if len(entries) > MAX_JE_ZEILE:
+                    break
+        if len(entries) > MAX_JE_ZEILE:   # mehrdeutig; ihre Umsätze sind für andere Zeilen nicht eindeutig
+            unclear[id(item)] = 'tie'
+            blocked.update(bank['id'] for _, bank in near if strong(mine & theirs[bank['id']]))
+            continue
+        for entry in entries:
+            per_item.setdefault(entry[1], []).append(entry)
+            per_bank.setdefault(entry[2]['id'], []).append(entry)
 
     def strict_best(entries):
         entries = sorted(entries, key=lambda e: e[0], reverse=True)
         return entries[0] if len(entries) == 1 or entries[0][0] != entries[1][0] else None
-    per_item, per_bank = {}, {}
-    for entry in scored:
-        per_item.setdefault(entry[1], []).append(entry)
-        per_bank.setdefault(entry[2]['id'], []).append(entry)
-    found, unclear = {}, {}
     for key, entries in per_item.items():
         best = strict_best(entries)
-        if best is None:
+        if best is None or best[2]['id'] in blocked:
             unclear[key] = 'tie'                       # mehrere gleich gute Umsätze
             continue
         other = strict_best(per_bank[best[2]['id']])
@@ -282,7 +309,7 @@ def match_loose(items, banks, days=WINDOW_DAYS):
             return None
         best = max(e[0] for e in entries)
         return frozenset(pick(e) for e in entries if e[0] == best)
-    item_top = {key: tops([e for e in per_item[key] if e[2]['id'] not in taken], lambda e: e[2]['id']) for key in unclear}
+    item_top = {key: tops([e for e in per_item.get(key, ()) if e[2]['id'] not in taken], lambda e: e[2]['id']) for key in unclear}
     bank_top = {bid: tops([e for e in entries if e[1] in unclear], lambda e: e[1])
                 for bid, entries in per_bank.items() if bid not in taken}
     groups = {}
@@ -291,7 +318,7 @@ def match_loose(items, banks, days=WINDOW_DAYS):
             groups.setdefault((_plan_key(lookup[key]), ids), []).append(key)
     equal = set()
     for (_, ids), keys in groups.items():
-        if len(keys) != len(ids) or any(bank_top.get(bid) != frozenset(keys) for bid in ids):
+        if len(keys) != len(ids) or ids & blocked or any(bank_top.get(bid) != frozenset(keys) for bid in ids):
             continue
         banks_by_id = {e[2]['id']: e[2] for e in per_item[keys[0]]}
         ordered_items = sorted(keys, key=lambda k: (lookup[k]['booked'], lookup[k]['sheet'], lookup[k]['row_no']))
@@ -367,7 +394,7 @@ def preview(store, raw, filename):
             pending.append(item)                       # unscharf gegen alle freien Umsätze (Auszug und frühere Übernahmen)
     free = [b for b in banks if b['id'] not in used]
     found, unclear, equal = match_loose(pending, free)
-    taken = {b['id'] for b in found.values()}
+    taken, index = {b['id'] for b in found.values()}, _nach_betrag(free)
     for item in pending:
         match = found.get(id(item))
         if match:
@@ -378,8 +405,8 @@ def preview(store, raw, filename):
             if id(item) in equal:
                 item['equal'] = True
             continue
-        nearby = [b for b in free if b['id'] not in taken and b['amount'] == item['amount']
-                  and abs((date.fromisoformat(b['booked']) - date.fromisoformat(item['booked'])).days) <= WINDOW_DAYS]
+        nearby = [b for _, b in _im_fenster(index, item['amount'], date.fromisoformat(item['booked']).toordinal(), WINDOW_DAYS)
+                  if b['id'] not in taken]
         if unclear.get(id(item)) == 'tie':
             item['status'] = 'fehlt'
             _note(item, 'Mehrere passende Umsätze im Kontoauszug – nicht zugeordnet, wird nicht angelegt.')
@@ -391,7 +418,8 @@ def preview(store, raw, filename):
             _note(item, 'Im Kontoauszug nicht gefunden – wird nicht angelegt. Prüfen, ob der Umsatz im Kontoauszug fehlt.')
         elif nearby:
             item['status'] = 'fehlt'                   # am Rand eines Auszugs bzw. neben früheren Übernahmen: lieber prüfen
-            _note(item, f'Möglicherweise schon vorhanden (gleicher Betrag am {_de(nearby[0]["booked"])}) – wird nicht angelegt.')
+            first = min(nearby, key=lambda b: b['id'])   # wie bisher der zuerst erfasste
+            _note(item, f'Möglicherweise schon vorhanden (gleicher Betrag am {_de(first["booked"])}) – wird nicht angelegt.')
         else:
             _decide(store, item, None)
     summary = {}
