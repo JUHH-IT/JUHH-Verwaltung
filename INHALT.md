@@ -823,8 +823,9 @@ Tests: test_berichte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py
 - `on_bank_reversed(store, bank_id)` – Zahlung storniert: betroffene Eingangsrechnungen sperren (nicht automatisch erneut überweisen).
 - `write_off(store, bill_id, reason, actor)` – Restbetrag ausbuchen (z. B. Skonto, Kürzung): mindert den Aufwand, Verbindlichkeit wird ausgeglichen.
 - `book_part(store, bank_id, part_bill_id, amount)` – Teil einer Bankzuordnung: Abbuchung bezahlt Eingangsrechnung. amount in Cent (negativ). Liefert Buchungszeile.
-- `bill_candidates(store, bank)` – Offene Eingangsrechnungen, deren offener Betrag genau zur Abbuchung passt – mit Begründung, beste zuerst.
-- `unique_bill(store, bank)` – Genau eine stark passende Eingangsrechnung für diese Abbuchung, sonst None.
+- `open_bills_by_amount(store)` – Offene Eingangsrechnungen nach offenem Betrag (Cent) – einmal laden, wenn viele Umsätze nacheinander geprüft werden.
+- `bill_candidates(store, bank, open_bills=…)` – Offene Eingangsrechnungen, deren offener Betrag genau zur Abbuchung passt – mit Begründung, beste zuerst.
+- `unique_bill(store, bank, open_bills=…)` – Genau eine stark passende Eingangsrechnung für diese Abbuchung, sonst None.
 - `invoice_candidates(store, bank)` – Offene Ausgangsrechnungen, deren Nummer im Verwendungszweck steht und deren offener Betrag genau passt.
 - `invoices_in_bank(store)` – Ausgangsrechnungen, deren Nummer in einem noch nicht zugeordneten Zahlungseingang steht (Nummer → Datum).
 - `incoming_hint(store)` – Zahlungserinnerung und Lastschrift: Hinweis auf einen noch nicht zugeordneten Zahlungseingang zu einer Rechnung
