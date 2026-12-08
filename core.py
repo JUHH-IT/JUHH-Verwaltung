@@ -2,6 +2,7 @@
 import sqlite3, json, hashlib
 from datetime import date, datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
+from functools import cache
 
 KVS = [("LV", "Landesverband"), ("5100", "Altona / Elbvororte"), ("5200", "Bergedorf"), ("5300", "Eimsbüttel"), ("5400", "Harburg"), ("5500", "Mitte"), ("5600", "Nord"), ("5700", "Wandsbek"), ("5800", "Schüler Union")]
 ACCOUNTS = [("1420","Bank","asset"),("1500","Forderungen","asset"),("8100","Mitgliedsbeiträge","income"),("8500","Veranstaltungseinnahmen","income"),("8590","Sonstige Veranstaltungseinnahmen","income"),("4210","Büromaterial","expense"),("4220","Porto","expense"),("4225","Kosten des Geldverkehrs","expense"),("4232","EDV-Kosten","expense"),("4350","Aus- und Weiterbildung","expense"),("4360","Innerparteiliche Gremien","expense"),("4430","Werbematerialien","expense"),("4450","Parteitage und vergleichbare Veranstaltungen","expense")]
@@ -26,6 +27,8 @@ def ensure_rows(db,table,rows):
         db.executemany(f'INSERT OR IGNORE INTO {table} VALUES({",".join("?"*len(missing[0]))})',missing);db.commit()
 
 MAX_LINE_TEXT=300   # Zeichen je Rechnungsposition (längere Texte sprengen die PDF-Tabelle)
+MAX_LINES=50   # Positionen je Rechnung (die Oberfläche fügt sie einzeln hinzu)
+MAX_SERIES_ROWS=10_000   # Rechnungen × Positionen je Serie (eine Schreibtransaktion): gemessen rund 0,2 s Sperre, deutlich unter busy_timeout
 
 def zeilen(text):
     """Leerraum je Zeile zusammenfassen, leere Zeilen entfallen (wie bei Mitgliedern, mitglieder._clean) – ein Tabulator oder
@@ -33,11 +36,12 @@ def zeilen(text):
     return '\n'.join(z for z in (' '.join(l.split()) for l in str(text or '').splitlines()) if z)
 
 class Store:
+    WARTEN_MS=5000   # busy_timeout: so lange wartet eine Verbindung auf die Sperre einer anderen (auch app.user_fingerprint)
     def __init__(self,path):
         self.db=sqlite3.connect(path)
         self.db.row_factory=sqlite3.Row
         self.db.execute('PRAGMA foreign_keys=ON')
-        self.db.execute('PRAGMA busy_timeout=5000')
+        self.db.execute(f'PRAGMA busy_timeout={self.WARTEN_MS}')
         self.db.executescript('''
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,password TEXT NOT NULL);
@@ -380,8 +384,9 @@ class Store:
     def _series(self,data,cfg):
         """Prüft eine (Serien-)Rechnung: gleiche Positionen für einen oder mehrere Empfänger."""
         allowed={a['code'] for a in self.invoice_accounts()}
-        lines=[]
-        for l in data.get('lines') or []:
+        lines=[];items=data.get('lines') or []
+        if len(items)>MAX_LINES: raise ValueError(f'Höchstens {MAX_LINES} Positionen je Rechnung.')
+        for l in items:
             amount=money(l.get('amount',''))
             text=zeilen(l.get('description'))
             if amount<=0 or not text: raise ValueError('Positionen benötigen einen positiven Betrag und eine Beschreibung.')
@@ -407,6 +412,8 @@ class Store:
             recipients.append({'member':None,'name':name,'address':address,'email':email_address(r.get('email'))})
         if not recipients: raise ValueError('Bitte mindestens einen Empfänger wählen.')
         if len(recipients)>2000: raise ValueError('Höchstens 2000 Rechnungen auf einmal.')
+        if len(recipients)*len(lines)>MAX_SERIES_ROWS:   # alles in einer Schreibtransaktion: andere warten so lange
+            raise ValueError(f'Höchstens {MAX_SERIES_ROWS} Positionen auf einmal (Rechnungen × Positionen) – bitte die Serie aufteilen.')
         return lines,due,recipients
 
     def series_preview(self,data):
@@ -467,16 +474,28 @@ class Store:
     def preview_bank(self,raw,filename):
         h=hashlib.sha256(raw).hexdigest()
         if self.db.execute('SELECT 1 FROM imports WHERE hash=?',(h,)).fetchone(): raise ValueError('Diese Datei wurde bereits importiert.')
-        out=[]; local=set(); local_refs=set(); start=self.data_start(); before=0
+        out=[]; local_refs=set(); start=self.data_start(); before=0
         # ab 0.55 (ein Umsatz war nach dem Import doppelt): dieselbe Zahlung aus einem zweiten Abruf weicht oft nur in Leerzeichen, Schreibweise oder
         # um einen Tag ab – der exakte Fingerabdruck erkennt das nicht. Ähnlich = gleicher Betrag, höchstens 3 Tage auseinander und gleicher
         # Verwendungszweck (ohne Leer- und Satzzeichen, mindestens 8 Zeichen), oder gleicher Tag und gleicher Name. Abgewählt, nicht gesperrt.
         kern=lambda t: __import__('re').sub(r'[^0-9a-zäöüß]','',str(t or '').casefold())
-        tage=lambda a,b: abs((date.fromisoformat(a)-date.fromisoformat(b)).days)
-        def aehnlich(booked,amount,name,ref,andere):
-            return any(tage(booked,b)<=3 and ((len(kern(ref))>=8 and kern(ref)==kern(r)) or (b==booked and kern(name) and kern(name)==kern(n))) for b,n,r in andere)
-        # zwei Zeilen mit je eigener, verschiedener Bankreferenz sind laut Bank zwei Umsätze – dann keine Ähnlichkeitswarnung
-        gesehen=[]   # Zeilen dieser Datei: (Tag, Betrag, Name, Zweck, Bankreferenz)
+        # Jede Zeile schlägt in Mengen nach, statt die Bank je Zeile zu durchsuchen oder mit jeder früheren Zeile zu vergleichen (viele gleiche
+        # Beträge in einer großen Datei liefen sonst quadratisch, Audit 0.61). Bank und schon gelesene Zeilen dieser Datei zählen gleich.
+        def tag(booked):
+            try: return date.fromisoformat(booked).toordinal()
+            except (TypeError,ValueError): return None   # kein Datum: war auch per julianday nie ähnlich
+        local=set(); per_zweck=set(); per_name=set()   # Fingerabdrücke / (Betrag, Zweck, Tag, mit Bankreferenz) / (Betrag, Tag, Name, mit Bankreferenz)
+        def merken(booked,amount,name,ref,bid,fp):
+            local.add(fp)
+            if (t:=tag(booked)) is None: return
+            if len(kr:=kern(ref))>=8: per_zweck.add((amount,kr,t,bool(bid)))
+            if kn:=kern(name): per_name.add((amount,booked,kn,bool(bid)))
+        def aehnlich(booked,amount,name,ref,bid):
+            arten=(False,) if bid else (False,True)   # zwei Zeilen mit je eigener, verschiedener Bankreferenz sind laut Bank zwei Umsätze
+            kr,kn,t=kern(ref),kern(name),tag(booked)
+            return (len(kr)>=8 and any((amount,kr,t+d,x) in per_zweck for d in range(-3,4) for x in arten)) or (bool(kn) and any((amount,booked,kn,x) in per_name for x in arten))
+        for b in self.db.execute("SELECT booked,amount,name,reference,bank_ref,fingerprint FROM bank WHERE ledger='bank'"): merken(*b)
+        excel={(b['amount'],t) for b in self.db.execute("SELECT booked,amount FROM bank WHERE import_hash IS NULL AND source LIKE '% · Umsatz %'") if (t:=tag(b['booked'])) is not None}
         for parsed in parse_statement(raw,filename):
             item={'row_no':parsed['row_no'],'selected':True,'warning':'','error':None}
             if parsed.get('error'):
@@ -486,15 +505,14 @@ class Store:
                 before+=1; continue   # vor dem Datenbeginn: gar nicht erst anzeigen oder übernehmen
             fp=hashlib.sha256(json.dumps([booked,amount,name,ref],ensure_ascii=False).encode()).hexdigest()
             duplicate=bool(bid and (bid in local_refs or self.db.execute("SELECT 1 FROM bank WHERE bank_ref=? AND ledger='bank'",(bid,)).fetchone()))
-            matches=self.db.execute("SELECT COUNT(*) FROM bank WHERE fingerprint=? AND ledger='bank'",(fp,)).fetchone()[0]
             if duplicate: item.update(selected=False,warning='Bankreferenz bereits vorhanden',duplicate=True)
-            elif matches or fp in local: item.update(selected=False,warning='Ähnlicher Umsatz vorhanden – echte zweite Zahlung ausdrücklich auswählen')
-            elif aehnlich(booked,amount,name,ref,[(b['booked'],b['name'],b['reference']) for b in self.db.execute("SELECT booked,name,reference,bank_ref FROM bank WHERE ledger='bank' AND amount=? AND ABS(julianday(booked)-julianday(?))<=3",(amount,booked)) if not (bid and b['bank_ref'])]+[(b,n,r) for b,a,n,r,x in gesehen if a==amount and not (bid and x)]):
+            elif fp in local: item.update(selected=False,warning='Ähnlicher Umsatz vorhanden – echte zweite Zahlung ausdrücklich auswählen')
+            elif aehnlich(booked,amount,name,ref,bid):
                 item.update(selected=False,warning='Sehr ähnlicher Umsatz vorhanden (gleicher Betrag, gleicher Name oder Zweck, höchstens 3 Tage auseinander) – nur auswählen, wenn es wirklich eine zweite Zahlung ist')
-            elif self.db.execute("SELECT 1 FROM bank WHERE import_hash IS NULL AND source LIKE '% · Umsatz %' AND amount=? AND ABS(julianday(booked)-julianday(?))<=5",(amount,booked)).fetchone():
+            elif any((amount,tag(booked)+d) in excel for d in range(-5,6)):
                 item.update(selected=False,warning='Möglicherweise schon aus der Excel-Übernahme vorhanden – nur auswählen, wenn es ein weiterer Umsatz ist')
             item.update(booked=booked,amount=amount,name=name,reference=ref,bank_ref=bid,fingerprint=fp)
-            local.add(fp); gesehen.append((booked,amount,name,ref,bid))
+            merken(booked,amount,name,ref,bid,fp)
             if bid: local_refs.add(bid)
             out.append(item)
         return {'hash':h,'filename':filename,'rows':out,'before_start':before,'data_start':start}
@@ -657,14 +675,32 @@ class Store:
         import kvbudget
         return kvbudget.year_overview(self,year)
 
+    # leere Form je Abschnitt der Gesamtdaten, falls er scheitert (sonst eine leere Liste); test_core prüft sie gegen rollen.blank
+    SNAPSHOT_LEER={'wahl':{'ab':0,'beitrag':'','beitritt':'','vorschlag':{'beitrag':'','beitritt':''},'letzter':''},
+                   'rpj':{'projects':[],'requests':[],'open':0,'open_year':0,'years':[]},
+                   'cash':{'kassen':[],'open':0,'next_account':'','transit':{'saldo':0,'bank':[]}},
+                   'dues_book':{'year':0,'soll':0,'paid':0,'arrears':0,'arrears_count':0,'credit':0,'issues':0,'issues_all':0,'reconciliation':{'year':0,'total':0,'assigned':0,'external':0,'open':0,'open_count':0,'in_case':0,'case_count':0,'invoice_paid':0}},
+                   'bank_stand':{'am':'','bis':''},'cases':{'active':0,'offen':0,'rueckfrage':0,'unassigned':0,'sum':0,'solved_30':0,'by_result':{}},
+                   'kenntnis':{'an':False,'offen':[],'punkte':0},'next_numbers':{'dues':'','normal':''},'erechnung':{'an':False,'dues':[],'normal':[]},
+                   'settings':{},'data_start':None,'dues_open':0,'dues_open_all':0,'sepa_ready':0,'sepa_check':0,'cash_overdue':0,'reminders_ready':0}
+
     def snapshot(self,year):
-        inv=self.invoices()
-        import kontenrahmen, beitraege, mitgliederkonto
-        book=mitgliederkonto.overview(self,year)   # Beitragskonten: Soll und gezahlt im Jahr, Saldo heute
-        private=__import__('mitglieder').PRIVATE   # Kontakt- und Personenangaben erst beim Öffnen eines Mitglieds (/api/member-account)
-        import wahlrecht
-        wahl=wahlrecht.laufend(self,book)   # Status je Mitglied (ab 0.37); leer vor „Wahlberechtigung auswerten ab“
-        alle_mandate=__import__('lastschrift').mandates(self)
-        mandat=__import__('lastschrift').mandat_gueltig(self,rows=alle_mandate)   # ab 0.53: Liste „IBAN ohne Mandat“ – nur Ja/Nein, keine Bankdaten in der Gesamtliste
-        return {'wahl':wahlrecht.stichtage(self.config()),'rpj':__import__('rpj').summary(self,year),'cash':__import__('kasse').summary(self),'dues_book':mitgliederkonto.summary(self,year,rows=book),'members':[{**{k:v for k,v in m.items() if k not in private},'paid':book[m['id']]['paid'],'dues_soll':book[m['id']]['soll'],'dues_basis':book[m['id']]['basis'],'balance':book[m['id']]['balance'],'dues_issues':book[m['id']]['issues'],'dues_state':mitgliederkonto.jahr_stand(book[m['id']]),'dues_open_years':book[m['id']]['arrear_years'],'wahl':wahl.get(m['id']),'hat_iban':bool(m['iban']),'sepa_mandat':m['id'] in mandat,'iban_abweichend':bool(m['iban']) and m['id'] in mandat and mandat[m['id']]!=m['iban']} for m in self.rows("SELECT * FROM members ORDER BY COALESCE(NULLIF(last_name,''),name) COLLATE NOCASE,first_name COLLATE NOCASE")],'invoices':inv,'bank':self.bank_rows(),'bank_stand':__import__('umsatzakte').stand(self),'kv':__import__('gliederung').kvs(self),'ovs':__import__('gliederung').ovs(self),'accounts':kontenrahmen.catalog(self),'dues_open':len(beitraege.entries(self,year,only_open=True)),'dues_open_all':len(beitraege.entries(self,only_open=True)),'cases':__import__('klaerfaelle').counts(self),'kenntnis':__import__('kenntnis').kurz(self.db),'kenntnis_felder':__import__('kenntnis').felder(),'invoice_accounts':self.invoice_accounts(),'bills':__import__('verbindlichkeiten').bills(self),'reviews_due':__import__('freigabe').due(self),'mandates':[{**m,'iban':__import__('lastschrift').masked(m['iban'])} for m in alle_mandate],'sepa_ready':sum(1 for c in __import__('lastschrift').collectable(self) if not c['reason'] and c['soon']),'sepa_check':sum(1 for b in __import__('lastschrift').batches(self) if b['issues']),'kv_closing_due':__import__('kvbudget').closing_due(self),'kv_transfers':__import__('kvbudget').transfers(self,year),'data_start':self.data_start(),'cash_overdue':sum(1 for c in __import__('kvbudget').cash_list(self) if c['overdue']),'reminders_ready':sum(1 for r in __import__('versand').reminders(self) if not r['reason']),'settings':self.config(),'next_numbers':{'dues':self.next_numbers('dues',1)[0],'normal':self.next_numbers('normal',1)[0]},'erechnung':__import__('zugferd').stand(self.config()),'budgets':self.budget_view(year),'audit':self.rows('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),'year':year,'journal':self.rows('SELECT j.id,j.day,COALESCE(j.year,CAST(substr(j.day,1,4) AS INTEGER)) year,j.source,j.description,e.account,e.kv,e.debit,e.credit,e.title FROM journals j JOIN entries e ON e.journal_id=j.id ORDER BY j.id DESC'),'unallocated_dues':self.rows("SELECT i.number,b.booked,p.amount FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN bank b ON b.id=p.bank_id WHERE i.kind='dues' AND b.state='booked' AND substr(b.booked,1,4)!=CAST(i.year AS TEXT)")
-            +[{'number':f"Zahlung auf 8100 (Mitglied {r['number']}, Beitragsjahr {r['year']})",'booked':r['booked'],'amount':r['amount']} for r in beitraege.year_mismatch(self)]}
+        """Gesamtdaten (/api/data); ein Abschnitt, der scheitert, kommt leer (SNAPSHOT_LEER) und steht mit Namen in `fehler`."""
+        import kontenrahmen, beitraege, mitgliederkonto, wahlrecht
+        konten=cache(lambda: mitgliederkonto.overview(self,year))   # Beitragskonten: Soll und gezahlt im Jahr, Saldo heute
+        mandate=cache(lambda: __import__('lastschrift').mandates(self))
+        def mitglieder_liste():
+            book=konten()
+            private=__import__('mitglieder').PRIVATE   # Kontakt- und Personenangaben erst beim Öffnen eines Mitglieds (/api/member-account)
+            wahl=wahlrecht.laufend(self,book)   # Status je Mitglied (ab 0.37); leer vor „Wahlberechtigung auswerten ab“
+            mandat=__import__('lastschrift').mandat_gueltig(self,rows=mandate())   # ab 0.53: Liste „IBAN ohne Mandat“ – nur Ja/Nein, keine Bankdaten in der Gesamtliste
+            return [{**{k:v for k,v in m.items() if k not in private},'paid':book[m['id']]['paid'],'dues_soll':book[m['id']]['soll'],'dues_basis':book[m['id']]['basis'],'balance':book[m['id']]['balance'],'dues_issues':book[m['id']]['issues'],'dues_state':mitgliederkonto.jahr_stand(book[m['id']]),'dues_open_years':book[m['id']]['arrear_years'],'wahl':wahl.get(m['id']),'hat_iban':bool(m['iban']),'sepa_mandat':m['id'] in mandat,'iban_abweichend':bool(m['iban']) and m['id'] in mandat and mandat[m['id']]!=m['iban']} for m in self.rows("SELECT * FROM members ORDER BY COALESCE(NULLIF(last_name,''),name) COLLATE NOCASE,first_name COLLATE NOCASE")]
+        teile={'wahl':lambda: wahlrecht.stichtage(self.config()),'rpj':lambda: __import__('rpj').summary(self,year),'cash':lambda: __import__('kasse').summary(self),'dues_book':lambda: mitgliederkonto.summary(self,year,rows=konten()),'members':mitglieder_liste,'invoices':self.invoices,'bank':lambda: self.bank_rows(),'bank_stand':lambda: __import__('umsatzakte').stand(self),'kv':lambda: __import__('gliederung').kvs(self),'ovs':lambda: __import__('gliederung').ovs(self),'accounts':lambda: kontenrahmen.catalog(self),'dues_open':lambda: len(beitraege.entries(self,year,only_open=True)),'dues_open_all':lambda: len(beitraege.entries(self,only_open=True)),'cases':lambda: __import__('klaerfaelle').counts(self),'kenntnis':lambda: __import__('kenntnis').kurz(self.db),'kenntnis_felder':lambda: __import__('kenntnis').felder(),'invoice_accounts':lambda: self.invoice_accounts(),'bills':lambda: __import__('verbindlichkeiten').bills(self),'reviews_due':lambda: __import__('freigabe').due(self),'mandates':lambda: [{**m,'iban':__import__('lastschrift').masked(m['iban'])} for m in mandate()],'sepa_ready':lambda: sum(1 for c in __import__('lastschrift').collectable(self) if not c['reason'] and c['soon']),'sepa_check':lambda: sum(1 for b in __import__('lastschrift').batches(self) if b['issues']),'kv_closing_due':lambda: __import__('kvbudget').closing_due(self),'kv_transfers':lambda: __import__('kvbudget').transfers(self,year),'data_start':lambda: self.data_start(),'cash_overdue':lambda: sum(1 for c in __import__('kvbudget').cash_list(self) if c['overdue']),'reminders_ready':lambda: sum(1 for r in __import__('versand').reminders(self) if not r['reason']),'settings':lambda: self.config(),'next_numbers':lambda: {'dues':self.next_numbers('dues',1)[0],'normal':self.next_numbers('normal',1)[0]},'erechnung':lambda: __import__('zugferd').stand(self.config()),'budgets':lambda: self.budget_view(year),'audit':lambda: self.rows('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),'year':lambda: year,'journal':lambda: self.rows('SELECT j.id,j.day,COALESCE(j.year,CAST(substr(j.day,1,4) AS INTEGER)) year,j.source,j.description,e.account,e.kv,e.debit,e.credit,e.title FROM journals j JOIN entries e ON e.journal_id=j.id ORDER BY j.id DESC'),'unallocated_dues':lambda: self.rows("SELECT i.number,b.booked,p.amount FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN bank b ON b.id=p.bank_id WHERE i.kind='dues' AND b.state='booked' AND substr(b.booked,1,4)!=CAST(i.year AS TEXT)")+[{'number':f"Zahlung auf 8100 (Mitglied {r['number']}, Beitragsjahr {r['year']})",'booked':r['booked'],'amount':r['amount']} for r in beitraege.year_mismatch(self)]}
+        out,fehler={},[]
+        for key,teil in teile.items():
+            try: out[key]=teil()
+            except Exception:   # Audit 0.61: ein Abschnitt, der scheitert, bleibt leer und steht in `fehler` – nie 500 für alle Rollen;
+                # Art und Programmstelle über zugferd.melden (= app.log_error im Server, ohne Inhalte)
+                __import__('zugferd').melden('Gesamtdaten '+key); fehler.append(key); out[key]=self.SNAPSHOT_LEER.get(key,[])
+        out['fehler']=fehler   # Namen der leeren Abschnitte (ohne Inhalte; bewusst frei, test_rollen)
+        return out

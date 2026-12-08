@@ -6,6 +6,7 @@ from pathlib import Path
 import auswertung
 import gliederung
 from core import Store
+from formate import german_date
 
 BASE = dict(street='Musterweg 1', zip='20095', city='Hamburg')
 DAY = '2026-06-15'
@@ -136,19 +137,21 @@ class AuswertungTests(unittest.TestCase):
         red = auswertung.redact(r, amounts=False, names=False)
         self.assertEqual({a['label']: (a['count'], a['w'], a['m']) for a in red['ages'] if a['count']},
                          {'16–17': (1, None, 0), '25–29': (1, 0, 0), '30–34': (1, 0, None), '35 und älter': (1, 0, 0)})
+        # 0.61 (Prüfbefund): jeder Kreisverband hat hier unter 3 Mitglieder – alle Zeilen verdeckt (vorher nur einzelne Zellen; die Nullen daneben
+        # nannten Geschlecht und Altersband einer Person). Es bleiben Mitglieder, Ein-/Austritte; Beiträge nur mit Buchhaltung.
         kv = {k['code']: k for k in red['kv_rows']}
-        self.assertEqual((kv['5100']['w'], kv['5100']['m'], kv['5100']['x'], kv['5100']['women_share']), (None, None, 0, None))
-        self.assertEqual((kv['5300']['x'], kv['5300']['women_share'], kv['5300']['soll']), (None, None, 0))
+        self.assertEqual([(k['active'], k['net_year'], k['w'], k['m'], k['x'], k['avg_age'], k['guests'], k['complete'], k['soll']) for k in (kv['5100'], kv['5300'])],
+                         [(2, 1, None, None, None, None, None, None, 0), (1, -1, None, None, None, None, None, None, 0)])
         self.assertEqual((red['joined_gender'], red['cards']['joined_women_share']), ({'w': None, 'm': 0, 'x': 0}, None))
         ov = {(o['kv'], o['label']): o for o in red['ov_rows']}                                # Ortsverbände mit 1 Person: nichts, was auf ihr beruht
         self.assertEqual([(o['active'], o['w'], o['m'], o['x'], o['avg_age'], o['women_share'], o['band_n'], o['bands']) for o in (ov['5100', '11 Testort'], ov['5300', 'ohne Ortsverband'])],
-                         [(1, 0, None, 0, None, None, [0, 0, None], [0.0, 0.0, None]), (1, 0, 0, None, None, None, [0, 0, None], [0.0, 0.0, None])])
+                         [(1, None, None, None, None, None, [None] * 3, [None] * 3)] * 2)
         text = json.dumps(red, ensure_ascii=False)
         for name in ('Test,', 'T1', 'Jung', 'Ü35', 'example.org'):                                    # keine Namen, Nummern, Kontaktdaten
             self.assertNotIn(name, text)
         lines = auswertung.csv(self.s, DAY).decode('utf-8-sig').splitlines()                    # PDF/CSV: Geschlecht unter 3 Personen nur „< 3“
         self.assertEqual(next(x for x in lines if x.startswith('Altersgruppe;16–17')).split(';')[13:16], ['< 3', '0', '0'])
-        self.assertEqual(next(x for x in lines if x.startswith('Kreisverband;Altona')).split(';')[12:17], ['1', '< 3', '< 3', '0', ''])
+        self.assertEqual(next(x for x in lines if x.startswith('Kreisverband;Altona')).split(';')[12:17], ['1', '', '', '', ''])   # verdeckt (2 Mitglieder)
         self.assertEqual(next(x for x in lines if x.startswith('Alter nach Geschlecht;weiblich')).split(';')[3:5], ['< 3', ''])
         self.assertEqual(len({len(x.split(';')) for x in lines}), 1)                           # jede Zeile gleich viele Spalten
 
@@ -194,6 +197,102 @@ class AuswertungTests(unittest.TestCase):
         self.assertEqual((auswertung.redact(r)['gender'], auswertung.redact(r)['women_age']), (r['gender'], r['women_age']))   # mit Mitgliederrecht alles
         self.assertNotRegex(json.dumps({k: red[k] for k in ('vergleich', 'cohorts', 'left_tenure', 'age_limit_ahead', 'recruited', 'women_age')}, ensure_ascii=False),
                             r'Test|T\d|example')
+
+
+class KleineGruppenTests(unittest.TestCase):
+    """Prüfbefund 0.61 (auswertung.py:redact:small-selection-person-values): Rolle nur „Auswertung lesen“, Kreisverband 5500 mit einem
+    Ortsverband aus 1 Person (A) und einem aus 3 Personen (B). Von A darf weder direkt noch als Differenz (Kreisverband minus Ortsverbände,
+    kv-Auswahl minus ov-Auswahl, Ganzes minus Kreisverbände) ein Merkmal lesbar sein – in JSON, PDF und CSV; nichts an A ändert sich über
+    den 18., 25. und 35. Geburtstag und den Tag 365 Tage vor dem 35."""
+    ROLLE = {'auswertung': 'lesen'}
+    TAGE = (('2009-11-03', '2009-11-04'), ('2016-11-03', '2016-11-04'), ('2025-11-03', '2025-11-04'), ('2026-11-03', '2026-11-04'))   # A: geb. 04.11.1991
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.s = Store(Path(self.tmp.name) / 't.db')
+        self.s.save_settings({'age_basis': 'jan1'}, 'Test')
+        ov = lambda kv, number, name: gliederung.save_ov(self.s, {'kv': kv, 'number': number, 'name': name}, 'Test')
+        self.A, self.B, self.D = ov('5500', '1', 'Eins'), ov('5500', '2', 'Drei'), ov('5700', '1', 'Fuenf')
+        n = iter(range(1, 100))
+        add = lambda kv, ov_id, birth, gender, **x: self.s.member({**BASE, 'number': f'K{next(n)}', 'first_name': 'Klein', 'last_name': 'Test', 'kv': kv,
+                                                                   'ov_id': ov_id, 'birth': birth, 'joined': '2008-01-01', 'gender': gender, **x}, 'Test')
+        add('5500', self.A, '1991-11-04', 'M', clubs='JU,RCDS', guest='J', email='k@example.org')
+        for birth in ('1990-02-01', '1990-05-01', '1990-08-01'):
+            add('5500', self.B, birth, 'W')
+        for birth, gender in (('1989-01-01', 'W'), ('1989-03-01', 'M'), ('1990-06-01', 'W'), ('1990-09-01', 'M'), ('1990-12-01', 'W')):
+            add('5700', self.D, birth, gender)
+        add('5100', None, '1990-03-03', 'W')                                                   # Kreisverband mit 1 Person: Ganzes minus Kreisverbände
+        for birth in ('1990-04-04', '1990-07-07', '1990-10-10'):
+            add('5600', None, birth, 'M')
+
+    def tearDown(self):
+        self.s.db.close()
+        self.tmp.cleanup()
+
+    def sicht(self, day, **auswahl):
+        import rollen
+        return auswertung.redact(auswertung.report(self.s, day, **auswahl), rollen.can(self.ROLLE, 'buchhaltung'), rollen.can(self.ROLLE, 'mitglieder'))
+
+    @staticmethod
+    def ohne_tag(x):
+        """Ohne die Angaben, die schon der Stichtag selbst ändert."""
+        if isinstance(x, list):
+            return [KleineGruppenTests.ohne_tag(y) for y in x]
+        return {k: KleineGruppenTests.ohne_tag(v) for k, v in x.items() if k not in ('stichtag', 'until')} if isinstance(x, dict) else x
+
+    def pdf_text(self, day, **auswahl):
+        import io
+        from pypdf import PdfReader
+        text = ' '.join(p.extract_text() for p in PdfReader(io.BytesIO(auswertung.pdf(self.s, day, amounts=False, **auswahl))).pages)
+        return text.replace(german_date(day), 'TAG')
+
+    def test_ein_mitglied_nicht_lesbar(self):
+        import json
+        csv = lambda day, **a: auswertung.csv(self.s, day, amounts=False, **a).decode('utf-8-sig').splitlines()
+        a_zeile = lambda r: next(o for o in r['ov_rows'] if o['id'] == self.A)
+        a_csv = lambda day: next(x for x in csv(day) if ';1 Eins;' in x)
+        for d1, d2 in self.TAGE:
+            vorher, nachher = self.sicht(d1, ov=self.A), self.sicht(d2, ov=self.A)
+            self.assertEqual(self.ohne_tag(vorher), self.ohne_tag(nachher), d2)
+            for auswahl in ({}, {'kv': '5500'}):
+                self.assertEqual(a_zeile(self.sicht(d1, **auswahl)), a_zeile(self.sicht(d2, **auswahl)), (d2, auswahl))
+            self.assertEqual(csv(d1, ov=self.A)[1:], csv(d2, ov=self.A)[1:], d2)              # erste Zeile: Überschrift mit dem Stichtag
+            self.assertEqual(a_csv(d1), a_csv(d2), d2)
+            self.assertEqual(self.pdf_text(d1, ov=str(self.A)), self.pdf_text(d2, ov=str(self.A)), d2)
+        r = self.sicht('2026-11-04', ov=self.A)                                                # am 35. Geburtstag
+        c = r['cards']
+        self.assertEqual((c['active'], c['avg_age'], c['men'], c['women'], c['guests'], c['with_email'], r['vergleich']['avg_age'], r['vergleich']['active']),
+                         (1, None, None, None, None, None, None, 1))
+        self.assertEqual((r['gender'], r['clubs'], r['payment'], {a['count'] for a in r['age_limit_ahead'] + r['ages'] + r['age_stats']}), ([], [], [], {None}))
+        self.assertEqual({k for k in auswertung.PERSON if a_zeile(r).get(k, None) not in (None, [None] * 3)}, set())
+        self.assertNotIn('RCDS', json.dumps(r, ensure_ascii=False) + '\n'.join(csv('2026-11-04', ov=self.A)) + self.pdf_text('2026-11-04', ov=str(self.A)))
+
+    def test_keine_differenz(self):
+        day = '2016-11-04'
+        r = self.sicht(day)
+        verdeckt = lambda row: all(row[k] in (None, [None] * 3) for k in auswertung.PERSON if k in row)
+        rest = lambda gesamt, zeilen: gesamt - sum(z['active'] for z in zeilen if not verdeckt(z))
+        kv = {k['code']: k for k in r['kv_rows']}
+        self.assertEqual({k for k, z in kv.items() if verdeckt(z)}, {'5100', '5600'})                 # 1 Person + kleinster Nachbar
+        self.assertEqual(rest(r['cards']['active'], r['kv_rows']), 4)                                 # Ganzes minus Kreisverbände: 4 Personen, nicht 1
+        ovs = {o['id']: o for o in r['ov_rows']}
+        self.assertTrue(verdeckt(ovs[self.A]) and verdeckt(ovs[self.B]) and not verdeckt(ovs[self.D]))   # A und der kleinste Nachbar B
+        for code, row in kv.items():                                                                  # sichtbarer Kreisverband minus sichtbare Ortsverbände
+            if not verdeckt(row):
+                self.assertNotIn(rest(row['active'], [o for o in r['ov_rows'] if o['kv'] == code]), (1, 2), code)
+        self.assertFalse(verdeckt(kv['5500']))                                                        # A und B zusammen (4): Rest so groß wie gewollt
+        self.assertEqual(rest(r['cards']['active'], r['ov_rows']), 8)                                 # Ganzes minus Ortsverbände
+        for auswahl in ({'ov': self.A}, {'ov': self.B}, {'kv': '5100'}, {'kv': '5600'}, {'kv': '5100', 'ov': 'none'}, {'ov': 'none'}):
+            c = self.sicht(day, **auswahl)['cards']                                                   # kv-Auswahl minus ov-Auswahlen: nichts abzuziehen
+            self.assertEqual((c['avg_age'], c['men'], c['women']), (None, None, None), auswahl)
+        for auswahl in ({'kv': '5500'}, {'kv': '5700'}, {'ov': self.D}, {}):                         # Gegenprobe: große Gruppen bleiben sichtbar
+            self.assertIsNotNone(self.sicht(day, **auswahl)['cards']['avg_age'], auswahl)
+        self.assertEqual(self.sicht(day, ov=self.D)['cards']['men'], 2)
+        full = auswertung.redact(auswertung.report(self.s, day))                                     # mit Mitgliederrecht: alles wie bisher
+        self.assertEqual(({o['id']: o for o in full['ov_rows']}[self.A]['m'], 'schutz' in full), (1, False))
+        lines = auswertung.csv(self.s, day).decode('utf-8-sig').splitlines()                        # CSV: dieselben Zeilen verdeckt
+        self.assertEqual(next(x for x in lines if ';1 Eins;' in x).split(';')[4:], [''] * 16)
+        self.assertEqual(next(x for x in lines if x.startswith('Kreisverband;Altona')).split(';')[4], '')
 
 
 class BindungTests(unittest.TestCase):

@@ -316,7 +316,7 @@ function importDialog() {
         const r = await api('/api/gliederung-import', { token: p.token });
         el.close();
         await refresh();
-        toast(`${r.created} Ortsverbände angelegt. Sicherung: ${r.backup}`);
+        toast(`${r.created} Ortsverbände angelegt.${r.backup ? ` Sicherung: ${r.backup}` : ''}`);   // nichts angelegt: keine Sicherung
       } finally { confirm.disabled = false; }
     });
   });

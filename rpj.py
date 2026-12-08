@@ -27,6 +27,7 @@ dürfen dessen Betrag nicht übersteigen; die Mittelabrufe eines Jahres nicht da
 """
 import csv
 import io
+import itertools
 import re
 import unicodedata
 from datetime import date, datetime
@@ -764,16 +765,14 @@ def _header(cells):
 def _table(raw):
     if raw[:2] == b'PK':
         import openpyxl
-        try:
-            book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-        except Exception:
-            raise ValueError('Excel-Datei (.xlsx) konnte nicht gelesen werden.') from None
-        sheets = [[list(r) for r in s.iter_rows(values_only=True, max_row=MAX_ROWS + 20)] for s in book.worksheets]
+        import tabellen
+        book = tabellen.xlsx(raw)
+        sheets = [[list(r) for r in s.iter_rows(values_only=True, max_row=MAX_ROWS + 21, max_col=tabellen.MAX_SPALTEN)] for s in book.worksheets]
         if _never_calculated(raw):   # z. B. von einem Programm erzeugt und nie in Excel gespeichert: Formeln stehen ohne Wert da
             try:
                 raw_book = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=False)
                 for rows, s in zip(sheets, raw_book.worksheets):
-                    for row, formulas in zip(rows, s.iter_rows(values_only=True, max_row=MAX_ROWS + 20)):
+                    for row, formulas in zip(rows, s.iter_rows(values_only=True, max_row=MAX_ROWS + 21, max_col=tabellen.MAX_SPALTEN)):
                         for i, f in enumerate(formulas):
                             if i < len(row) and row[i] is None and isinstance(f, str) and f.startswith('='):
                                 row[i] = FORMULA
@@ -784,16 +783,18 @@ def _table(raw):
             text = raw.decode('utf-8-sig')
         except UnicodeDecodeError:
             text = raw.decode('cp1252')
-        sample = '\n'.join(text.splitlines()[:10])
+        sample = ''.join(itertools.islice(io.StringIO(text, newline=None), 10))
         delimiter = max((';', '\t', ','), key=sample.count)
         try:
-            sheets = [list(csv.reader(io.StringIO(text, newline=''), delimiter=delimiter))]
+            sheets = [list(itertools.islice(csv.reader(io.StringIO(text, newline=''), delimiter=delimiter), MAX_ROWS + 21))]
         except csv.Error:
             raise ValueError('Die CSV-Datei ist nicht lesbar (Trennzeichen, Anführungszeichen oder Zeilenenden prüfen).') from None
     for rows in sheets:
         for index, row in enumerate(rows[:15]):
             mapping = _header(row)
             if mapping:
+                if len(rows) > MAX_ROWS + 20:   # höchstens MAX_ROWS + 21 Zeilen gelesen: länger = ablehnen, nie kürzen
+                    raise ValueError(f'Höchstens {MAX_ROWS} Projekte je Datei.')
                 body = [(index + 2 + n, r) for n, r in enumerate(rows[index + 1:]) if any(str(c or '').strip() for c in r)]
                 if len(body) > MAX_ROWS:
                     raise ValueError(f'Höchstens {MAX_ROWS} Projekte je Datei.')
@@ -815,7 +816,9 @@ def _never_calculated(raw):
             for name in z.namelist():
                 if not re.fullmatch(r'xl/worksheets/sheet\d+\.xml', name):
                     continue
-                for attrs, value in re.findall(rb'<c\b([^>]*)>\s*<f\b[^>]*(?:/>|>.*?</f>)\s*(?:<v>(.*?)</v>)?', z.read(name), re.S):
+                # [^<>]* statt .*?: jeder Versuch endet am nächsten Tag (linear); die Größe begrenzt vorher tabellen.xlsx
+                for m in re.finditer(rb'<c\b([^<>]*)>\s*<f\b[^<>]*(?:/>|>[^<]*</f>)\s*(?:<v>([^<]*)</v>)?', z.read(name)):
+                    attrs, value = m.groups()
                     found = True
                     if value or re.search(rb'\bt="(?:str|e|b|s)"', attrs):
                         computed = True

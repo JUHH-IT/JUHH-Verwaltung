@@ -95,12 +95,17 @@ case "${1:-}" in
       sed -i "s/^JU_FINANZEN_ANMELDUNG=.*/JU_FINANZEN_ANMELDUNG=passwort/" "$ENV_FILE"; systemctl restart "$SERVICE"; exit 1; fi ;;
   uebernehmen)
     shift
-    [ $# -ge 1 ] && [ -f "$1" ] || { echo "Aufruf: sudo ju-finanzen uebernehmen /pfad/JU-Sicherung.zip [--ersetzen]" >&2; exit 1; }
-    src="$1"; shift
+    [ $# -ge 1 ] && [ -f "$1" ] || { echo "Aufruf: sudo ju-finanzen uebernehmen /pfad/JU-Sicherung.zip [--ersetzen] [--zugaenge]" >&2; exit 1; }
+    src="$(realpath -m -s -- "$1")"; shift   # absolut, ohne Verweisen zu folgen (danach cd /)
     data_root="$(dirname "$(value JU_FINANZEN_DATEN)")"
-    tmp="$(mktemp "$data_root/.uebernahme-XXXXXX")"
-    trap 'rm -f "$tmp"' EXIT
-    install -m 600 -o "$SERVICE_USER" -g "$SERVICE_USER" "$src" "$tmp"   # der Dienstbenutzer darf /home nicht lesen
+    cd /
+    # root legt im Ordner des Dienstbenutzers nichts an und öffnet dort nichts: der Dienstbenutzer kann Einträge durch Verweise ersetzen
+    tmp="$(runuser -u "$SERVICE_USER" -- mktemp "$data_root/.uebernahme-XXXXXX")"
+    trap 'rm -f -- "$tmp"' EXIT
+    case "$src" in   # Grenze nach dem Pfadtext: ein Verweis außerhalb, der in den Ordner zeigt, zählt als außerhalb
+      "$data_root"/*) runuser -u "$SERVICE_USER" -- cp -- "$src" "$tmp" ;;   # liegt beim Dienstbenutzer (z. B. Sicherungen/Automatisch): er liest selbst
+      *) runuser -u "$SERVICE_USER" -- sh -c 'cat > "$1"' sh "$tmp" < "$src" ;;   # der Dienstbenutzer darf /home nicht lesen: root öffnet nur hier
+    esac
     was_running=0
     if running; then was_running=1; echo "Dienst wird für die Übernahme angehalten …"; systemctl stop "$SERVICE"; fi
     status=0

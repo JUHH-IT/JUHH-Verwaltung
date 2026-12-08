@@ -50,7 +50,7 @@ def _vornamen_passen(fa, fb):
 
 def paare(members):
     """{(a, b): {Grund, …}} für alle Paare möglicher Doppelter (a < b); members: Zeilen mit id, name, first_name, last_name, birth,
-    street, zip, email."""
+    street, zip, email. Mehr als MAX_GRUPPE Mitglieder mit demselben Schlüssel nur als Kette (je Nachbar ein Paar)."""
     keys, nachnamen = defaultdict(list), defaultdict(list)
     for m in members:
         name, birth, mail = _woerter(m['name']), m['birth'], (m['email'] or '').strip().casefold()
@@ -65,9 +65,12 @@ def paare(members):
             nachnamen[(last, birth)].append((first, m['id']))
     out = defaultdict(set)
     for (grund, *_), ids in keys.items():
-        for pair in combinations(sorted(ids), 2):
+        ids = sorted(ids)   # über MAX_GRUPPE nur als Kette verbinden: linearer Aufwand, `gruppen` bildet dieselbe Gruppe (Audit 0.61)
+        for pair in combinations(ids, 2) if len(ids) <= MAX_GRUPPE else zip(ids, ids[1:]):
             out[pair].add(grund)
     for leute in nachnamen.values():
+        if len(leute) > MAX_GRUPPE:   # so viele mit gleichem Nachnamen und Geburtsdatum gibt es nicht wirklich – Vornamen nicht paarweise vergleichen
+            continue
         for (fa, a), (fb, b) in combinations(leute, 2):
             if _vornamen_passen(fa, fb):
                 out[tuple(sorted((a, b)))].add('vorname')

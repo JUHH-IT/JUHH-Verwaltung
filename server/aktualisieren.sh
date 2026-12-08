@@ -88,9 +88,10 @@ COMMIT="$(g rev-parse --verify --quiet "refs/tags/v$TARGET^{commit}")" || die "T
 # der geholte Tag muss derselbe sein wie im Repository (bei Tags mit Beschreibung zählt der Commit dahinter)
 REMOTE_COMMIT="$(printf '%s\n' "$REMOTE" | awk -v tag="refs/tags/v$TARGET" '$2 == tag "^{}" { peeled = $1 } $2 == tag { plain = $1 } END { print (peeled != "" ? peeled : plain) }')"
 [ "$REMOTE_COMMIT" = "$COMMIT" ] || die "Tag v$TARGET stimmt nicht mit dem Repository überein – nichts installiert."
-# freigegeben wird nur, was auf main liegt (dort gelten Pull Request und Tests)
+# freigegeben wird nur, was auf main liegt (dort gelten Pull Request und Tests): ein Stand von main selbst (erste Eltern),
+# kein Zwischenstand eines zusammengeführten Zweigs. grep ohne -q: sonst bricht rev-list unter pipefail ab (SIGPIPE)
 g rev-parse --verify --quiet refs/remotes/origin/main >/dev/null || die "Im Repository fehlt der Zweig main."
-g merge-base --is-ancestor "$COMMIT" refs/remotes/origin/main \
+g rev-list --first-parent refs/remotes/origin/main | grep -xF -- "$COMMIT" >/dev/null \
   || die "Tag v$TARGET liegt nicht auf dem Zweig main – nichts installiert."
 info "neu: $TARGET (Stand ${COMMIT:0:12})"
 if [ "$CHECK" -eq 1 ]; then

@@ -8,6 +8,7 @@ from io import BytesIO
 from unittest import mock
 from pathlib import Path
 
+import bankimport
 import gliederung
 import lastschrift
 import mitglieder
@@ -57,7 +58,8 @@ class Base(unittest.TestCase):
     def pay(self, member, amount, day):
         self.n += 1
         raw = f'Datum;Betrag;Name;Verwendungszweck;Bankreferenz\n{day};{amount};Zahler;Beitrag;k{self.n}\n'.encode()
-        self.s.import_bank(self.s.preview_bank(raw, f'k{self.n}.csv'), [2], 'Test')
+        with mock.patch.object(bankimport, 'booked_day', lambda value: value):   # die Tests spielen Jahre voraus; die Grenze „höchstens ein Jahr nach heute“ prüft test_import
+            self.s.import_bank(self.s.preview_bank(raw, f'k{self.n}.csv'), [2], 'Test')
         bid = self.s.db.execute('SELECT MAX(id) FROM bank').fetchone()[0]
         self.s.book(bid, [{'account': '8100', 'kv': 'LV', 'amount': amount, 'members': [{'member_id': member}]}], 'Test')
 

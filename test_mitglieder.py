@@ -259,6 +259,18 @@ class ImportTests(StoreTests):
         self.assertIsNone(mg.kv_code('', KVS))
         self.assertEqual(mg.map_header(['Vorname', 'Name', 'PLZ'])['last_name'], 1)       # „Name“ neben „Vorname“ = Nachname
 
+    def test_csv_stoppt_an_der_zeilengrenze(self):
+        import tracemalloc
+        raw = ('Nachname;Vorname;Ort\n' + 'a\n' * 100_000).encode()
+        tracemalloc.start()
+        try:
+            with self.assertRaisesRegex(ValueError, f'Höchstens {mg.MAX_ROWS} Zeilen'):
+                mg.read_table(raw, 'x.csv', mg.map_header)
+            spitze = tracemalloc.get_traced_memory()[1] / 2 ** 20
+        finally:
+            tracemalloc.stop()
+        self.assertLess(spitze, 5)                      # bisher alle Zeilen zweimal als Liste: rund 21 MiB
+
 
 if __name__ == '__main__':
     unittest.main()

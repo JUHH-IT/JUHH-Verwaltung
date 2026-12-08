@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 import kvabgleich as a
 import kvbudget as k
@@ -91,7 +92,7 @@ class AbgleichTests(unittest.TestCase):
         altona = next(x for x in p['areas'] if x['code'] == '5100')
         self.assertEqual(altona['values'][0]['year'], 2025)
         self.assertEqual({k: altona['values'][0][k] for k in ('ffk', 'dues_share', 'opening')}, {'ffk': 20000, 'dues_share': 59499, 'opening': 59167})
-        self.assertEqual((altona['matched'], altona['labels'], altona['values_changed']), (3, 2, 3))   # Spende: Text schon gleich
+        self.assertEqual((altona['matched'], altona['labels'], altona['values_changed']), (3, 3, 3))   # Spende: automatisch nur „Spende“ (kein Buchungstext)
         self.assertEqual([(m['day'], m['amount']) for m in altona['master_only']], [('2025-05-05', -3340)])
         self.assertEqual([(m['day'], m['amount']) for m in altona['program_only']], [('2025-06-01', -3230)])
         self.assertEqual(altona['lapses'], [{'year': 2025, 'program': -58317, 'master': -58317, 'stated': 58317}])
@@ -104,7 +105,7 @@ class AbgleichTests(unittest.TestCase):
 
     def test_execute_values_and_labels(self):
         counts = a.execute(self.s, workbook(), 'Test')
-        self.assertEqual(counts, {'jahreswerte': 2, 'bezeichnungen': 3})
+        self.assertEqual(counts, {'jahreswerte': 2, 'bezeichnungen': 4})
         values = k.year_values(self.s)
         self.assertEqual((values[(2025, '5100')]['ffk'], values[(2025, '5100')]['dues_share'], values[(2025, '5100')]['opening']), (20000, 59499, 59167))
         self.assertEqual(values[(2025, '5800')]['dues_share'], 35000)
@@ -182,6 +183,40 @@ class ReviewTests(AbgleichTests):
         self.assertEqual(a.execute(self.s, raw, 'Test'), {'jahreswerte': 0, 'bezeichnungen': 1})
         self.assertEqual(a.execute(self.s, raw, 'Test'), {'jahreswerte': 0, 'bezeichnungen': 0})   # wird fertig
         self.assertLessEqual(len(next(x for x in k.ledger(self.s, '5200', today='2025-12-31')['lines'] if x.get('journal') == jid)['label']), 80)
+
+    def test_many_equal_amounts_refused_fast(self):
+        # Befund kvabgleich.py:_match:all-equal-amount-pair-dict-and-rival-rescans: 1000 Bewegungen und 2990 Masterzeilen über 0,01 €
+        # am selben Tag ergaben fast 3 Mio. Paare im Speicher, und je Treffer wurden alle erneut durchsucht – jetzt Ablehnung vorher
+        import time
+        with self.s.db:
+            for i in range(1000):
+                self.s.journal('2025-03-02', f'Auslage {i}', f'test:gleich-{i}', [{'account': '1420', 'kv': 'LV', 'debit': 0, 'credit': 1},
+                                                                                 {'account': '4430', 'kv': '5200', 'debit': 1, 'credit': 0, 'title': 'H32'}])
+        raw = self.sheet([['Beitrag FFA', 1], ['Budget MB 2025', 1], ['Bezeichnung', 'Kategorie', 'Datum', 'Betrag', 'Empfänger'],
+                          ['EB-Wert 2025', 'EB-Wert', datetime(2025, 1, 1), 2]]
+                         + [[f'Posten {i}', 'IT', datetime(2025, 3, 2), -0.01, 'Beispiel'] for i in range(2990)])
+        start = time.monotonic()
+        for call in (lambda: a.preview(self.s, raw, 'm.xlsx', today='2025-12-31'), lambda: a.execute(self.s, raw, 'Test')):
+            with self.assertRaisesRegex(ValueError, 'gleichem Betrag'):
+                call()
+        self.assertLess(time.monotonic() - start, 30)
+        self.assertEqual(k.year_values(self.s), {})                                              # nichts übernommen
+
+    def test_execute_matches_before_transaction_and_checks_ledger(self):
+        # Die Zuordnung läuft vor BEGIN IMMEDIATE; bucht jemand dazwischen im Bereich, bricht die Übernahme ab (nichts halb übernommen)
+        self.book('-7', '2025-05-05', 'Beispiel', 'Text', kv='5200')
+        raw = self.sheet([['Beitrag FFA', 10], ['Budget MB 2025', 5], ['Bezeichnung', 'Kategorie', 'Datum', 'Betrag', 'Empfänger'],
+                          ['Druckerpatronen', 'IT', datetime(2025, 5, 5), -7, 'Beispiel']])
+        match = a._match
+
+        def dazwischen(program, master):
+            self.assertFalse(self.s.db.in_transaction)
+            self.book('-9', '2025-05-06', 'Beispiel', 'Nachtrag', kv='5200')
+            return match(program, master)
+        with mock.patch.object(a, '_match', dazwischen), self.assertRaisesRegex(ValueError, 'eben geändert'):
+            a.execute(self.s, raw, 'Test')
+        self.assertEqual(k.year_values(self.s), {})
+        self.assertEqual(a.execute(self.s, raw, 'Test'), {'jahreswerte': 1, 'bezeichnungen': 1})   # neu geladen: geht
 
 
 if __name__ == '__main__':

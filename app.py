@@ -42,7 +42,7 @@ import geheimnis
 import zugang
 import keycloak
 
-VERSION='0.61'
+VERSION='0.62'
 APP_NAME='JU Hamburg Finanzen'
 ROOT=Path(__file__).resolve().parent
 # Datenordner: --data, Umgebungsvariable JU_FINANZEN_DATEN oder (Altbestand) Daten neben dem Programm.
@@ -67,10 +67,16 @@ CONFIRM={('GET','/api/backup'),('GET','/api/pruefpaket.zip'),('GET','/api/op-lis
          ('POST','/api/schutz-einstellungen'),('POST','/api/schutz-sperren'),('POST','/api/schutz-freigeben'),('POST','/api/schutz-liste-laden'),
          ('POST','/api/schutz-mitschnitt')}   # der Mitschnitt zeigt 15 Minuten Adresse und Pfad aller Personen
 CONFIRM_SECONDS=300
+# Exporte aller Daten: je Person höchstens einer gleichzeitig, insgesamt EXPORTE_MAX – sonst 429 (Handler.export_beginnen)
+EXPORT_WEGE={('GET','/api/backup'),('GET','/api/pruefpaket.zip'),('GET','/api/op-listen.zip'),('POST','/api/mitglieder-liste')}
+EXPORTE=set();EXPORT_LOCK=threading.Lock();EXPORTE_MAX=2
+SENDEN_SEKUNDEN=900    # Gesamtfrist für send_file: wer langsamer liest, belegt Verbindung, Export und temporäre Kopie nicht länger
+FREI_MIN=64*1024**2    # Reserve nach der größten temporären Kopie unter DATA (platz_pruefen): Journal der Datenbank, Protokoll – klein, damit Tests auch in einem kleinen tmpfs laufen
 # im Notfall/Wartung auch ohne „Sicherheit ändern“ – bewusst ohne /api/password: ein übernommenes Konto soll die echte Person nicht aussperren
 SPERRE_FREI_POST=('/api/logout','/api/bestaetigen','/api/notfall-an')
 PUBLIC_PATHS=('/api/login',)   # ohne Sitzung erreichbar
 UPLOAD_PATHS=('/api/members-preview','/api/gliederung-vorschau','/api/sepa-vorschau','/api/sepa-begleitzettel','/api/rpj-import-vorschau','/api/einvoice','/api/bill','/api/kasse-beleg','/api/umsatz-beleg','/api/preview-bank','/api/preview-master','/api/preview-kv-master')
+MAX_JSON_WERTE=100_000   # Strukturzeichen { [ , je Anfrage: leere Objekte brauchen in json.loads rund 25 Byte je Byte (größte echte Liste ~30 000)
 TAILNET=[ipaddress.ip_network('100.64.0.0/10'),ipaddress.ip_network('fd7a:115c:a1e0::/48')]
 SESSION_HOURS=8        # höchstens so lange gilt eine Anmeldung
 IDLE_MINUTES=120       # Servermodus: Abmeldung nach so langer Untätigkeit
@@ -83,20 +89,37 @@ def backups_dir(): return BACKUPS or DATA.parent/'Sicherungen'
 def save_receipt(store,table,rid,number,filename,suffix,raw):
     """Beleg (Eingangsrechnung, Kassenbeleg oder Beleg am Kontoumsatz) in Daten/Belege speichern – nie einen vorhandenen überschreiben.
     Der Dateiname ist immer die vom Programm vergebene Nummer (`E-JJJJ-nnnn`, `<Kürzel der Kasse>-JJJJ-nnnn`, `Umsatz-<Umsatz>-<Beleg>`) mit
-    geprüfter Endung, nie ein Pfad."""
+    geprüfter Endung, nie ein Pfad.
+    Den Namen bekommt erst die vollständige Datei: sie entsteht versteckt (`.teilweise-…`, Spiegel und Sicherungs-ZIP überspringen
+    Punkt-Dateien) und wird nach fsync per os.link unter ihren Namen gestellt. Scheitert etwas, bleibt keine Datei zurück und die Zeile
+    verliert ihren Beleg (ValueError – Aufrufer wie umsatzakte.anheften entfernen ihre Zeile); scheitert auch das, nennt die Zeile eine
+    fehlende Datei („Beleg fehlt“), nie einen halben Beleg."""
     if not re.fullmatch(r'[A-Z]{1,4}-[0-9]{4}-[0-9]{4,}|Umsatz-[0-9]+-[0-9]+',number) or filename!=number+suffix or suffix not in verbindlichkeiten.FILE_TYPES:
         with store.db: store.db.execute(f'UPDATE {table} SET attachment=NULL WHERE id=?',(rid,))
         raise ValueError(f'{number} ist erfasst, der Beleg konnte aber nicht gespeichert werden.')
+    def weg(*pfade):
+        for p in pfade:
+            try:
+                if p: os.unlink(p)
+            except OSError: pass
+    folder=DATA/'Belege';tmp=target=None
     try:
-        folder=DATA/'Belege';folder.mkdir(exist_ok=True)
-        target=folder/filename;n=1
-        while target.exists(): n+=1;target=folder/f'{number}-{n}{suffix}'
-        with open(target,'xb') as f: f.write(raw)
-        if target.name!=filename:
-            with store.db: store.db.execute(f'UPDATE {table} SET attachment=? WHERE id=?',(target.name,rid))
-    except OSError:
-        with store.db: store.db.execute(f'UPDATE {table} SET attachment=NULL WHERE id=?',(rid,))
-        raise ValueError(f'{number} ist erfasst, der Beleg konnte aber nicht gespeichert werden.')
+        folder.mkdir(exist_ok=True)
+        fd,tmp=tempfile.mkstemp(dir=folder,prefix='.teilweise-')
+        with open(fd,'wb') as f: f.write(raw);f.flush();os.fsync(f.fileno())
+        name=filename;n=1
+        while True:
+            try: os.link(tmp,folder/name);target=folder/name;break   # nie überschreiben: belegter Name → nächste Nummer
+            except FileExistsError: n+=1;name=f'{number}-{n}{suffix}'
+        if name!=filename:
+            with store.db: store.db.execute(f'UPDATE {table} SET attachment=? WHERE id=?',(name,rid))
+    except (OSError,sqlite3.Error):
+        weg(tmp,target);tmp=None   # erst Platz freigeben – sonst scheitert das UPDATE an derselben vollen Platte
+        try:
+            with store.db: store.db.execute(f'UPDATE {table} SET attachment=NULL WHERE id=?',(rid,))
+        except sqlite3.Error: log_error('Beleg speichern')
+        raise ValueError(f'{number} ist erfasst, der Beleg konnte aber nicht gespeichert werden.') from None
+    finally: weg(tmp)
 
 def keycloak_mode(): return KEYCLOAK is not None
 
@@ -162,15 +185,32 @@ def wait_text(seconds):
     minutes=-(-seconds//60)
     return '1 Minute' if minutes==1 else f'{minutes} Minuten'
 
+BELEGT='Die Datenbank ist gerade belegt. Bitte in einigen Sekunden erneut versuchen.'
+
+def belegt(e):
+    """SQLite meldet „database is locked“: eine andere Verbindung hält die Sperre länger als Store.WARTEN_MS (kein Fehler der Anfrage)."""
+    return isinstance(e,sqlite3.OperationalError) and (getattr(e,'sqlite_errorcode',0)&0xff) in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED)
+
 def user_fingerprint(name):
     """Fingerabdruck aus Passwort-Hash und Sitzungsstand (Servermodus): ändert sich das Passwort – auch über verwaltung.py –
-    oder zählt `rollen.sitzungen_beenden` hoch, enden bestehende Sitzungen bei der nächsten Anfrage."""
+    oder zählt `rollen.sitzungen_beenden` hoch, enden bestehende Sitzungen bei der nächsten Anfrage. Ist die Datenbank belegt,
+    geht der Fehler weiter (`Handler.abwehr` antwortet 503, die Sitzung bleibt) – belegt heißt nicht „Person ungültig“."""
     try:
-        con=sqlite3.connect(f'file:{DB}?mode=ro',uri=True,timeout=5)
+        con=sqlite3.connect(f'file:{DB}?mode=ro',uri=True,timeout=Store.WARTEN_MS/1000)
         try: row=con.execute(f'SELECT password,sitzung_stand FROM users WHERE name=? AND {rollen.GILT}',(name,)).fetchone()
         finally: con.close()
-    except sqlite3.Error: return None
-    return zugang.fingerprint(f'{row[0]}#{row[1]}') if row else None   # deaktiviert oder abgelaufen: keine gültige Sitzung mehr
+    except sqlite3.Error as e:
+        if belegt(e): raise
+        return None
+    return zugang.fingerprint(row[0],row[1]) if row else None   # deaktiviert oder abgelaufen: keine gültige Sitzung mehr
+
+def anmeldung_festhalten(db,art,person,geraet,detail=None):
+    """Sicherheitsereignis einer erfolgreichen Anmeldung. Ist die Datenbank belegt, gilt die Anmeldung trotzdem – das Serverprotokoll
+    nennt sie ohnehin; sonst scheiterte jede Anmeldung, solange eine andere Verbindung lange schreibt."""
+    try: sicherheit.ereignis(db,art,person,geraet,detail)
+    except sqlite3.OperationalError as e:
+        if not belegt(e): raise
+        log(f'Sicherheitsereignis „{art}“ nicht gespeichert: Datenbank belegt')
 
 def log(text): print(time.strftime('%Y-%m-%d %H:%M:%S')+' '+text,flush=True)
 
@@ -193,27 +233,77 @@ def static_file(path):
     if STATIC.resolve() not in target.parents or target.suffix not in STATIC_TYPES or not target.is_file(): return None
     return target
 
-def keep_original(preview,raw):
-    (DATA/'Importe').mkdir(exist_ok=True)
-    suffix=Path(preview['filename']).suffix.lower()
-    (DATA/'Importe'/(preview['hash']+(suffix if suffix in IMPORT_SUFFIXES else '.csv'))).write_bytes(raw)
+IMPORT_LOCK=threading.Lock()   # Original und Import zusammen: ein gescheiterter Versuch löscht nie das Original eines parallelen Imports
+
+def keep_original(store,p,run):
+    """Import `run()` mit dem Original in Daten/Importe; scheitert er, bleibt keine Datei ohne Eintrag in imports zurück."""
+    with IMPORT_LOCK:
+        (DATA/'Importe').mkdir(exist_ok=True)
+        suffix=Path(p['preview']['filename']).suffix.lower()
+        target=DATA/'Importe'/(p['preview']['hash']+(suffix if suffix in IMPORT_SUFFIXES else '.csv'))
+        target.write_bytes(p['raw'])
+        try: return run()
+        except BaseException:
+            # zurückgerollt; ein Eintrag in imports gehört zu einer früheren, gültigen Übernahme derselben Datei
+            if not store.db.execute('SELECT 1 FROM imports WHERE hash=?',(p['preview']['hash'],)).fetchone(): target.unlink(missing_ok=True)
+            raise
+
+def platz_pruefen():
+    """Vor einer temporären Kopie unter DATA (Sicherung, Kassenprüfer-Paket): frei sein muss das Doppelte von Datenbank, Belegen und Importen
+    (die Sicherung hält Datenbankkopie und ZIP zugleich) plus FREI_MIN – sonst ValueError, bevor etwas geschrieben wird."""
+    groesse=DB.stat().st_size+sum(f.stat().st_size for d in ('Belege','Importe') if (DATA/d).is_dir() for f in (DATA/d).iterdir() if f.is_file())
+    if shutil.disk_usage(DATA).free<2*groesse+FREI_MIN:
+        raise ValueError('Zu wenig freier Speicherplatz auf dem Server für diesen Export. Bitte die Verwaltung informieren.')
+
+class Frist(io.RawIOBase):
+    """Lesen der Anfrage mit fester Frist `bis` (time.monotonic): die Zeitgrenze je Lesevorgang allein ließe eine Verbindung, die
+    alle paar Sekunden ein Byte schickt, beliebig lange einen der Plätze belegen. Außerhalb des Lesens gilt die Zeitgrenze `normal`."""
+    def __init__(self,raw,sock,bis):
+        self.raw,self.sock,self.bis,self.normal=raw,sock,bis,sock.gettimeout()
+    def readable(self): return True
+    def readinto(self,b):
+        rest=self.bis-time.monotonic()
+        if rest<=0: raise TimeoutError('Frist zum Lesen der Anfrage abgelaufen.')
+        self.sock.settimeout(rest if self.normal is None else min(rest,self.normal))
+        try: return self.raw.readinto(b)
+        finally: self.sock.settimeout(self.normal)
+    def close(self):
+        self.raw.close();super().close()
 
 class LocalServer(ThreadingHTTPServer):
     allow_reuse_address = True   # verhindert „Port belegt“ direkt nach dem Beenden (unter Linux sicher, anders als unter Windows)
     daemon_threads = True
     MAX_CONNECTIONS = 48   # gleichzeitige Verbindungen; weitere werden sofort geschlossen (Schutz vor Überlastung)
+    JE_ADRESSE = 8         # davon je Gegenstelle – außer lokal: hinter Tailscale Serve kommen alle von 127.0.0.1 (dort hilft die Frist in Handler)
     def __init__(self,*args,**kwargs):
         self.slots=threading.BoundedSemaphore(self.MAX_CONNECTIONS)
+        self.je_adresse={};self.zaehler=threading.Lock()
         super().__init__(*args,**kwargs)
+    @staticmethod
+    def gegenstelle(client_address):
+        """Schlüssel für die Plätze je Gegenstelle (vor den Kopfzeilen: schutz.aufrufer nur mit der Verbindung); None = lokal."""
+        ip=schutz.aufrufer(client_address[0])
+        return None if ip is None or ip.is_loopback else str(ip)
     def process_request(self,request,client_address):
-        if not self.slots.acquire(blocking=False):
+        peer=self.gegenstelle(client_address)
+        with self.zaehler:
+            frei=(peer is None or self.je_adresse.get(peer,0)<self.JE_ADRESSE) and self.slots.acquire(blocking=False)
+            if frei and peer: self.je_adresse[peer]=self.je_adresse.get(peer,0)+1
+        if not frei:
             self.shutdown_request(request);return
         try: super().process_request(request,client_address)
         except Exception:
-            self.slots.release();raise
+            self.freigeben(peer);raise
     def process_request_thread(self,request,client_address):
         try: super().process_request_thread(request,client_address)
-        finally: self.slots.release()
+        finally: self.freigeben(self.gegenstelle(client_address))
+    def freigeben(self,peer):
+        """Platz einer beendeten Verbindung zurückgeben (insgesamt und je Gegenstelle)."""
+        with self.zaehler:
+            self.slots.release()
+            if peer:
+                self.je_adresse[peer]-=1
+                if not self.je_adresse[peer]: del self.je_adresse[peer]
     def server_bind(self):
         if hasattr(socket, 'SO_EXCLUSIVEADDRUSE'):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -270,9 +360,48 @@ def mail_preview_page(cfg,inv):
     head=f'<div style="font:13px Helvetica,Arial,sans-serif;background:#fff;padding:12px 16px;border-bottom:1px solid #d5dde8"><table>{meta}</table></div>'
     return page.replace('<body style="margin:0;padding:0;background:#f4f6f9">','<body style="margin:0;padding:0;background:#f4f6f9">'+head,1)
 
+PREVIEWS_PER_ACTOR=3   # offene Importvorschauen je Person – eine neue verdrängt die älteste eigene
+PREVIEWS_MAX=12        # alle zusammen (eine Bankvorschau hält bis ~30 MB, weit unter MemoryMax=768M): darüber neue ablehnen statt fremde verdrängen
+PREVIEW_LOCK=threading.Lock()
+
 def prune_previews():
     for k,v in list(PREVIEWS.items()):
         if time.time()-v['created']>1800: PREVIEWS.pop(k,None)
+
+def keep_preview(actor,**entry):
+    """Einzige Stelle, die PREVIEWS füllt: erst Abgelaufenes entfernen, dann Obergrenze je Person und insgesamt; liefert den Schlüssel."""
+    with PREVIEW_LOCK:
+        prune_previews()
+        own=sorted((v['created'],k) for k,v in PREVIEWS.items() if v['actor']==actor)
+        for _,k in own[:max(0,len(own)-PREVIEWS_PER_ACTOR+1)]: PREVIEWS.pop(k,None)
+        if len(PREVIEWS)>=PREVIEWS_MAX: raise ValueError('Gerade sind zu viele Importvorschauen offen. Bitte in einigen Minuten erneut versuchen.')
+        token=secrets.token_urlsafe(20);PREVIEWS[token]={**entry,'actor':actor,'created':time.time()}
+        return token
+
+def drop_previews(actor):
+    """Offene Vorschauen einer Person verwerfen (beim Abmelden der letzten Sitzung)."""
+    with PREVIEW_LOCK:
+        for k,v in list(PREVIEWS.items()):
+            if v['actor']==actor: PREVIEWS.pop(k,None)
+
+def auswahl_pruefen(rows,selected,feld,erlaubt,meldung):
+    """Vor der Sicherung: die Auswahl trifft mindestens eine übernehmbare Zeile der Vorschau – sonst Fehler, keine Sicherung, die Vorschau bleibt."""
+    chosen={n for n in selected if type(n) is int} if isinstance(selected,list) else set()
+    if not any(r['row_no'] in chosen and r.get(feld) in erlaubt for r in rows): raise ValueError(meldung)
+
+def vor_aenderung(store,label,aendern,token=None,nichts=None):
+    """Sicherung unter „Vor Änderungen“, dann `aendern()`; liefert (Sicherung oder None, Ergebnis). `token`: die Vorschau wird vorher
+    verbraucht – höchstens eine Sicherung je Vorschau. Scheitert die Änderung, bevor sie etwas geschrieben hat, oder meldet
+    `nichts(ergebnis)`, dass nichts geändert wurde, wird die Sicherung wieder gelöscht: sie verdrängte sonst mit der Rotation
+    (sicherung.named_backup) einen echten Stand."""
+    if token is not None and PREVIEWS.pop(str(token),None) is None: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
+    saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen',label);vorher=store.db.total_changes
+    try: result=aendern()
+    except BaseException:
+        if store.db.total_changes==vorher: saved.unlink(missing_ok=True)   # nichts geschrieben: die Datenbank ist unverändert
+        raise
+    if nichts and nichts(result): saved.unlink(missing_ok=True);return None,result
+    return saved,result
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
@@ -285,8 +414,13 @@ class Handler(BaseHTTPRequestHandler):
         self.head(status,ctype,len(data),cookie,attachment,inline,frame,encoding)
         if self.command!='HEAD': self.wfile.write(data)
     def send_file(self,fileobj,size,ctype,attachment):
-        """Große Antwort (z. B. Kassenprüfer-Paket) stückweise aus einer Datei senden."""
-        self.head(200,ctype,size,attachment=attachment);shutil.copyfileobj(fileobj,self.wfile,1024*1024)
+        """Große Antwort (z. B. Kassenprüfer-Paket) stückweise aus einer Datei senden – höchstens SENDEN_SEKUNDEN insgesamt: die Zeitgrenze
+        je Schreibvorgang allein ließe einen langsam lesenden Client Verbindung, Export und temporäre Kopie beliebig lange belegen."""
+        self.head(200,ctype,size,attachment=attachment);ende=time.monotonic()+SENDEN_SEKUNDEN
+        while chunk:=fileobj.read(1024*1024):
+            rest=ende-time.monotonic()
+            if rest<=0: raise TimeoutError('Frist zum Senden abgelaufen.')
+            self.connection.settimeout(min(rest,self.timeout));self.wfile.write(chunk)
     def head(self,status,ctype,length,cookie=None,attachment=None,inline=None,frame=False,encoding=None):
         self.send_response(status);self.send_header('Content-Type',ctype);self.send_header('Content-Length',str(length))
         if encoding: self.send_header('Content-Encoding',encoding)
@@ -303,6 +437,12 @@ class Handler(BaseHTTPRequestHandler):
         if inline: self.send_header('Content-Disposition',f'inline; filename="{inline}"')
         self.end_headers()
     timeout=30    # Sekunden je Lese-/Schreibvorgang: hängende Verbindungen belegen keinen Thread auf Dauer
+    frist_kopf=10          # Sekunden für Anfragezeile und Kopfzeilen zusammen (vor jeder Anmeldung) – feste Frist, siehe Frist
+    mindestrate=20_000     # Bytes je Sekunde für den Inhalt: 15 MB dürfen rund 13 Minuten brauchen (langsame Uploads über Tailscale)
+    def setup(self):
+        super().setup()   # eine Anfrage je Verbindung (HTTP/1.0): die Frist beginnt mit der Verbindung
+        self.frist=Frist(self.rfile.detach(),self.connection,time.monotonic()+self.frist_kopf)
+        self.rfile=io.BufferedReader(self.frist)
     server_version='JU-Finanzen';sys_version=''   # keine Python-Version im Kopf der Antworten
     def valid_host(self): return (self.headers.get('Host') or '').lower() in allowed_hosts(self.server.server_port)
     def via_https(self):
@@ -374,9 +514,11 @@ class Handler(BaseHTTPRequestHandler):
         if wait: return fehler('gesperrt')
         try: info=keycloak.anmeldung_abschliessen(KEYCLOAK,vorgang,query)
         except keycloak.KeycloakFehler: return fehler('abgebrochen' if query.get('error')==['access_denied'] else 'fehler',grund='keycloak')
-        row=store.db.execute(f'SELECT id,name,totp_pflicht,{rollen.GILT} AS gilt FROM users WHERE keycloak_id=?',(info['sub'],)).fetchone()
+        row=store.db.execute(f'SELECT id,name,totp_pflicht,password,sitzung_stand,sitzung_beendet_am,{rollen.GILT} AS gilt FROM users WHERE keycloak_id=?',(info['sub'],)).fetchone()
         if not row: return fehler('kein-zugang',grund='unbekannt')
         if not row['gilt']: return fehler('kein-zugang',row['name'],'inaktiv')
+        if row['sitzung_beendet_am']>=vorgang['erstellt']: return fehler('kein-zugang',row['name'],'beendet')   # überall abgemeldet, nachdem der Vorgang begann
+        fp=zugang.fingerprint(row['password'],row['sitzung_stand'])   # Sitzung hängt am hier gelesenen Stand – ein Abmelden danach beendet auch sie
         try: ohne_app=bool(row['totp_pflicht']) and not KC_ADMIN.hat_app(info['sub'])
         except keycloak.KeycloakFehler: return fehler('fehler',row['name'],'keycloak')
         if ohne_app: return fehler('app',row['name'],'app')
@@ -388,11 +530,12 @@ class Handler(BaseHTTPRequestHandler):
         THROTTLE.succeeded(keys)
         if vorgang['aktion']=='passwort' and query.get('kc_action_status')==['success']:   # neues Passwort: andere Sitzungen enden
             rollen.sitzungen_beenden(store.db,row['id']);log(f'Passwort über Keycloak geändert: {row["name"]}, andere Sitzungen beendet')
+            fp=zugang.fingerprint(row['password'],row['sitzung_stand']+1)   # geschriebener Stand; ein weiteres Hochzählen beendet auch diese Sitzung
         for k,v in list(SESSIONS.items()):   # eine ältere Sitzung dieses Browsers endet
             if s is not None and v is s: SESSIONS.pop(k,None)
         log(f'Angemeldet über Keycloak: {row["name"]} ({self.who()})')
-        sicherheit.ereignis(store.db,'anmeldung',row['name'],self.device(),{'keycloak':True})
-        sid,_=self.new_session(row['name'])
+        anmeldung_festhalten(store.db,'anmeldung',row['name'],self.device(),{'keycloak':True})
+        sid,_=self.new_session(row['name'],fp)
         return self.redirect('/',[*weg,self.cookie(sid)])
     def session(self):
         if hasattr(self,'_session'): return self._session
@@ -402,12 +545,13 @@ class Handler(BaseHTTPRequestHandler):
         if s: s['seen']=now
         self._session=s
         return s
-    def new_session(self,actor):
+    def new_session(self,actor,fp):
+        """Neue Sitzung, gebunden an den Fingerabdruck `fp` des Stands, den die Anmeldung geprüft hat (nie neu gelesen)."""
         now=time.time()
         for k,v in list(SESSIONS.items()):   # abgelaufene Sitzungen aufräumen
             if v['expires']<=now or now-v['seen']>IDLE_MINUTES*60: SESSIONS.pop(k,None)
         sid=secrets.token_urlsafe(32);SESSIONS[sid]={'actor':actor,'csrf':secrets.token_urlsafe(32),'expires':now+SESSION_HOURS*3600,'seen':now,
-                                                     'fp':user_fingerprint(actor),'created':now,'geraet':self.device()}
+                                                     'fp':fp,'created':now,'geraet':self.device()}
         self._session=SESSIONS[sid]
         return sid,SESSIONS[sid]
     def sitzungen(self):
@@ -423,6 +567,8 @@ class Handler(BaseHTTPRequestHandler):
             if k=='*': art,wert='alle',''
             elif kind=='name':
                 user=zugang.find_user(store.db,value);art,wert='Name',user['name'] if user else 'unbekannter Name'
+            elif kind=='sitzung':   # Passwortbestätigung/-wechsel: Person der Sitzung (öffentliche Kennung wie in `sitzungen`)
+                art,wert='Sitzung',next((v['actor'] for sid,v in list(SESSIONS.items()) if hashlib.sha256(sid.encode()).hexdigest()[:16]==value),'beendete Sitzung')
             else: art,wert='Gerät',value
             result.append({'key':hashlib.sha256(k.encode()).hexdigest()[:16],'art':art,'wert':wert,'versuche':n,'wartet_sekunden':w})
         return result
@@ -449,6 +595,21 @@ class Handler(BaseHTTPRequestHandler):
         if (method,path) in CONFIRM and time.time()-s.get('confirmed',0)>CONFIRM_SECONDS:
             self.send(428,{'error':'Bitte zur Bestätigung dein Passwort eingeben.','confirm':True});return True
         return False
+    def export_beginnen(self,method,path):
+        """Export aller Daten (EXPORT_WEGE): je Person höchstens einer gleichzeitig, insgesamt EXPORTE_MAX – sonst 429. True = Antwort gesendet.
+        Frei wird der Platz in export_ende (finally von do_GET/do_POST)."""
+        if (method,path) not in EXPORT_WEGE: return False
+        actor=self.session()['actor']
+        with EXPORT_LOCK:
+            voll=actor in EXPORTE or len(EXPORTE)>=EXPORTE_MAX
+            if not voll: EXPORTE.add(actor);self._export=actor
+        if voll: self.send(429,{'error':'Es läuft schon ein Export.'})
+        return voll
+    def export_ende(self):
+        """Platz eines Exports wieder freigeben (siehe export_beginnen)."""
+        actor=getattr(self,'_export',None);self._export=None
+        if actor is not None:
+            with EXPORT_LOCK: EXPORTE.discard(actor)
     def sperre_info(self,store,s):
         """Sperre für /api/status: nur für Angemeldete; Grund und Auslöser nur mit „Sicherheit lesen“."""
         sp=sicherheit.sperre(store.db) if s else None
@@ -479,7 +640,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if daten is None: status,art=schutz.eingang(DB,self.adresse(),self.path,self.headers.get('User-Agent',''),bool(self.session()),not self.same_site())
             else: status,art=schutz.inhalt(DB,self.adresse(),daten)
-        except Exception:
+        except Exception as e:
+            if belegt(e) and not hasattr(self,'_session'):   # Sitzung nicht prüfbar: sie bleibt, die Anfrage später wiederholen
+                self.close_connection=True;self.send(503,{'error':BELEGT});return True
             log_error('Abwehr');return False
         if art: self._abwehr=art
         if not status: return False
@@ -518,8 +681,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host(): return self.send(403,{'error':'Ungültiger Host.'})
         parsed=urlparse(self.path);path=parsed.path;query=parse_qs(parsed.query)
         if path.startswith('/api/') and not self.same_site(): return self.send(403,{'error':'Ungültige Anfrageherkunft.'})
-        store=Store(DB)
+        store=None
         try:
+            store=Store(DB)
             if path=='/api/status':
                 s=self.session()
                 configured=any(zugang.is_set(u['password']) for u in store.rows('SELECT password FROM users'))
@@ -536,7 +700,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.session(): return self.send(401,{'error':'Bitte anmelden.'})
                 rights=self.rights(store)
                 if not rollen.allowed(rights,rollen.required('GET',path)): return self.verweigert(store,path)
-                if self.gesperrt(store,rights,'GET',path) or self.braucht_bestaetigung('GET',path): return
+                if self.gesperrt(store,rights,'GET',path) or self.braucht_bestaetigung('GET',path) or self.export_beginnen('GET',path): return
                 if path=='/api/sicherheit':
                     lage=sicherheit.lagebild(store.db,self.sitzungen(),self.sperren(store),sicherung.last_daily(backups_dir()/'Automatisch'),ROOT)
                     bericht=schutz.serverschutz();https=bool(ADDRESSES) and all(a.startswith('https://') for a in ADDRESSES)
@@ -643,6 +807,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200,berichte.monthly_pdf(store,day),'application/pdf',inline=f'Monatsbericht-{day[:7]}.pdf')
                 if path=='/api/pruefpaket.zip':
                     year=int(query['year'][0])
+                    platz_pruefen()
                     with tempfile.TemporaryFile(dir=DATA) as tmp:  # Datei für Datei auf die Platte, nicht alles im Speicher
                         berichte.audit_package(store,year,DATA,tmp)
                         size=tmp.tell();tmp.seek(0)
@@ -718,7 +883,10 @@ class Handler(BaseHTTPRequestHandler):
                     year=int(query['year'][0]);kv=query.get('kv',[''])[0] or None
                     if kv and kv not in dict(KVS): raise ValueError('Unbekannter Kreisverband.')
                     return self.send(200,mitgliederkonto.overview_csv(store,year,kv),'text/csv; charset=utf-8',attachment=f"Mitgliederkonten-{year}{'-'+kv if kv else ''}.csv")
-                if path=='/api/kv-detail': return self.send(200,kvbudget.detail(store,query['kv'][0],int(query['year'][0])))
+                if path=='/api/kv-detail':
+                    d=kvbudget.detail(store,query['kv'][0],int(query['year'][0]))
+                    if not rollen.can(rights,'buchhaltung'): d['payments']=[]   # Beitragseingänge je Mitglied gehören zur Buchhaltung (rollen.AREAS)
+                    return self.send(200,d)
                 if path=='/api/donations':
                     year=int(query['year'][0])
                     return self.send(200,{'donations':kvbudget.donations(store,year),'cash':kvbudget.cash_list(store),'closings':kvbudget.closings(store),'closing_due':kvbudget.closing_due(store)})
@@ -751,12 +919,13 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/backup':
                     sicherheit.ereignis(store.db,'sicherung',self.session()['actor'],self.device())
                     # ZIP über eine temporäre Datei (nicht im Arbeitsspeicher, auch bei vielen Belegen)
+                    platz_pruefen()
                     with tempfile.TemporaryDirectory(dir=DATA) as td, tempfile.TemporaryFile(dir=DATA) as out:
                         target=Path(td)/'finanzen.sqlite3'; dest=sqlite3.connect(target);store.db.backup(dest);dest.close()
                         with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as z:
                             z.write(target,'Daten/finanzen.sqlite3')
                             for f in (DATA/'Importe').glob('*'): z.write(f,'Daten/Importe/'+f.name)
-                            for f in (DATA/'Belege').glob('*'): z.write(f,'Daten/Belege/'+f.name)
+                            for f in (DATA/'Belege').glob('[!.]*'): z.write(f,'Daten/Belege/'+f.name)   # ohne versteckte (.teilweise-… von save_receipt)
                         size=out.tell();out.seek(0)
                         return self.send_file(out,size,'application/zip','JU-Sicherung-'+time.strftime('%Y-%m-%d')+'.zip')
                 return self.send(404,{'error':'Nicht gefunden.'})
@@ -767,9 +936,14 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/mail-preview':  # Fehler sichtbar in der eingebetteten Vorschau statt blockiertem Rahmen
                 return self.send(400,f'<p style="font:14px Helvetica,Arial,sans-serif;padding:16px;color:#a32020">{html_escape(str(e) if not isinstance(e,IndexError) else "Vorschau nicht gefunden.")}</p>','text/html; charset=utf-8',frame=True)
             self.send(400,{'error':str(e) if not isinstance(e,IndexError) else 'Nicht gefunden.'})
-        except Exception:
-            log_error('GET '+path);self.send(500,{'error':'Interner Fehler. Die Aktion wurde nicht abgeschlossen.'})
-        finally: store.db.close()
+        except Exception as e:
+            log_error('GET '+path)
+            if getattr(self,'_gezaehlt',False): self.close_connection=True   # Antwort hat schon begonnen (Sendefehler, Frist in send_file): kein zweites send(500)
+            elif belegt(e): self.close_connection=True;self.send(503,{'error':BELEGT})
+            else: self.send(500,{'error':'Interner Fehler. Die Aktion wurde nicht abgeschlossen.'})
+        finally:
+            self.export_ende()
+            if store is not None: store.db.close()
     def do_POST(self):
         if self.abwehr(): return
         if not self.valid_host(): return self.send(403,{'error':'Ungültiger Host.'})
@@ -781,24 +955,36 @@ class Handler(BaseHTTPRequestHandler):
             s=self.session()
             if not s: return self.send(401,{'error':'Bitte anmelden.'})
             if not secrets.compare_digest(self.headers.get('X-CSRF-Token',''),s['csrf']): return self.send(403,{'error':'Sitzung ungültig. Bitte neu anmelden.'})
-        limit=15_000_000 if path in UPLOAD_PATHS else 8_192 if path in PUBLIC_PATHS else 2_000_000
-        try: size=int(self.headers.get('Content-Length','0'))
-        except ValueError: size=-1
-        if not 0<=size<=limit:
-            self.close_connection=True
-            return self.send(413 if size>limit else 400,{'error':'Datei zu groß (maximal 10 MB Rohdaten).' if size>limit and path in UPLOAD_PATHS else 'Ungültige Anfragedaten.'})
-        try: data=json.loads(self.rfile.read(size))
-        except Exception: return self.send(400,{'error':'Ungültige Anfragedaten.'})
-        if not isinstance(data,dict): return self.send(400,{'error':'Ungültige Anfragedaten.'})
-        if s is None and self.abwehr(data): return   # Angriffsmuster im Inhalt nur ohne Anmeldung – Angemeldete dürfen jeden Text speichern
-        store=Store(DB)
+        store=None
         try:
+            store=Store(DB)
+            if s is not None:   # auch Recht, Sperre und Bestätigung vor dem Lesen – abgewiesen bleibt der Inhalt ungelesen, die Verbindung endet
+                rights=self.rights(store)
+                if not rollen.allowed(rights,rollen.required('POST',path)): self.close_connection=True;return self.verweigert(store,path)
+                if self.gesperrt(store,rights,'POST',path) or self.braucht_bestaetigung('POST',path) or self.export_beginnen('POST',path): self.close_connection=True;return
+                if path in ('/api/mail-send','/api/mail-test') and (sicherheit.sperre(store.db) or {}).get('art')=='notfall':
+                    self.close_connection=True;return self.send(503,{'error':'Notfallmodus: Der E-Mail-Versand ist angehalten.'})
+            limit=15_000_000 if path in UPLOAD_PATHS else 8_192 if path in PUBLIC_PATHS else 2_000_000
+            try: size=int(self.headers.get('Content-Length','0'))
+            except ValueError: size=-1
+            if not 0<=size<=limit:
+                self.close_connection=True
+                return self.send(413 if size>limit else 400,{'error':'Datei zu groß (maximal 10 MB Rohdaten).' if size>limit and path in UPLOAD_PATHS else 'Ungültige Anfragedaten.'})
+            self.frist.bis=time.monotonic()+self.frist_kopf+size/self.mindestrate   # Inhalt mit Mindestrate statt nur Zeitgrenze je Lesevorgang
+            try: raw=self.rfile.read(size)
+            except OSError: return self.send(400,{'error':'Ungültige Anfragedaten.'})   # Frist abgelaufen oder Verbindung abgebrochen
+            if raw.count(b'{')+raw.count(b'[')+raw.count(b',')>MAX_JSON_WERTE: return self.send(413,{'error':'Zu viele Angaben in einer Anfrage.'})
+            try: data=json.loads(raw)
+            except Exception: return self.send(400,{'error':'Ungültige Anfragedaten.'})
+            if not isinstance(data,dict): return self.send(400,{'error':'Ungültige Anfragedaten.'})
+            if s is None and self.abwehr(data): return   # Angriffsmuster im Inhalt nur ohne Anmeldung – Angemeldete dürfen jeden Text speichern
             if path=='/api/login':
-                # Benutzername und Passwort; Sperre je Gerät und Benutzername (Versuch wird vorgemerkt), neue Sitzung
-                keys=('geraet:'+self.device(),'name:'+' '.join(str(data.get('name') or '').split()).lower()[:80])
+                # Benutzername und Passwort; Sperre nur je Gerät (Versuch wird vorgemerkt) – fremde Fehlversuche sperren niemanden aus,
+                # Fehlanmeldungen je Name meldet sicherheit; neue Sitzung am geprüften Stand
+                keys=('geraet:'+self.device(),)
                 wait=THROTTLE.attempt(keys)
                 if wait: return self.send(429,{'error':f'Zu viele Fehlversuche. Bitte {wait_text(wait)} warten.','wait':wait})
-                actor=zugang.check_login(store.db,data.get('name'),data.get('password'))
+                actor,fp=zugang.check_login(store.db,data.get('name'),data.get('password'),fingerabdruck=True) or (None,None)
                 if actor and keycloak_mode() and not notzugang(store.db,actor): actor=None   # Keycloak-Betrieb: Passwort nur als Notzugang
                 if not actor:
                     log('Anmeldung fehlgeschlagen ('+self.who()+')')
@@ -806,34 +992,30 @@ class Handler(BaseHTTPRequestHandler):
                     sicherheit.ereignis(store.db,'anmeldung_fehl',known['name'] if known else '',self.device(),{'name_bekannt':bool(known)})
                     return self.send(401,{'error':'Benutzername oder Passwort ist falsch.'})
                 THROTTLE.succeeded(keys);log(f'Angemeldet: {actor} ({self.who()})')
-                sicherheit.ereignis(store.db,'notzugang' if keycloak_mode() else 'anmeldung',actor,self.device())
-                sid,s=self.new_session(actor);return self.send(200,{'csrf':s['csrf'],'user':actor},cookie=self.cookie(sid))
+                anmeldung_festhalten(store.db,'notzugang' if keycloak_mode() else 'anmeldung',actor,self.device())
+                sid,s=self.new_session(actor,fp);return self.send(200,{'csrf':s['csrf'],'user':actor},cookie=self.cookie(sid))
             actor=s['actor'];result={'ok':True}
-            rights=self.rights(store)
-            if not rollen.allowed(rights,rollen.required('POST',path)): return self.verweigert(store,path)
-            if self.gesperrt(store,rights,'POST',path) or self.braucht_bestaetigung('POST',path): return
-            if path in ('/api/mail-send','/api/mail-test') and (sicherheit.sperre(store.db) or {}).get('art')=='notfall':
-                return self.send(503,{'error':'Notfallmodus: Der E-Mail-Versand ist angehalten.'})
             if path=='/api/logout':
                 for k,v in list(SESSIONS.items()):
                     if v is s: del SESSIONS[k]
+                if not any(v['actor']==actor for v in SESSIONS.values()): drop_previews(actor)   # offene Importvorschauen nicht im Speicher halten
                 kc_abmelden(store.db,actor)   # auch bei Keycloak abmelden (Keycloak-Betrieb)
                 return self.send(200,result,cookie=self.cookie())
             elif path=='/api/password':
                 # eigenes Passwort ändern: altes Passwort nötig; andere Sitzungen dieses Benutzers enden
                 if keycloak_mode() and not notzugang(store.db,actor):
                     raise ValueError('Dein Passwort änderst du bei Keycloak: Einstellungen → Anmeldung → „Passwort ändern“.')
-                keys=('geraet:'+self.device(),'name:'+actor.lower())
+                keys=('geraet:'+self.device(),'sitzung:'+hashlib.sha256(self.session_id().encode()).hexdigest()[:16])   # nur eigene Fehlversuche zählen
                 wait=THROTTLE.attempt(keys)
                 if wait: return self.send(429,{'error':f'Zu viele Fehlversuche. Bitte {wait_text(wait)} warten.','wait':wait})
                 if not zugang.check_login(store.db,actor,data.get('current')): raise ValueError('Das bisherige Passwort ist falsch.')
                 THROTTLE.succeeded(keys)
                 if data.get('new')!=data.get('repeat'): raise ValueError('Die beiden neuen Passwörter stimmen nicht überein.')
                 if data.get('new')==data.get('current'): raise ValueError('Bitte ein anderes Passwort als bisher wählen.')
-                zugang.set_password(store.db,actor,data.get('new'),actor)
+                fp=zugang.set_password(store.db,actor,data.get('new'),actor,vorher=s['fp'])   # nur vom Stand dieser Sitzung aus
                 for k,v in list(SESSIONS.items()):
                     if v['actor']==actor and v is not s: SESSIONS.pop(k,None)
-                s['fp']=user_fingerprint(actor)   # eigene Sitzung bleibt gültig
+                s['fp']=fp   # eigene Sitzung bleibt gültig – geschriebener Stand, nicht neu gelesen
                 log(f'Passwort geändert: {actor}')
             elif path in ('/api/benutzer-abgleichen','/api/benutzer-startpasswort','/api/benutzer-app-zuruecksetzen') and not keycloak_mode():
                 return self.send(404,{'error':'Nur bei Anmeldung über Keycloak.'})
@@ -841,7 +1023,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Passwortbestätigung für kritische Aktionen; Fehlversuche zählen wie bei der Anmeldung.
                 # Keycloak-Betrieb: nur der Notzugang bestätigt mit Passwort, alle anderen melden sich erneut bei Keycloak an
                 if keycloak_mode() and not notzugang(store.db,actor): raise ValueError('Bitte zur Bestätigung erneut über Keycloak anmelden.')
-                keys=('geraet:'+self.device(),'name:'+actor.lower())
+                keys=('geraet:'+self.device(),'sitzung:'+hashlib.sha256(self.session_id().encode()).hexdigest()[:16])   # nur eigene Fehlversuche zählen
                 wait=THROTTLE.attempt(keys)
                 if wait: return self.send(429,{'error':f'Zu viele Fehlversuche. Bitte {wait_text(wait)} warten.','wait':wait})
                 if not zugang.check_login(store.db,actor,data.get('password')):
@@ -889,7 +1071,7 @@ class Handler(BaseHTTPRequestHandler):
                 result.update(r)
             elif path in ('/api/benutzer-startpasswort','/api/benutzer-app-zuruecksetzen'):
                 # neues Startpasswort bzw. Authenticator-App entfernen; danach überall abmelden (Programm und Keycloak)
-                uid=rollen._id(data.get('id'));u=store.db.execute('SELECT name,keycloak_id FROM users WHERE id=?',(uid,)).fetchone()
+                uid=rollen._id(data.get('id'));u=store.db.execute('SELECT name,keycloak_id,password,sitzung_stand FROM users WHERE id=?',(uid,)).fetchone()
                 if not u: raise ValueError('Person nicht gefunden.')
                 if not u['keycloak_id']: raise ValueError('Die Person ist noch nicht mit Keycloak verbunden – bitte zuerst „Mit Keycloak abgleichen“.')
                 if path=='/api/benutzer-startpasswort':
@@ -897,7 +1079,8 @@ class Handler(BaseHTTPRequestHandler):
                 else: KC_ADMIN.app_zuruecksetzen(u['keycloak_id'])
                 with store.db: rollen._audit(store.db,actor,'Startpasswort neu vergeben' if path.endswith('startpasswort') else 'Authenticator-App zurückgesetzt',{'benutzer':u['name']})
                 rollen.sitzungen_beenden(store.db,uid);kc_abmelden(store.db,u['name'])
-                if u['name']==actor: s['fp']=user_fingerprint(actor)   # die eigene, gerade bestätigte Sitzung bleibt
+                if u['name']==actor and s['fp']==zugang.fingerprint(u['password'],u['sitzung_stand']):   # die eigene, gerade bestätigte Sitzung bleibt
+                    s['fp']=zugang.fingerprint(u['password'],u['sitzung_stand']+1)   # gelesener Stand + 1 statt neu lesen: eine Änderung dazwischen beendet auch sie
             elif path=='/api/rolle': result['id']=rollen.save_role(store.db,data,actor)
             elif path=='/api/rolle-loeschen': rollen.delete_role(store.db,data.get('id') or 0,actor)
             elif path=='/api/settings': store.save_settings(data,actor)
@@ -917,57 +1100,59 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/ov-gebiet': result={'stadtteile':__import__('ovabgleich').gebiet_speichern(store,DATA,data.get('id'),data.get('stadtteile'),actor)}
             elif path=='/api/ov-abgleich':   # ausgewählte Vorschläge übernehmen – vorher sichern (viele Mitglieder auf einmal)
                 __import__('ovabgleich').auswahl(data.get('aendern',[]),data.get('fest',[]))   # ungültige oder leere Auswahl: keine Sicherung
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-ov-abgleich')
-                result={**__import__('ovabgleich').uebernehmen(store,DATA,data.get('aendern',[]),data.get('fest',[]),actor),'backup':saved.name}
+                saved,res=vor_aenderung(store,'vor-ov-abgleich',lambda: __import__('ovabgleich').uebernehmen(store,DATA,data.get('aendern',[]),data.get('fest',[]),actor),
+                                        nichts=lambda r: not (r['geaendert'] or r['fest']))   # alles übersprungen: keine Sicherung behalten
+                result={**res,'backup':saved.name if saved else None}
             elif path=='/api/mitglieder-liste':   # Auswahl als CSV, Etiketten oder Anschreiben (mitgliederlisten.py, 0.43) – enthält Kontaktdaten
                 body,kind,name=__import__('mitgliederlisten').datei(store,data,actor);return self.send(200,body,kind,attachment=name)
             elif path=='/api/members-preview':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
                 # Kennwort einer geschützten Excel-Datei: nur zum Entschlüsseln im Arbeitsspeicher, nie gespeichert oder protokolliert
-                preview=mitglieder.preview(store,raw,Path(data['filename']).name,data.get('password') or None);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'members','actor':actor,'created':time.time(),'preview':preview}
+                preview=mitglieder.preview(store,raw,Path(data['filename']).name,data.get('password') or None)
+                token=keep_preview(actor,kind='members',preview=preview)
                 result={'token':token,'filename':preview['filename'],'columns':preview['columns'],'counts':preview['counts'],'guests':preview['guests'],'missing':preview['missing'],
                         'new_ovs':preview['new_ovs'],
                         'rows':[{k:r.get(k) for k in ('row_no','action','error','warning','changes','name','number','kv','ov')}|{k:(r.get('values') or {}).get(k) for k in ('city','guest','dues_free','dues')} for r in preview['rows']]}
             elif path=='/api/members-import':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='members' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-mitgliederimport')
-                result={**mitglieder.apply(store,p['preview'],data.get('selected') or [],actor),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                auswahl_pruefen(p['preview']['rows'],data.get('selected'),'action',('new','update'),'Keine Zeilen ausgewählt.')
+                saved,res=vor_aenderung(store,'vor-mitgliederimport',lambda: mitglieder.apply(store,p['preview'],data.get('selected') or [],actor),data['token'])
+                result={**res,'backup':saved.name}
             elif path=='/api/austritte-vorschau':   # Austritte aus einer Datei abgleichen (austritte.py, 0.61): nur Vorschau, nichts gespeichert
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=__import__('austritte').vorschau(store,raw,Path(data['filename']).name,data.get('password') or None);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'austritte','actor':actor,'created':time.time(),'preview':preview}
+                preview=__import__('austritte').vorschau(store,raw,Path(data['filename']).name,data.get('password') or None)
+                token=keep_preview(actor,kind='austritte',preview=preview)
                 result={**preview,'token':token,'rows':[{k:v for k,v in r.items() if k!='kontostand'} for r in preview['rows']]}   # Beträge bleiben auf dem Server
             elif path=='/api/austritte-uebernehmen':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='austritte' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-austritte')
-                result={**__import__('austritte').uebernehmen(store,p['preview'],data.get('selected'),actor,data.get('grund')),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                auswahl_pruefen(p['preview']['rows'],data.get('selected'),'state',__import__('austritte').WAEHLBAR,'Keine Zeilen ausgewählt.')
+                saved,res=vor_aenderung(store,'vor-austritte',lambda: __import__('austritte').uebernehmen(store,p['preview'],data.get('selected'),actor,data.get('grund')),data['token'])
+                result={**res,'backup':saved.name}
             elif path=='/api/gliederung-vorschau':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=gliederung.preview(store,raw,Path(data['filename']).name,data.get('password') or None);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'gliederung','actor':actor,'created':time.time(),'preview':preview}
+                preview=gliederung.preview(store,raw,Path(data['filename']).name,data.get('password') or None)
+                token=keep_preview(actor,kind='gliederung',preview=preview)
                 result={**preview,'token':token}
             elif path=='/api/gliederung-import':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='gliederung' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
                 if not any(x['action']=='new' for x in p['preview']['items']): raise ValueError('Keine neuen Ortsverbände in der Datei.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-gliederung-import')
-                result={**gliederung.apply_import(store,p['preview'],actor),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                saved,res=vor_aenderung(store,'vor-gliederung-import',lambda: gliederung.apply_import(store,p['preview'],actor),data['token'],nichts=lambda r: not r['created'])
+                result={**res,'backup':saved.name if saved else None}
             elif path=='/api/ortsverband': result={'id':gliederung.save_ov(store,data,actor,int(data['id']) if data.get('id') else None)}
             elif path=='/api/ortsverband-status': gliederung.set_active(store,int(data['id']),data.get('active'),actor)
             elif path=='/api/ortsverband-loeschen': gliederung.delete_ov(store,int(data['id']),actor)
             elif path=='/api/kv-nummern': result={'changed':gliederung.set_cdu_numbers(store,data.get('numbers'),actor)}
             elif path=='/api/sepa-vorschau':
-                prune_previews()   # alte Vorschauen (mit Datei) nicht im Speicher halten
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=sepadatei.preview(store,raw,Path(str(data.get('filename') or 'SEPA.xml')).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'sepa','actor':actor,'created':time.time(),'preview':preview,'raw':raw}
+                preview=sepadatei.preview(store,raw,Path(str(data.get('filename') or 'SEPA.xml')).name)
+                token=keep_preview(actor,kind='sepa',preview=preview,raw=raw)
                 result={**sepadatei.public(preview),'token':token}
             elif path=='/api/sepa-begleitzettel':   # PDF zur Lastschriftdatei: Spalte „Zahler“ (sepadatei.add_payers)
                 p=PREVIEWS.get(str(data.get('token','')))
@@ -1019,17 +1204,16 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/kv-values': result={'changed':kvbudget.set_values(store,int(data['year']),data.get('kv'),{k:data[k] for k in kvbudget.VALUE_FIELDS if k in data},actor)}
             elif path=='/api/kv-label': kvbudget.set_label(store,int(data['journal']),data.get('label'),data.get('recipient'),actor)
             elif path=='/api/preview-kv-master':
-                prune_previews()
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=kvabgleich.preview(store,raw,Path(str(data.get('filename') or 'Masterdatei.xlsx')).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'kvmaster','actor':actor,'created':time.time(),'raw':raw}
+                preview=kvabgleich.preview(store,raw,Path(str(data.get('filename') or 'Masterdatei.xlsx')).name)
+                token=keep_preview(actor,kind='kvmaster',raw=raw)
                 result={'token':token,**preview}
             elif path=='/api/import-kv-master':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='kvmaster' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-kv-abgleich')
-                result={'counts':kvabgleich.execute(store,p['raw'],actor),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                saved,counts=vor_aenderung(store,'vor-kv-abgleich',lambda: kvabgleich.execute(store,p['raw'],actor),data['token'],nichts=lambda c: not any(c.values()))
+                result={'counts':counts,'backup':saved.name if saved else None}
             elif path=='/api/member-update': result={'id':store.update_member(int(data['id']),data,actor)}
             elif path=='/api/member-austritt': result={'id':mitglieder.austritt(store,data.get('id'),data.get('left_on'),data.get('reason'),actor)}
             elif path=='/api/member-delete':
@@ -1066,14 +1250,15 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/rpj-import-vorschau':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>5_000_000: raise ValueError('Datei zu groß.')
-                preview=rpj.preview_import(store,raw,Path(data['filename']).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'rpj','actor':actor,'created':time.time(),'preview':preview}
+                preview=rpj.preview_import(store,raw,Path(data['filename']).name)
+                token=keep_preview(actor,kind='rpj',preview=preview)
                 result={'token':token,**preview}
             elif path=='/api/rpj-import':
                 p=PREVIEWS.get(str(data.get('token','')))
                 if not p or p['kind']!='rpj' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-rpj-import')
-                result={**rpj.apply_import(store,p['preview'],data.get('selected') or [],actor),'backup':saved.name};del PREVIEWS[str(data['token'])]
+                auswahl_pruefen(p['preview']['rows'],data.get('selected'),'action',('new','update'),'Keine neuen oder geänderten Projekte ausgewählt.')
+                saved,res=vor_aenderung(store,'vor-rpj-import',lambda: rpj.apply_import(store,p['preview'],data.get('selected') or [],actor),data['token'])
+                result={**res,'backup':saved.name}
             elif path=='/api/kasse-anfang': kasse.set_opening(store,data.get('day',''),data.get('amount',''),actor,kasse.kennung(data.get('kasse')))   # von außen nur die Kennung
             elif path=='/api/kasse-neu': result={'id':kasse.add(store,data,actor)}
             elif path=='/api/kasse-umbenennen': kasse.rename(store,kasse.kennung(data.get('kasse')),data.get('name'),actor)
@@ -1087,7 +1272,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/bill-release': verbindlichkeiten.release(store,int(data['id']),actor)
             elif path=='/api/cash-donation': result={'id':kvbudget.save_cash(store,data,actor,int(data['id']) if data.get('id') else None)}
             elif path=='/api/kv-close': kvbudget.close_year(store,int(data['year']),actor)
-            elif path=='/api/kv-transfer': result={'id':kvbudget.transfer(store,data,actor)}
+            elif path=='/api/kv-transfer':
+                if data.get('bill_id') and not rollen.can(rights,'buchhaltung'): return self.verweigert(store,path)   # Eingangsrechnungen (Nummer, Gläubiger) nur mit „Buchhaltung lesen“
+                result={'id':kvbudget.transfer(store,data,actor)}
             elif path=='/api/kv-transfer-reverse': kvbudget.reverse_transfer(store,int(data['id']),data.get('reason'),actor)
             elif path=='/api/mandate': result={'reference':lastschrift.create_mandate(store,int(data['member']),data,actor)}
             elif path=='/api/mandate-revoke': lastschrift.revoke_mandate(store,int(data['id']),data.get('reason'),actor)
@@ -1101,8 +1288,8 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/quarter-review': freigabe.record_review(store,int(data['year']),int(data['quarter']),data,actor)
             elif path=='/api/bill-writeoff': verbindlichkeiten.write_off(store,int(data['id']),data.get('reason',''),actor)
             elif path=='/api/series-preview':
-                prune_previews();preview=store.series_preview(data);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'series','actor':actor,'created':time.time(),'preview':preview,'request':data}
+                preview=store.series_preview(data)
+                token=keep_preview(actor,kind='series',preview=preview,request=data)
                 result={'token':token,**preview}
             elif path=='/api/series':
                 # Festgeschrieben wird genau die geprüfte Vorschau; der Schlüssel gilt nur einmal (kein Doppelklick-Risiko)
@@ -1121,6 +1308,10 @@ class Handler(BaseHTTPRequestHandler):
                 with store.db: store.audit(actor,'Passwort für E-Mail-Versand entfernt',{})
             elif path=='/api/mail-check': versand.check(store.config())
             elif path=='/api/mail-test':
+                # Verbindungsprobe mit dem erfundenen Beispiel: „Einstellungen“ genügt; echte Rechnung oder Entwurf nur mit dem Recht für diese Daten
+                # (wie GET /api/mail-preview) – Liste erlaubter Schlüssel, weil preview_invoice „id“ vor „sample“ prüft
+                need=() if set(data)<={'sample'} else ('buchhaltung','mitglieder') if 'dues' in data else ('buchhaltung',)
+                if not all(rollen.can(rights,area) for area in need): return self.verweigert(store,path)
                 cfg=store.config();inv=preview_invoice(store,data,actor);to=versand.send_test(cfg,inv)
                 with store.db: store.audit(actor,'Testmail gesendet',{'an':to,'rechnung':inv['number']})
                 result={'to':to}
@@ -1132,26 +1323,25 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/preview-bank':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=store.preview_bank(raw,Path(data['filename']).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'bank','actor':actor,'created':time.time(),'preview':preview,'raw':raw}
+                preview=store.preview_bank(raw,Path(data['filename']).name)
+                token=keep_preview(actor,kind='bank',preview=preview,raw=raw)
                 result={'token':token,**preview}
             elif path=='/api/preview-master':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
-                preview=uebernahme.preview(store,raw,Path(data['filename']).name);token=secrets.token_urlsafe(20)
-                PREVIEWS[token]={'kind':'master','actor':actor,'created':time.time(),'preview':preview,'raw':raw}
+                preview=uebernahme.preview(store,raw,Path(data['filename']).name)
+                token=keep_preview(actor,kind='master',preview=preview,raw=raw)
                 result={'token':token,'filename':preview['filename'],'sheets':preview['sheets'],'summary':preview['summary'],'notes':preview['notes'],'rows':[{k:r.get(k) for k in MASTER_ROW_FIELDS} for r in preview['rows']]}
             elif path=='/api/import-master':
                 p=PREVIEWS.get(data['token'])
                 if not p or p['kind']!='master' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Vorschau abgelaufen. Datei erneut auswählen.')
-                saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-excel-uebernahme')
-                keep_original(p['preview'],p['raw'])
-                result={'counts':uebernahme.execute(store,p['preview'],actor),'backup':saved.name};del PREVIEWS[data['token']]
+                if store.db.execute('SELECT 1 FROM imports WHERE hash=?',(p['preview']['hash'],)).fetchone(): raise ValueError('Diese Datei wurde bereits übernommen.')   # vor der Sicherung
+                saved,counts=vor_aenderung(store,'vor-excel-uebernahme',lambda: keep_original(store,p,lambda: uebernahme.execute(store,p['preview'],actor)),data['token'])
+                result={'counts':counts,'backup':saved.name}
             elif path=='/api/import-bank':
                 p=PREVIEWS.get(data['token'])
                 if not p or p['kind']!='bank' or p['actor']!=actor or time.time()-p['created']>1800: raise ValueError('Importvorschau abgelaufen. Datei erneut auswählen.')
-                keep_original(p['preview'],p['raw'])
-                result={'count':store.import_bank(p['preview'],data['selected'],actor)};del PREVIEWS[data['token']]
+                result={'count':keep_original(store,p,lambda: store.import_bank(p['preview'],data['selected'],actor))};PREVIEWS.pop(data['token'],None)
             elif path=='/api/book': store.book(int(data['id']),data['parts'],actor,data.get('learn') is True,data.get('confirm_no_bill') is True)
             elif path=='/api/park': workflow.park(store,int(data['id']),data.get('reason',''),actor)
             elif path=='/api/umsatz-notiz': result={'notiz':umsatzakte.notiz(store,data.get('id'),data.get('text'),actor)}
@@ -1175,9 +1365,14 @@ class Handler(BaseHTTPRequestHandler):
         except mitglieder.PasswordNeeded as e: self.send(400,{'error':str(e),'password':e.state})   # Oberfläche fragt das Kennwort ab
         except keycloak.KeycloakFehler as e: self.send(502,{'error':str(e)})   # Meldung ohne Tokens oder Antwortinhalte
         except (ValueError,KeyError,TypeError) as e: self.send(400,{'error':str(e)})
-        except Exception:
-            log_error('POST '+path);self.send(500,{'error':'Interner Fehler. Die Aktion konnte nicht abgeschlossen werden.'})
-        finally: store.db.close()
+        except Exception as e:
+            log_error('POST '+path)
+            if getattr(self,'_gezaehlt',False): self.close_connection=True   # Antwort hat schon begonnen (Sendefehler): kein zweites send(500)
+            elif belegt(e): self.close_connection=True;self.send(503,{'error':BELEGT})   # Inhalt evtl. ungelesen: Verbindung endet
+            else: self.send(500,{'error':'Interner Fehler. Die Aktion konnte nicht abgeschlossen werden.'})
+        finally:
+            self.export_ende()
+            if store is not None: store.db.close()
 
 def write_private(name,text):
     """Datei im Datenordner anlegen, die nur der Benutzer lesen kann."""
