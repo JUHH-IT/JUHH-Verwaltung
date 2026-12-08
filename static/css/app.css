@@ -1350,12 +1350,12 @@ table.blatt-tab tr:focus-visible { outline: 2px solid var(--teal); outline-offse
 .ku-tab { width: 100%; min-width: 960px; table-layout: fixed; border-collapse: collapse; font-size: 13px; }
 .ku-tab th, .ku-tab td { padding: 10px 8px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; }
 .ku-tab th:first-child, .ku-tab td:first-child { padding-left: 24px; } .ku-tab th:last-child, .ku-tab td:last-child { padding-right: 24px; }
-.ku-tab thead th { position: sticky; top: 0; z-index: 1; border-top: 0; background: var(--surface); font-weight: 400; color: var(--muted); white-space: nowrap; }
-.ku-tab td.datum { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.ku-tab thead th { position: sticky; top: 0; z-index: 1; border-top: 0; background: var(--surface); font-weight: 400; color: var(--muted); hyphens: manual; }
+.ku-tab td.datum { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .ku-tab .ku-betrag { font-size: 14px; text-align: right; }
 /* Anteile wie in DATEV: Zweck am breitesten, Beleg und Geprüft schmal */
-.ku-tab col.c-datum { width: 8%; } .ku-tab col.c-betrag { width: 9%; } .ku-tab col.c-konto { width: 13%; } .ku-tab col.c-wer { width: 12%; }
-.ku-tab col.c-zweck { width: 17%; } .ku-tab col.c-bank { width: 13%; } .ku-tab col.c-notiz { width: 8%; } .ku-tab col.c-beleg { width: 5%; } .ku-tab col.c-geprueft { width: 7%; }
+.ku-tab col.c-datum { width: 8%; } .ku-tab col.c-datum:first-child { width: 9%; } .ku-tab col.c-betrag { width: 9%; } .ku-tab col.c-konto { width: 13%; } .ku-tab col.c-wer { width: 12%; }
+.ku-tab col.c-zweck { width: 16%; } .ku-tab col.c-bank { width: 13%; } .ku-tab col.c-notiz { width: 8%; } .ku-tab col.c-beleg { width: 5%; } .ku-tab col.c-geprueft { width: 7%; }
 .ku-tab th.ku-betrag { font-size: 13px; font-weight: 400; }
 .ku-zeile { cursor: pointer; }
 .ku-zeile:hover { background: var(--surface-2); }
