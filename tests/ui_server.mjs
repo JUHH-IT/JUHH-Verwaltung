@@ -198,9 +198,13 @@ try {
   await tp.click('#menu-toggle');
   await tp.click('[data-page=bank]');
   await tp.waitForSelector('.ku-zeile');
-  const list = await tp.locator('.ku-liste').boundingBox();
+  await tp.locator('.ku-zeile').first().click();
+  await tp.waitForSelector('.ku-auf .ku-detail');
+  const rahmen = await tp.locator('.ku-tab-rahmen').evaluate((r) => ({ scroll: r.scrollWidth > r.clientWidth, fokus: r.tabIndex === 0 }));
   const detail = await tp.locator('.ku-detail').boundingBox();
-  check(list && detail && detail.x > list.x + list.width - 1, 'Tablet: Kontoumsätze und gewählter Umsatz nebeneinander');
+  check(rahmen.fokus && detail && detail.x >= 0 && detail.x + detail.width <= tp.viewportSize().width
+    && await tp.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 0,
+  'Tablet: Kontoumsätze als Tabelle im verschiebbaren Rahmen, der gewählte Umsatz klappt sichtbar darunter auf, die Seite scrollt nicht seitlich');
   await tp.screenshot({ path: join(shots, 's06-tablet-kontoumsaetze.png') });
   await tp.click('[data-verbuchen]');
   await tp.waitForSelector('.vb-page #book-form');
