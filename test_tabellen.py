@@ -3,12 +3,18 @@
 Speicher wird mit tracemalloc gemessen; ohne die Grenzen belegen dieselben Dateien ein Vielfaches."""
 import io
 import struct
+import time
 import tracemalloc
 import unittest
 import zipfile
 from unittest import mock
 
 import openpyxl
+
+try:
+    import msoffcrypto   # noqa: F401
+except ImportError:      # Paket erst ab Python 3.11
+    msoffcrypto = None
 
 import bankimport
 import kvabgleich
@@ -58,6 +64,22 @@ def xls(zellen, blaetter=1):
     return header + strom + struct.pack('<128I', *fat) + verzeichnis
 
 
+def ole_angabe(art):
+    """`xls` mit einer Angabe weit über der Dateigröße; der letzte Sektor des Stroms zeigt auf sich selbst, olefile liest also so oft,
+    wie angegeben: Strom oder Mini-Stream (Wurzeleintrag) bzw. MiniFAT mit 64 MiB, oder eine DIFAT-Kette mit 100 Sektoren."""
+    raw = bytearray(xls(b''))
+    n = len(raw) // 512 - 3                                        # Sektoren des Workbook-Stroms; danach FAT und Verzeichnis
+    fat, wurzel = 512 * (n + 1), 512 * (n + 2)
+    setze = {fat + 4 * (n - 1): [n - 1]}
+    setze.update({'strom': {wurzel + 248: [64 << 20]},
+                  'wurzel': {wurzel + 116: [n - 1, 64 << 20], wurzel + 248: [100]},
+                  'minifat': {60: [n - 1, 131_072], wurzel + 248: [100]},
+                  'difat': {44: [109 + 127 * 100], 68: [0, 100], 512: [n] * 127 + [0]}}[art])
+    for pos, werte in setze.items():
+        struct.pack_into(f'<{len(werte)}I', raw, pos, *werte)
+    return bytes(raw)
+
+
 def spitze(fn, *args):
     """(Ergebnis oder ValueError-Text, höchster Speicher in MiB) eines Aufrufs."""
     tracemalloc.start()
@@ -103,6 +125,18 @@ class XlsTests(unittest.TestCase):
             self.assertLess(mib, 3, lesen.__name__)
         out, _ = spitze(bank_xls, xls(_boolerr(0, 0), blaetter=tabellen.MAX_BLAETTER + 1))
         self.assertIn('Tabellenblätter', out)
+
+    @unittest.skipIf(msoffcrypto is None, 'msoffcrypto-tool nicht installiert')
+    def test_ole_angabe_ueber_der_dateigroesse(self):
+        for art in ('strom', 'wurzel', 'minifat', 'difat'):
+            with self.subTest(art):
+                raw = ole_angabe(art)
+                self.assertLess(len(raw), 6000)
+                start = time.monotonic()
+                out, mib = spitze(mitglieder_xls, raw)
+                self.assertEqual(out, 'Excel-Datei (.xls) konnte nicht gelesen werden.')
+                self.assertLess(mib, 8)                                  # ohne Prüfung rund 145 MiB (64 MiB angegeben)
+                self.assertLess(time.monotonic() - start, 1)            # DIFAT-Kette ohne Prüfung mehrere Sekunden
 
     def test_kontoauszug_wird_nicht_still_gekuerzt(self):
         zeilen = _label(0, 0, 'Datum') + _label(0, 1, 'Betrag') + b''.join(
