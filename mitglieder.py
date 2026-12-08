@@ -20,6 +20,7 @@ import io
 import itertools
 import json
 import re
+import struct
 import unicodedata
 from datetime import date, datetime, timedelta
 
@@ -566,6 +567,25 @@ OLE = b'\xd0\xcf\x11\xe0'
 MAX_PASSWORD = 255   # Obergrenze von Excel
 
 
+def _ole_lesbar(raw):
+    """Öffnet olefile (in msoffcrypto) die Datei? ValueError, wenn sie eine Tabelle oder einen Datenstrom größer als sich selbst angibt:
+    olefile liest beides in der angegebenen Größe (32-Bit-Felder) ohne Abbruch – 2 KB belegten so Hunderte MB, eine DIFAT-Kette rechnete
+    beliebig lange (Sicherheitsprüfung 12/2026)."""
+    import olefile
+    try:
+        sektor = {9: 512, 12: 4096}.get(struct.unpack_from('<H', raw, 30)[0])  # MS-CFB kennt nur diese Sektorgrößen
+        fat, minifat, difat = struct.unpack_from('<I16xI4xI', raw, 44)         # Zahl der FAT-, MiniFAT- und DIFAT-Sektoren
+        zu_gross = not sektor or max(fat, minifat, difat) * sektor > len(raw)
+        if not zu_gross:
+            with olefile.OleFileIO(io.BytesIO(raw)) as ole:                       # auch der Wurzeleintrag: Größe des Mini-Streams
+                zu_gross = any(e is not None and e.size > len(raw) for e in ole.direntries)
+    except Exception:
+        return False
+    if zu_gross:
+        raise ValueError('Excel-Datei (.xls) konnte nicht gelesen werden.')
+    return True
+
+
 def unlock(raw, password=None):
     """Kennwortgeschützte Excel-Datei (Office-Verschlüsselung, „Kennwort zum Öffnen“) im Arbeitsspeicher entschlüsseln.
     Ungeschützte Dateien kommen unverändert zurück. Das Kennwort wird nirgends gespeichert, protokolliert oder gesichert."""
@@ -578,6 +598,8 @@ def unlock(raw, password=None):
         if 'EncryptionInfo'.encode('utf-16-le') in raw:
             raise ValueError('Die Datei ist mit einem Kennwort geschützt; zum Öffnen fehlt das Paket msoffcrypto-tool.') from None
         return raw
+    if not _ole_lesbar(raw):
+        return raw                                # olefile und damit msoffcrypto scheitern: die normale Prüfung meldet den Fehler
     try:
         office = msoffcrypto.OfficeFile(io.BytesIO(raw))
         encrypted = office.is_encrypted()
