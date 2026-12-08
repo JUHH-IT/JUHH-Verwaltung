@@ -185,15 +185,32 @@ def wait_text(seconds):
     minutes=-(-seconds//60)
     return '1 Minute' if minutes==1 else f'{minutes} Minuten'
 
+BELEGT='Die Datenbank ist gerade belegt. Bitte in einigen Sekunden erneut versuchen.'
+
+def belegt(e):
+    """SQLite meldet „database is locked“: eine andere Verbindung hält die Sperre länger als Store.WARTEN_MS (kein Fehler der Anfrage)."""
+    return isinstance(e,sqlite3.OperationalError) and (getattr(e,'sqlite_errorcode',0)&0xff) in (sqlite3.SQLITE_BUSY,sqlite3.SQLITE_LOCKED)
+
 def user_fingerprint(name):
     """Fingerabdruck aus Passwort-Hash und Sitzungsstand (Servermodus): ändert sich das Passwort – auch über verwaltung.py –
-    oder zählt `rollen.sitzungen_beenden` hoch, enden bestehende Sitzungen bei der nächsten Anfrage."""
+    oder zählt `rollen.sitzungen_beenden` hoch, enden bestehende Sitzungen bei der nächsten Anfrage. Ist die Datenbank belegt,
+    geht der Fehler weiter (`Handler.abwehr` antwortet 503, die Sitzung bleibt) – belegt heißt nicht „Person ungültig“."""
     try:
-        con=sqlite3.connect(f'file:{DB}?mode=ro',uri=True,timeout=5)
+        con=sqlite3.connect(f'file:{DB}?mode=ro',uri=True,timeout=Store.WARTEN_MS/1000)
         try: row=con.execute(f'SELECT password,sitzung_stand FROM users WHERE name=? AND {rollen.GILT}',(name,)).fetchone()
         finally: con.close()
-    except sqlite3.Error: return None
+    except sqlite3.Error as e:
+        if belegt(e): raise
+        return None
     return zugang.fingerprint(row[0],row[1]) if row else None   # deaktiviert oder abgelaufen: keine gültige Sitzung mehr
+
+def anmeldung_festhalten(db,art,person,geraet,detail=None):
+    """Sicherheitsereignis einer erfolgreichen Anmeldung. Ist die Datenbank belegt, gilt die Anmeldung trotzdem – das Serverprotokoll
+    nennt sie ohnehin; sonst scheiterte jede Anmeldung, solange eine andere Verbindung lange schreibt."""
+    try: sicherheit.ereignis(db,art,person,geraet,detail)
+    except sqlite3.OperationalError as e:
+        if not belegt(e): raise
+        log(f'Sicherheitsereignis „{art}“ nicht gespeichert: Datenbank belegt')
 
 def log(text): print(time.strftime('%Y-%m-%d %H:%M:%S')+' '+text,flush=True)
 
@@ -517,7 +534,7 @@ class Handler(BaseHTTPRequestHandler):
         for k,v in list(SESSIONS.items()):   # eine ältere Sitzung dieses Browsers endet
             if s is not None and v is s: SESSIONS.pop(k,None)
         log(f'Angemeldet über Keycloak: {row["name"]} ({self.who()})')
-        sicherheit.ereignis(store.db,'anmeldung',row['name'],self.device(),{'keycloak':True})
+        anmeldung_festhalten(store.db,'anmeldung',row['name'],self.device(),{'keycloak':True})
         sid,_=self.new_session(row['name'],fp)
         return self.redirect('/',[*weg,self.cookie(sid)])
     def session(self):
@@ -623,7 +640,9 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if daten is None: status,art=schutz.eingang(DB,self.adresse(),self.path,self.headers.get('User-Agent',''),bool(self.session()),not self.same_site())
             else: status,art=schutz.inhalt(DB,self.adresse(),daten)
-        except Exception:
+        except Exception as e:
+            if belegt(e) and not hasattr(self,'_session'):   # Sitzung nicht prüfbar: sie bleibt, die Anfrage später wiederholen
+                self.close_connection=True;self.send(503,{'error':BELEGT});return True
             log_error('Abwehr');return False
         if art: self._abwehr=art
         if not status: return False
@@ -662,8 +681,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.valid_host(): return self.send(403,{'error':'Ungültiger Host.'})
         parsed=urlparse(self.path);path=parsed.path;query=parse_qs(parsed.query)
         if path.startswith('/api/') and not self.same_site(): return self.send(403,{'error':'Ungültige Anfrageherkunft.'})
-        store=Store(DB)
+        store=None
         try:
+            store=Store(DB)
             if path=='/api/status':
                 s=self.session()
                 configured=any(zugang.is_set(u['password']) for u in store.rows('SELECT password FROM users'))
@@ -916,11 +936,14 @@ class Handler(BaseHTTPRequestHandler):
             if path=='/api/mail-preview':  # Fehler sichtbar in der eingebetteten Vorschau statt blockiertem Rahmen
                 return self.send(400,f'<p style="font:14px Helvetica,Arial,sans-serif;padding:16px;color:#a32020">{html_escape(str(e) if not isinstance(e,IndexError) else "Vorschau nicht gefunden.")}</p>','text/html; charset=utf-8',frame=True)
             self.send(400,{'error':str(e) if not isinstance(e,IndexError) else 'Nicht gefunden.'})
-        except Exception:
+        except Exception as e:
             log_error('GET '+path)
             if getattr(self,'_gezaehlt',False): self.close_connection=True   # Antwort hat schon begonnen (Sendefehler, Frist in send_file): kein zweites send(500)
+            elif belegt(e): self.close_connection=True;self.send(503,{'error':BELEGT})
             else: self.send(500,{'error':'Interner Fehler. Die Aktion wurde nicht abgeschlossen.'})
-        finally: self.export_ende();store.db.close()
+        finally:
+            self.export_ende()
+            if store is not None: store.db.close()
     def do_POST(self):
         if self.abwehr(): return
         if not self.valid_host(): return self.send(403,{'error':'Ungültiger Host.'})
@@ -932,8 +955,9 @@ class Handler(BaseHTTPRequestHandler):
             s=self.session()
             if not s: return self.send(401,{'error':'Bitte anmelden.'})
             if not secrets.compare_digest(self.headers.get('X-CSRF-Token',''),s['csrf']): return self.send(403,{'error':'Sitzung ungültig. Bitte neu anmelden.'})
-        store=Store(DB)
+        store=None
         try:
+            store=Store(DB)
             if s is not None:   # auch Recht, Sperre und Bestätigung vor dem Lesen – abgewiesen bleibt der Inhalt ungelesen, die Verbindung endet
                 rights=self.rights(store)
                 if not rollen.allowed(rights,rollen.required('POST',path)): self.close_connection=True;return self.verweigert(store,path)
@@ -968,7 +992,7 @@ class Handler(BaseHTTPRequestHandler):
                     sicherheit.ereignis(store.db,'anmeldung_fehl',known['name'] if known else '',self.device(),{'name_bekannt':bool(known)})
                     return self.send(401,{'error':'Benutzername oder Passwort ist falsch.'})
                 THROTTLE.succeeded(keys);log(f'Angemeldet: {actor} ({self.who()})')
-                sicherheit.ereignis(store.db,'notzugang' if keycloak_mode() else 'anmeldung',actor,self.device())
+                anmeldung_festhalten(store.db,'notzugang' if keycloak_mode() else 'anmeldung',actor,self.device())
                 sid,s=self.new_session(actor,fp);return self.send(200,{'csrf':s['csrf'],'user':actor},cookie=self.cookie(sid))
             actor=s['actor'];result={'ok':True}
             if path=='/api/logout':
@@ -1341,11 +1365,14 @@ class Handler(BaseHTTPRequestHandler):
         except mitglieder.PasswordNeeded as e: self.send(400,{'error':str(e),'password':e.state})   # Oberfläche fragt das Kennwort ab
         except keycloak.KeycloakFehler as e: self.send(502,{'error':str(e)})   # Meldung ohne Tokens oder Antwortinhalte
         except (ValueError,KeyError,TypeError) as e: self.send(400,{'error':str(e)})
-        except Exception:
+        except Exception as e:
             log_error('POST '+path)
             if getattr(self,'_gezaehlt',False): self.close_connection=True   # Antwort hat schon begonnen (Sendefehler): kein zweites send(500)
+            elif belegt(e): self.close_connection=True;self.send(503,{'error':BELEGT})   # Inhalt evtl. ungelesen: Verbindung endet
             else: self.send(500,{'error':'Interner Fehler. Die Aktion konnte nicht abgeschlossen werden.'})
-        finally: self.export_ende();store.db.close()
+        finally:
+            self.export_ende()
+            if store is not None: store.db.close()
 
 def write_private(name,text):
     """Datei im Datenordner anlegen, die nur der Benutzer lesen kann."""

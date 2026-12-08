@@ -584,6 +584,54 @@ class ServerHttpTests(unittest.TestCase):
         self.assertIn('RuntimeError', out.getvalue())
         self.assertNotIn('Max Muster', out.getvalue())
 
+    # Befund core.py:Store.issue_series:unbounded-lines-times-recipients-in-one-write-transaction: eine Serie hielt die Schreibsperre
+    # beliebig lange; wer dann anfragte, verlor seine Sitzung („database is locked“ = ungültige Person), Anmeldungen scheiterten
+    def test_serie_mit_zu_vielen_positionen_400(self):
+        self.user()
+        store = Store(app.DB)
+        try:
+            store.save_settings({'issuer': 'JU Test', 'issuer_address': 'Teststraße 1\n20000 Hamburg', 'iban': 'DE89 3704 0044 0532 0130 00',
+                                 'invoice_ready': 'yes', 'tax_note': 'Fiktiver Hinweis'}, 'Test')
+        finally:
+            store.db.close()
+        _, body, sid, _ = self.login()
+        posten = lambda n: [{'description': f'Posten {i}', 'amount': '1', 'account': '8504'} for i in range(n)]   # noqa: E731
+        gast = lambda n: [{'name': f'Gast {i}', 'address': 'Weg 1', 'email': ''} for i in range(n)]               # noqa: E731
+        for empfaenger, zeilen, fehler in ((1, 51, 'Höchstens 50 Positionen je Rechnung'), (201, 50, 'Rechnungen × Positionen')):
+            status, antwort, _ = self.call('/api/series-preview', {'kv': 'LV', 'due': '', 'member_ids': [], 'recipients': gast(empfaenger),
+                                                                   'lines': posten(zeilen)}, cookie=sid, csrf=body['csrf'])
+            self.assertEqual(status, 400)
+            self.assertIn(fehler, antwort['error'])
+        status, antwort, _ = self.call('/api/series-preview', {'kv': 'LV', 'due': '', 'member_ids': [], 'recipients': gast(200),
+                                                               'lines': posten(50)}, cookie=sid, csrf=body['csrf'])
+        self.assertEqual((status, len(antwort['recipients'])), (200, 200))                     # genau an der Grenze: erlaubt
+
+    def test_belegte_datenbank_beendet_keine_sitzung(self):
+        self.user()
+        _, _, sid, _ = self.login()
+        sperre, out = sqlite3.connect(app.DB, isolation_level=None), io.StringIO()
+        self.addCleanup(sperre.close)
+        with unittest.mock.patch.object(Store, 'WARTEN_MS', 200), redirect_stdout(out):
+            sperre.execute('BEGIN IMMEDIATE')                                                  # andere Verbindung schreibt: lesen geht
+            sperre.execute("INSERT INTO settings VALUES('test-sperre','1')")
+            try:
+                anmeldung, _, zweite, _ = self.login()                                         # Sicherheitsereignis wartet vergeblich
+            finally:
+                sperre.execute('ROLLBACK')
+            sperre.execute('BEGIN EXCLUSIVE')                                                  # länger als busy_timeout, auch lesen wartet
+            try:
+                mit = self.call('/api/status', cookie=sid)
+                ohne = self.call('/api/status')                                                # Store(DB) im try: Antwort statt keiner
+            finally:
+                sperre.execute('ROLLBACK')
+        self.assertEqual(anmeldung, 200)
+        self.assertIn('Sicherheitsereignis „anmeldung“ nicht gespeichert', out.getvalue())
+        self.assertEqual((mit[0], ohne[0]), (503, 503))
+        self.assertIn('belegt', mit[1]['error'])
+        for s in (sid, zweite):
+            status, antwort, _ = self.call('/api/status', cookie=s)
+            self.assertEqual((status, antwort['user']), (200, 'Lennert-Gust'))                # beide Sitzungen gelten weiter
+
 
 class StartTests(unittest.TestCase):
     def test_addresses_and_bind_rules(self):

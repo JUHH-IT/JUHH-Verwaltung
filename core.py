@@ -27,6 +27,8 @@ def ensure_rows(db,table,rows):
         db.executemany(f'INSERT OR IGNORE INTO {table} VALUES({",".join("?"*len(missing[0]))})',missing);db.commit()
 
 MAX_LINE_TEXT=300   # Zeichen je Rechnungsposition (längere Texte sprengen die PDF-Tabelle)
+MAX_LINES=50   # Positionen je Rechnung (die Oberfläche fügt sie einzeln hinzu)
+MAX_SERIES_ROWS=10_000   # Rechnungen × Positionen je Serie (eine Schreibtransaktion): gemessen rund 0,2 s Sperre, deutlich unter busy_timeout
 
 def zeilen(text):
     """Leerraum je Zeile zusammenfassen, leere Zeilen entfallen (wie bei Mitgliedern, mitglieder._clean) – ein Tabulator oder
@@ -34,11 +36,12 @@ def zeilen(text):
     return '\n'.join(z for z in (' '.join(l.split()) for l in str(text or '').splitlines()) if z)
 
 class Store:
+    WARTEN_MS=5000   # busy_timeout: so lange wartet eine Verbindung auf die Sperre einer anderen (auch app.user_fingerprint)
     def __init__(self,path):
         self.db=sqlite3.connect(path)
         self.db.row_factory=sqlite3.Row
         self.db.execute('PRAGMA foreign_keys=ON')
-        self.db.execute('PRAGMA busy_timeout=5000')
+        self.db.execute(f'PRAGMA busy_timeout={self.WARTEN_MS}')
         self.db.executescript('''
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,password TEXT NOT NULL);
@@ -381,8 +384,9 @@ class Store:
     def _series(self,data,cfg):
         """Prüft eine (Serien-)Rechnung: gleiche Positionen für einen oder mehrere Empfänger."""
         allowed={a['code'] for a in self.invoice_accounts()}
-        lines=[]
-        for l in data.get('lines') or []:
+        lines=[];items=data.get('lines') or []
+        if len(items)>MAX_LINES: raise ValueError(f'Höchstens {MAX_LINES} Positionen je Rechnung.')
+        for l in items:
             amount=money(l.get('amount',''))
             text=zeilen(l.get('description'))
             if amount<=0 or not text: raise ValueError('Positionen benötigen einen positiven Betrag und eine Beschreibung.')
@@ -408,6 +412,8 @@ class Store:
             recipients.append({'member':None,'name':name,'address':address,'email':email_address(r.get('email'))})
         if not recipients: raise ValueError('Bitte mindestens einen Empfänger wählen.')
         if len(recipients)>2000: raise ValueError('Höchstens 2000 Rechnungen auf einmal.')
+        if len(recipients)*len(lines)>MAX_SERIES_ROWS:   # alles in einer Schreibtransaktion: andere warten so lange
+            raise ValueError(f'Höchstens {MAX_SERIES_ROWS} Positionen auf einmal (Rechnungen × Positionen) – bitte die Serie aufteilen.')
         return lines,due,recipients
 
     def series_preview(self,data):
