@@ -689,7 +689,7 @@ Tests: test_core.py, test_lastschrift.py, test_mitgliedbank.py, test_sepadatei.p
 
 Kontoauszüge (CSV oder Excel .xls) in ein einheitliches Zeilenformat überführen.
 
-Tests: test_import.py, test_tabellen.py
+Tests: test_import.py, test_tabellen.py, test_wahlrecht.py
 
 - `map_header(cells)` – Ordnet Spaltenüberschriften Feldern zu. Liefert {feld: spaltenindex} oder None.
 - `split_combined(text)` – Leitet bei Bankexporten ohne Namensspalte den Zahlungspartner aus dem Verwendungszweck ab.
