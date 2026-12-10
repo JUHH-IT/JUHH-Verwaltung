@@ -448,7 +448,16 @@ try {
   await page.click('[data-dues]');
   await page.selectOption('#dues-year', '2027');
   await page.waitForSelector('#modal tr:has-text("Lena")');
-  await page.locator('#modal tr:has-text("Erika") .dues-check').uncheck();
+  // 0.69: alle abwählen, dann über die Suche genau eine Person anwählen
+  await page.locator('#modal [data-dues-alle]').uncheck();
+  const keiner = (await page.locator('#modal [data-dues-summe]').textContent()).trim();
+  await page.fill('#dues-suche', 'lena');
+  const sichtbar = await page.locator('#modal [data-dues-zeile]:visible').count();
+  await page.locator('#modal [data-dues-alle]').check();
+  await page.fill('#dues-suche', '');
+  check(keiner.startsWith('0 ausgewählt') && sichtbar === 1 && (await page.locator('#modal [data-dues-summe]').textContent()).startsWith('1 ausgewählt')
+    && await page.locator('#modal tr:has-text("Lena") .dues-check').isChecked() && !(await page.locator('#modal tr:has-text("Erika") .dues-check').isChecked())
+    && await page.locator('#modal [data-dues-zeile]:visible').count() > 1, 'Beitragslauf: alle abwählen, eine Person über die Suche anwählen');
   check((await page.locator('#modal tr:has-text("Lena")').textContent()).includes('per Lastschrift'), 'Beitragslauf zeigt Lastschrift');
   await page.click('#issue-dues');
   await page.waitForFunction(() => (document.querySelector('#modal h2')?.textContent || '').includes('erstellt'), null, { timeout: 8000 });
