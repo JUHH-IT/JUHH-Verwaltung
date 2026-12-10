@@ -382,12 +382,13 @@ def anhang_art(inv):
 def mail_preview_page(cfg,inv):
     """HTML-Seite für die Vorschau im Programm: Kopfangaben und die E-Mail, wie sie verschickt wird."""
     subject,body=versand.texts(cfg,inv)
-    page=versand.html_body(cfg,inv,body)
+    logo='data:image/png;base64,'+base64.b64encode(rechnung_pdf.LOGO.read_bytes()).decode() if rechnung_pdf.LOGO.exists() else ''
+    page=versand.html_body(cfg,inv,body,logo)   # die Vorschau darf nur data:-Bilder laden (CSP), die Nachricht trägt das Logo als cid:
     meta=''.join(f'<tr><td style="color:#5b6b7f;padding:2px 12px 2px 0">{k}</td><td>{html_escape(v)}</td></tr>' for k,v in (
         ('Von',f"{cfg.get('mail_from_name','')} <{cfg.get('mail_from') or 'Absender fehlt'}>"),('An',f"{inv['recipient']} <{inv.get('email') or 'keine E-Mail-Adresse'}>"),
         ('Betreff',subject),('Anhang',rechnung_pdf.filename(inv)+anhang_art(inv))))
     head=f'<div style="font:13px Helvetica,Arial,sans-serif;background:#fff;padding:12px 16px;border-bottom:1px solid #d5dde8"><table>{meta}</table></div>'
-    return page.replace('<body style="margin:0;padding:0;background:#f4f6f9">','<body style="margin:0;padding:0;background:#f4f6f9">'+head,1)
+    return page.replace(versand.BODY,versand.BODY+head,1)
 
 PREVIEWS_PER_ACTOR=3   # offene Importvorschauen je Person – eine neue verdrängt die älteste eigene
 PREVIEWS_MAX=12        # alle zusammen (eine Bankvorschau hält bis ~30 MB, weit unter MemoryMax=768M): darüber neue ablehnen statt fremde verdrängen

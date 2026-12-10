@@ -54,11 +54,20 @@ def texts(cfg, inv, test=False):
     return subject, body
 
 
-def html_body(cfg, inv, body):
-    """Schlichte HTML-Fassung (Inline-Stile, ohne externe Bilder oder Skripte)."""
+NAVY, INK, MUTED, LINE = '#043770', '#1f2a37', '#667385', '#e2e7ee'
+SANS = "-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif"
+BODY = '<body style="margin:0;padding:0;background:#f3f5f8">'
+
+
+def html_body(cfg, inv, body, logo='cid:logo'):
+    """Schlichte HTML-Fassung (Inline-Stile, ohne externe Bilder oder Skripte). Ab 0.67 feiner gesetzt, Aufbau wie bisher (Wunsch Lennert
+    Gust 10.12.2026: „das bisherige Mail-Design behalten, nur etwas edler“, dann „der blaue Balken weg, eher ein Strich oder Logo – unten“):
+    kein Kopfbalken, unten eine feine blaue Linie mit Logo und Anschrift; Systemschrift, Haarlinien statt Fettdruck, der zu zahlende Betrag
+    als einzige Hervorhebung, IBAN ohne Umbruch in einer Vierergruppe. `logo` ist die Bildquelle (Nachricht `cid:`, Vorschau `data:`);
+    ohne Logo-Datei fehlt das Bild wie auf der PDF."""
     snap = inv['snap']
     paragraphs = ''.join(
-        f'<p style="margin:0 0 14px">{"<br>".join(escape(line) for line in block.splitlines())}</p>'
+        f'<p style="margin:0 0 16px">{"<br>".join(escape(line) for line in block.splitlines())}</p>'
         for block in body.split('\n\n') if block.strip())
     reminder = inv.get('reminder')
     rows = [('Rechnungsnummer', inv['number'])] + ([('Rechnungsdatum', german_date(inv['issued']))] if reminder else []) + [('Betrag', euro(inv['total']))]
@@ -73,22 +82,27 @@ def html_body(cfg, inv, body):
     elif inv['total'] > 0 and inv['status'] == 'issued':
         rows += [('Bitte zahlen bis' if reminder else 'Zahlbar bis', german_date(reminder['deadline'] if reminder else lastschrift.payable_by(inv))),
                  ('IBAN', iban_pretty(snap.get('iban', ''))), ('Verwendungszweck', inv['number'])]
+    betrag = 'Noch offen' if any(k == 'Noch offen' for k, _ in rows) else 'Betrag'   # was zu zahlen ist, steht hervorgehoben
     facts = ''.join(
-        f'<tr><td style="padding:4px 12px 4px 0;color:#5b6b7f;font-size:13px">{escape(k)}</td>'
-        f'<td style="padding:4px 0;font-size:14px;font-weight:bold;color:#1c2a3a">{escape(v)}</td></tr>' for k, v in rows)
+        f'<tr><td valign="top" style="padding:9px 16px 9px 0;{"border-top:1px solid " + LINE + ";" if i else ""}color:{MUTED};font-size:13px;'
+        f'line-height:20px;white-space:nowrap">{escape(k)}</td><td valign="top" style="padding:9px 0;{"border-top:1px solid " + LINE + ";" if i else ""}'
+        f'font-size:14px;line-height:20px;{"font-weight:600;font-variant-numeric:tabular-nums;color:" + NAVY if k == betrag else "color:" + INK}">'
+        f"{escape(v.replace(' ', chr(160)) if k in ('IBAN', 'Von Konto') else v)}</td></tr>"   # IBAN nie mitten in einer Gruppe umbrechen
+        for i, (k, v) in enumerate(rows))
     address = ' · '.join([snap.get('issuer', '')] + [l.strip() for l in snap.get('issuer_address', '').splitlines() if l.strip()])
     contact = ' · '.join(v for v in (snap.get('contact_email'), snap.get('website')) if v)
-    head = escape(('Zahlungserinnerung · ' if reminder else '') + (cfg.get('mail_from_name') or snap.get('issuer') or 'Rechnung'))
-    return f'''<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head>
-<body style="margin:0;padding:0;background:#f4f6f9">
-<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f4f6f9"><tr><td align="center" style="padding:24px 12px">
-<table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;font-family:Helvetica,Arial,sans-serif;color:#1c2a3a">
-<tr><td style="background:#043770;border-radius:12px 12px 0 0;padding:20px 28px;color:#ffffff;font-size:18px;font-weight:bold">{head}</td></tr>
-<tr><td style="padding:28px 28px 8px;font-size:15px;line-height:1.55">{paragraphs}</td></tr>
-<tr><td style="padding:0 28px 24px"><table role="presentation" cellspacing="0" cellpadding="0" width="100%" style="background:#eef3f9;border-radius:10px"><tr><td style="padding:14px 18px">
-<table role="presentation" cellspacing="0" cellpadding="0">{facts}</table></td></tr></table>
-<p style="margin:12px 0 0;font-size:12px;color:#5b6b7f">{'Die Rechnung hängt als PDF an; der Betrag wird per Lastschrift eingezogen.' if debit else ('Die ursprüngliche Rechnung hängt als PDF an.' if reminder else 'Die Rechnung hängt als PDF an.') + ' Mit dem QR-Code (GiroCode) auf der Rechnung kannst du direkt in deiner Banking-App überweisen.'}</p></td></tr>
-<tr><td style="padding:16px 28px;background:#f4f6f9;border-radius:0 0 12px 12px;font-size:12px;line-height:1.5;color:#5b6b7f">{escape(address)}{'<br>' + escape(contact) if contact else ''}</td></tr>
+    bild = (f'<img src="{escape(logo)}" width="140" alt="{escape(snap.get("issuer") or "Logo")}" '
+            'style="display:block;width:140px;height:auto;border:0;margin:0 0 12px">') if rechnung_pdf.LOGO.exists() else ''
+    return f'''<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<meta name="color-scheme" content="light"><meta name="supported-color-schemes" content="light"></head>
+{BODY}
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f3f5f8"><tr><td align="center" style="padding:32px 12px">
+<table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#ffffff;border:1px solid {LINE};border-radius:10px;font-family:{SANS};color:{INK}">
+<tr><td style="padding:36px 32px 8px;font-size:15px;line-height:24px">{paragraphs}</td></tr>
+<tr><td style="padding:0 32px 28px"><table role="presentation" cellspacing="0" cellpadding="0" width="100%" style="background:#f6f8fb;border:1px solid {LINE};border-radius:8px"><tr><td style="padding:6px 20px">
+<table role="presentation" cellspacing="0" cellpadding="0" width="100%">{facts}</table></td></tr></table>
+<p style="margin:14px 0 0;font-size:12px;line-height:18px;color:{MUTED}">{'Die Rechnung hängt als PDF an; der Betrag wird per Lastschrift eingezogen.' if debit else ('Die ursprüngliche Rechnung hängt als PDF an.' if reminder else 'Die Rechnung hängt als PDF an.') + ' Mit dem QR-Code (GiroCode) auf der Rechnung kannst du direkt in deiner Banking-App überweisen.'}</p></td></tr>
+<tr><td style="padding:0 32px 28px"><div style="border-top:2px solid {NAVY};padding-top:18px;font-size:12px;line-height:18px;color:{MUTED}">{bild}{escape(address)}{'<br>' + escape(contact) if contact else ''}</div></td></tr>
 </table></td></tr></table></body></html>'''
 
 
@@ -107,7 +121,10 @@ def message(cfg, inv, pdf, to, test=False):
     msg['Date'] = formatdate(localtime=True)
     msg['Message-ID'] = make_msgid(domain=cfg['mail_from'].rsplit('@', 1)[1])
     msg.set_content(body + '\n')
-    msg.add_alternative(html_body(cfg, inv, body), subtype='html')
+    cid = make_msgid('logo', domain=cfg['mail_from'].rsplit('@', 1)[1])
+    msg.add_alternative(html_body(cfg, inv, body, 'cid:' + cid[1:-1]), subtype='html')
+    if rechnung_pdf.LOGO.exists():   # Logo steckt in der Nachricht (multipart/related, kein Anhang) – nichts wird aus dem Internet geladen
+        msg.get_payload()[1].add_related(rechnung_pdf.LOGO.read_bytes(), 'image', 'png', cid=cid, disposition='inline', filename='logo.png')
     msg.add_attachment(pdf, maintype='application', subtype='pdf', filename=rechnung_pdf.filename(inv))
     return msg
 
