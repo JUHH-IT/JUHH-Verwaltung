@@ -619,6 +619,77 @@ def audit_files(store, year, data_dir):
     return files, notes
 
 
+def umsatz_name(year, monat=None):
+    """Ordner- und Dateiname des Exports der Kontoumsätze: „Kontoumsaetze-2026“ bzw. „Kontoumsaetze-2026-11“."""
+    return f'Kontoumsaetze-{year}' + (f'-{monat:02d}' if monat else '')
+
+
+def umsatz_paket(store, year, monat, data_dir, out):
+    """Kontoumsätze mit Belegen als ZIP in das Dateiobjekt out (ab 0.66, Wunsch Lennert Gust 08.12.2026): die Liste wie in DATEV
+    Unternehmen online als CSV und alle Belege – angeheftete und verknüpfte Rechnungen (`umsatzakte.verknuepfte`) – im Ordner Belege.
+    Jeder Dateiname beginnt mit Buchungsdatum und laufender Nummer aus der Liste: nach Namen sortiert stehen die Belege in der
+    Reihenfolge der Umsätze. Ganzes Jahr (`monat` None) oder ein Monat; ungültige Umsätze fehlen. → Zahl der Umsätze."""
+    import umsatzakte
+    from core import bank_source
+    if not 2000 <= year <= 2100 or monat not in (None, *range(1, 13)):
+        raise ValueError('Ungültiger Zeitraum.')
+    zeit, ordner, data_dir = f'{year}-{monat:02d}' if monat else str(year), umsatz_name(year, monat), Path(data_dir)
+    bank = store.rows("SELECT * FROM bank WHERE ledger='bank' AND state!='void' AND substr(booked,1,?)=? ORDER BY booked,id", (len(zeit), zeit))
+    notizen = dict(store.db.execute('SELECT bank_id,text FROM umsatz_notizen').fetchall())
+    eigene, konten = {}, {}
+    for r in store.rows('SELECT * FROM umsatz_belege ORDER BY id'):
+        eigene.setdefault(r['bank_id'], []).append(r)
+    for r in store.db.execute("SELECT j.source,e.account FROM journals j JOIN entries e ON e.journal_id=j.id "
+                              "WHERE j.source LIKE 'bank:%' OR j.source LIKE 'resolve:%' ORDER BY e.id"):
+        konten.setdefault(r[0], []).append(r[1])
+    verknuepft = umsatzakte.verknuepfte(store)
+    stand = {'booked': 'Verbucht', 'open': 'Offen', 'parked': 'Geparkt'}
+    zeilen = []
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+        for nr, b in enumerate(bank, 1):
+            namen = []
+            for titel, endung, inhalt in _umsatz_belege(store, data_dir, verknuepft.get(b['id'], []), eigene.get(b['id'], [])):
+                if inhalt is None:
+                    namen.append(f'fehlt: {titel}')
+                    continue
+                name = f"{b['booked']}_{nr:04d}-{len(namen) + 1}_{_safe_name(titel)}{endung}"
+                namen.append(name)
+                z.writestr(f'{ordner}/Belege/{name}', inhalt, compress_type=zipfile.ZIP_STORED if endung in STORED else zipfile.ZIP_DEFLATED)
+            gegen = [] if b['state'] == 'open' else ['1370'] if b['state'] == 'parked' else \
+                list(dict.fromkeys(k for q in ('bank', 'resolve') for k in konten.get(bank_source(q, b), []) if k not in ('1420', '1370')))
+            zeilen.append([nr, german_date(b['booked']), german_date(b['valuta'] or b['booked']), _eur(b['amount']), ', '.join(gegen), b['name'],
+                           b['reference'], b['iban'], b['bic'], notizen.get(b['id'], ''), stand.get(b['state'], b['state']), '; '.join(namen)])
+        z.writestr(f'{ordner}/{ordner}.csv', _csv(zeilen, ['Nr.', 'Buchungsdatum', 'Valuta', 'Betrag', 'Gegenkonto', 'Empfänger / Auftraggeber',
+                                                           'Verwendungszweck', 'IBAN', 'BIC', 'Notiz', 'Stand', 'Belege (Ordner Belege)']))
+    return len(bank)
+
+
+def _umsatz_belege(store, data_dir, verknuepft, eigene):
+    """Belege eines Kontoumsatzes für `umsatz_paket` als (Titel, Endung, Inhalt) – Inhalt None, wenn die Datei fehlt."""
+    import erechnung
+    import rechnung_pdf
+    import versand
+    for d in verknuepft:
+        if d['art'] == 'rechnung':
+            yield d['titel'], '.pdf', versand.rechnung_datei(store, d['rechnungen'][0])[0]
+        elif d['art'] == 'rechnungen':   # Sammellastschrift: eine Sammel-PDF, bei sehr vielen in Teilen wie im Prüfpaket
+            teile = [d['rechnungen'][i:i + INVOICES_PER_PDF] for i in range(0, len(d['rechnungen']), INVOICES_PER_PDF)]
+            for n, teil in enumerate(teile, 1):
+                yield d['titel'] + (f' Teil {n}' if len(teile) > 1 else ''), '.pdf', rechnung_pdf.render([rechnung_pdf.invoice_data(store, i) for i in teil])
+        else:
+            datei = _inside(data_dir / 'Belege', d['attachment'])
+            inhalt = datei.read_bytes() if datei else None
+            yield d['titel'], datei.suffix if datei else '', inhalt
+            if datei and datei.suffix == '.xml':   # E-Rechnung: lesbare Fassung daneben
+                try:
+                    yield d['titel'] + ' Sichtfassung', '.pdf', erechnung.view_pdf(erechnung.read(inhalt))
+                except ValueError:
+                    pass
+    for x in eigene:
+        datei = _inside(data_dir / 'Belege', x['attachment'] or '-')
+        yield Path(x['name']).stem, datei.suffix if datei else '', datei.read_bytes() if datei else None
+
+
 def _inside(folder, name):
     """Datei name im Ordner folder – nur echte Dateien darin (keine Pfade oder Verweise nach außen), sonst None."""
     root = folder.resolve()

@@ -74,7 +74,7 @@ class NotizTests(Basis):
 
     def test_speichern_aendern_loeschen(self):
         bid = self.umsatz()
-        self.assertEqual(umsatzakte.akte(self.s, bid), {'notiz': None, 'belege': []})
+        self.assertEqual(umsatzakte.akte(self.s, bid), {'notiz': None, 'belege': [], 'verknuepft': []})
         self.assertFalse(self.zeile(bid)['hat_notiz'])
         n = umsatzakte.notiz(self.s, bid, '  Beleg folgt per Post.\r\nRückfrage beim Kreisverband  ', 'Lena')
         self.assertEqual((n['text'], n['von']), ('Beleg folgt per Post.\nRückfrage beim Kreisverband', 'Lena'))
@@ -283,6 +283,108 @@ class OhneBelegTests(Basis):
         self.assertRegex(stand['am'], r'^\d{4}-\d\d-\d\dT')
 
 
+class VerknuepftTests(Basis):
+    """Ab 0.66 (Wunsch Lennert Gust 08.12.2026): zugeordnete Rechnungen hängen von selbst am Umsatz – abgeleitet, nie kopiert."""
+    def setUp(self):
+        super().setUp()
+        self.s.save_settings({'issuer': 'JU Test', 'issuer_address': 'Teststraße 1', 'iban': 'DE89 3704 0044 0532 0130 00', 'age_basis': 'jan1',
+                              'invoice_ready': 'yes', 'tax_note': 'Fiktiv'}, 'Test')
+
+    def rechnungen(self, n):
+        ids = [self.s.member(dict(number=f'M{i}', name=f'Mitglied {i}', address='Weg 1', email='', birth='2000-02-01', joined='2024-01-01', kv='5100'), 'Test')
+               for i in range(n)]
+        iids = self.s.issue_dues(2026, ids, 'Test')
+        return [(i, self.s.db.execute('SELECT number FROM invoices WHERE id=?', (i,)).fetchone()[0]) for i in iids]
+
+    def eingangsrechnung(self, betrag, mit_datei=True, art='external'):
+        bill, number, datei = verbindlichkeiten.create(self.s, {'creditor': 'Druckerei Muster GmbH', 'ext_number': f'RE-{betrag}', 'issued': '2026-05-20', 'kv': 'LV',
+                                                                'lines': [{'description': 'Flyer', 'amount': betrag, 'account': '4210'}]}, 'Test', '.pdf' if mit_datei else None)
+        if datei:
+            (self.belege / datei).write_bytes(PDF)
+        return bill, number
+
+    def test_rechnung_haengt_am_umsatz_bis_zum_storno(self):
+        (iid, nummer), = self.rechnungen(1)
+        bid = self.umsatz('30', name='Mitglied 0', zweck=nummer)
+        self.s.book(bid, [{'invoice_id': iid, 'amount': '30'}], 'Test')
+        self.assertEqual(umsatzakte.akte(self.s, bid)['verknuepft'], [{'art': 'rechnung', 'titel': f'Rechnung {nummer}', 'url': f'/api/invoice.pdf?id={iid}'}])
+        self.assertEqual(self.zeile(bid)['belege'], 1)
+        self.anheften(bid, 'Kontoauszug.pdf')
+        self.assertEqual(self.zeile(bid)['belege'], 2)
+        self.s.reverse_bank(bid, 'Test')                                             # Zuordnung storniert: die Rechnung hängt nicht mehr dran
+        self.assertEqual((umsatzakte.akte(self.s, bid)['verknuepft'], self.zeile(bid)['belege']), ([], 1))
+        self.assertEqual(self.s.db.execute('SELECT COUNT(*) FROM umsatz_belege').fetchone()[0], 1)   # nichts kopiert
+
+    def test_sammelzahlung_eine_sammel_pdf(self):
+        (a, _), (b, _) = self.rechnungen(2)
+        bid = self.umsatz('60', name='Sammler')
+        self.s.book(bid, [{'invoice_id': a, 'amount': '30'}, {'invoice_id': b, 'amount': '30'}], 'Test')
+        self.assertEqual(umsatzakte.akte(self.s, bid)['verknuepft'], [{'art': 'rechnungen', 'titel': '2 Rechnungen', 'url': f'/api/invoices.pdf?ids={a},{b}'}])
+        self.assertEqual(self.zeile(bid)['belege'], 1)
+
+    def test_eingangsrechnung_nur_mit_datei(self):
+        (mit, nummer), (ohne, _) = self.eingangsrechnung('40'), self.eingangsrechnung('45', mit_datei=False)
+        a, b = self.umsatz('-40'), self.umsatz('-45')
+        self.s.book(a, [{'amount': '-40', 'bill_id': mit}], 'Test')
+        self.s.book(b, [{'amount': '-45', 'bill_id': ohne}], 'Test')
+        self.assertEqual(umsatzakte.akte(self.s, a)['verknuepft'], [{'art': 'eingangsrechnung', 'titel': f'Eingangsrechnung {nummer}', 'url': f'/api/bill-file?id={mit}'}])
+        self.assertEqual((umsatzakte.akte(self.s, b)['verknuepft'], self.zeile(b)['belege'], self.zeile(b)['ohne_beleg']), ([], 0, True))
+        self.assertEqual(self.zeile(a)['belege'], 1)
+
+
+class ExportTests(VerknuepftTests):
+    """Kontoumsätze mit Belegen als ZIP (ab 0.66): Liste wie DATEV, Belege nach Datum und laufender Nummer benannt."""
+    def paket(self, monat=None):
+        out = io.BytesIO()
+        n = berichte.umsatz_paket(self.s, 2026, monat, self.data, out)
+        z = zipfile.ZipFile(out)
+        ordner = berichte.umsatz_name(2026, monat)
+        self.assertTrue(all(name.startswith(ordner + '/') for name in z.namelist()))
+        zeilen = list(csv.reader(io.StringIO(z.read(f'{ordner}/{ordner}.csv').decode('utf-8-sig')), delimiter=';'))
+        belege = [name.split('/Belege/', 1)[1] for name in z.namelist() if '/Belege/' in name]
+        return n, zeilen, belege, {name.split('/Belege/', 1)[1]: z.read(name) for name in z.namelist() if '/Belege/' in name}
+
+    def test_belege_nach_datum_geordnet(self):
+        (iid, nummer), = self.rechnungen(1)
+        bill, enummer = self.eingangsrechnung('40')
+        rechnung = self.umsatz('30', tag='2026-11-23', name='Mitglied 0', zweck=nummer)
+        self.s.book(rechnung, [{'invoice_id': iid, 'amount': '30'}], 'Test')
+        erstattung = self.gebucht('-12,50', tag='2026-11-05', name='Lena Beispiel', zweck='Auslagen Klausurtagung')
+        self.anheften(erstattung, 'Antrag Erstattung.pdf')
+        self.anheften(erstattung, 'Kassenbon.png', b'\x89PNG Bild')
+        eingang = self.umsatz('-40', tag='2026-03-01')
+        self.s.book(eingang, [{'amount': '-40', 'bill_id': bill}], 'Test')
+        offen = self.umsatz('-9', tag='2026-11-30')
+        weg = self.anheften(offen, 'verloren.pdf')
+        (self.belege / f'Umsatz-{offen}-{weg}.pdf').unlink()
+        workflow.ungueltig(self.s, self.umsatz('-5', tag='2026-11-10'), 'doppelt importiert', 'Test')
+        self.gebucht('-7', tag='2025-12-30')
+        umsatzakte.notiz(self.s, erstattung, '=Antrag und Bon', 'Lena')
+        n, zeilen, belege, inhalt = self.paket()
+        self.assertEqual(n, 4)                                                      # ohne den ungültigen und das Vorjahr
+        self.assertEqual(zeilen[0], ['Nr.', 'Buchungsdatum', 'Valuta', 'Betrag', 'Gegenkonto', 'Empfänger / Auftraggeber', 'Verwendungszweck', 'IBAN', 'BIC',
+                                     'Notiz', 'Stand', 'Belege (Ordner Belege)'])
+        self.assertEqual([r[:5] for r in zeilen[1:]], [['1', '01.03.2026', '01.03.2026', '-40,00', '1600'], ['2', '05.11.2026', '05.11.2026', '-12,50', '4210'],
+                                                       ['3', '23.11.2026', '23.11.2026', '30,00', '1500'], ['4', '30.11.2026', '30.11.2026', '-9,00', '']])
+        erwartet = [f'2026-03-01_0001-1_Eingangsrechnung {enummer}.pdf', '2026-11-05_0002-1_Antrag Erstattung.pdf', '2026-11-05_0002-2_Kassenbon.png',
+                    f'2026-11-23_0003-1_Rechnung {nummer}.pdf']
+        self.assertEqual(belege, erwartet)
+        self.assertEqual(sorted(belege), erwartet)                                  # nach Namen sortiert = Reihenfolge der Liste
+        self.assertEqual([r[-1] for r in zeilen[1:]], [erwartet[0], '; '.join(erwartet[1:3]), erwartet[3], 'fehlt: verloren'])
+        self.assertEqual([r[-3:-1] for r in zeilen[1:]][1], ["'=Antrag und Bon", 'Verbucht'])   # Formelschutz auch hier
+        self.assertEqual(zeilen[4][-2], 'Offen')
+        self.assertEqual(inhalt['2026-11-05_0002-2_Kassenbon.png'], b'\x89PNG Bild')
+        self.assertTrue(inhalt[erwartet[3]].startswith(b'%PDF'))
+        n, zeilen, belege, _ = self.paket(3)                                         # ein Monat: eigene Nummern ab 1
+        self.assertEqual((n, [r[0] for r in zeilen[1:]], belege), (1, ['1'], [f'2026-03-01_0001-1_Eingangsrechnung {enummer}.pdf']))
+        self.assertEqual(self.paket(12)[:3], (0, [zeilen[0]], []))
+
+    def test_zeitraum_geprueft(self):
+        for jahr, monat in ((1999, None), (2026, 0), (2026, 13), (2026, '3')):
+            with self.assertRaises(ValueError):
+                berichte.umsatz_paket(self.s, jahr, monat, self.data, io.BytesIO())
+
+
 class PruefpaketTests(Basis):
     def dateien(self):
         out = io.BytesIO()
@@ -415,6 +517,14 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(json.load(request('/api/umsatz-beleg-entfernen', {'id': eins}, csrf)), {'bank_id': self.bank})
         self.assertEqual(fehler(f'/api/umsatz-beleg?id={eins}'), (400, 'Beleg nicht gefunden.'))
         self.assertEqual([f.name for f in (app.DATA / 'Belege').iterdir()], [f'Umsatz-{self.bank}-{zwei}.png'])
+        self.assertEqual(fehler('/api/kontoumsaetze.zip?year=2026')[0], 428)       # ab 0.66: alle Belege eines Zeitraums nur mit Passwortbestätigung
+        request('/api/bestaetigen', {'password': test_server.PASSWORT}, csrf)
+        paket = request('/api/kontoumsaetze.zip?year=2026&monat=3')
+        self.assertIn('filename="Kontoumsaetze-2026-03.zip"', paket.headers['Content-Disposition'])
+        self.assertEqual(zipfile.ZipFile(io.BytesIO(paket.read())).namelist(),
+                         ['Kontoumsaetze-2026-03/Belege/2026-03-01_0001-1_bon.png', 'Kontoumsaetze-2026-03/Kontoumsaetze-2026-03.csv'])
+        for falsch in ('monat=13', 'monat=x'):
+            self.assertEqual(fehler(f'/api/kontoumsaetze.zip?year=2026&{falsch}')[0], 400, falsch)
 
 
 if __name__ == '__main__':
