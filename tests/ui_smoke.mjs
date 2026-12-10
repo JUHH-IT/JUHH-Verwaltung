@@ -704,6 +704,21 @@ try {
   check((await page.locator('.ku-zeile:has-text("Getränke Demo") .ku-konto').textContent()).includes('2 Teilbeträge')
     && (await page.locator('.ku-zeile:has-text("Erika Musterfrau") .ku-konto').textContent()).includes(`Rechnung ${dueNumber}`)
     && (await page.locator('.ku-zeile:has-text("Büro Demo") .ku-konto').textContent()).includes('4210 Bürobedarf'), 'Liste zeigt das zugeordnete Konto, Teilbeträge und die Rechnung');
+  // 0.66: die zugeordnete Rechnung hängt von selbst am Umsatz; Export der Kontoumsätze mit allen Belegen, nach Datum geordnet
+  await page.click('.ku-zeile:has-text("Erika Musterfrau")');
+  await page.waitForSelector('.ku-detail .ua-belege li');
+  const rechnungBeleg = page.locator('.ku-detail .ua-belege li').first();
+  check((await rechnungBeleg.textContent()).includes(`Rechnung ${dueNumber}`) && (await rechnungBeleg.textContent()).includes('aus dem Programm')
+    && await rechnungBeleg.locator('[data-weg]').count() === 0 && await page.locator('.ku-zeile:has-text("Erika Musterfrau") [aria-label="1 Beleg"]').count() === 1,
+  'Zugeordnete Rechnung hängt als Beleg am Umsatz, ohne Entfernen, und zählt in der Spalte Beleg');
+  const rechnungPdf = await page.request.get(origin + await rechnungBeleg.locator('a').getAttribute('href'));
+  check(rechnungPdf.ok() && (await rechnungPdf.body()).subarray(0, 4).toString() === '%PDF', 'Rechnung am Umsatz ansehen');
+  await shot('01d-kontoumsatz-rechnung-als-beleg');
+  await page.click('.ku-zeile:has-text("Erika Musterfrau")');
+  const [kuExport] = await Promise.all([page.waitForEvent('download'), page.click('[data-export]')]);
+  const kuBytes = readFileSync(await kuExport.path());
+  check(kuExport.suggestedFilename() === 'Kontoumsaetze-2026.zip' && kuBytes.subarray(0, 2).toString() === 'PK' && kuBytes.includes(`_Rechnung ${dueNumber}.pdf`)
+    && kuBytes.includes('Kontoumsaetze-2026/Kontoumsaetze-2026.csv') && (await toast()).includes('Kontoumsätze mit Belegen heruntergeladen'), 'Export der Kontoumsätze mit Belegen');
   await page.fill('#ku-suche', '4210');
   check(await zeilen(2), 'Suche nach Konto');
   await page.fill('#ku-suche', '');

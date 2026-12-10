@@ -15,7 +15,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 
 **Benutzer und Rollen ändern:** `POST /api/benutzer-abgleichen` ⚠, `POST /api/benutzer-app-zuruecksetzen` ⚠, `POST /api/benutzer-startpasswort` ⚠, `POST /api/benutzer` ⚠, `POST /api/rolle-loeschen` ⚠, `POST /api/rolle` ⚠
 
-**Buchhaltung lesen:** `GET /api/abgleich`, `GET /api/beitraege-offen`, `GET /api/bill-file`, `GET /api/bill-qr.svg`, `GET /api/bill-transfers`, `GET /api/donations`, `GET /api/dues-preview`, `GET /api/invoice.pdf`, `GET /api/invoices.pdf`, `GET /api/journal.csv`, `GET /api/kasse-datei`, `GET /api/kasse.csv`, `GET /api/kasse.pdf`, `GET /api/kasse`, `GET /api/konten`, `GET /api/konto.csv`, `GET /api/konto`, `GET /api/mail-preview`, `GET /api/mail-status`, `GET /api/mandate.pdf`, `GET /api/matches`, `GET /api/member-account.pdf`, `GET /api/member-dues`, `GET /api/mitgliederkonten.csv`, `GET /api/monatsbericht.pdf`, `GET /api/op-liste.csv`, `GET /api/op-liste.pdf`, `GET /api/op-liste`, `GET /api/op-listen.zip` ⚠, `GET /api/preview.pdf`, `GET /api/pruefpaket.zip` ⚠, `GET /api/quarter-review.pdf`, `GET /api/quarter-review`, `GET /api/refund-form.pdf`, `GET /api/reminders`, `GET /api/sepa`, `GET /api/suggestions`, `GET /api/umsatz-akte`, `GET /api/umsatz-beleg`
+**Buchhaltung lesen:** `GET /api/abgleich`, `GET /api/beitraege-offen`, `GET /api/bill-file`, `GET /api/bill-qr.svg`, `GET /api/bill-transfers`, `GET /api/donations`, `GET /api/dues-preview`, `GET /api/invoice.pdf`, `GET /api/invoices.pdf`, `GET /api/journal.csv`, `GET /api/kasse-datei`, `GET /api/kasse.csv`, `GET /api/kasse.pdf`, `GET /api/kasse`, `GET /api/konten`, `GET /api/konto.csv`, `GET /api/konto`, `GET /api/kontoumsaetze.zip` ⚠, `GET /api/mail-preview`, `GET /api/mail-status`, `GET /api/mandate.pdf`, `GET /api/matches`, `GET /api/member-account.pdf`, `GET /api/member-dues`, `GET /api/mitgliederkonten.csv`, `GET /api/monatsbericht.pdf`, `GET /api/op-liste.csv`, `GET /api/op-liste.pdf`, `GET /api/op-liste`, `GET /api/op-listen.zip` ⚠, `GET /api/preview.pdf`, `GET /api/pruefpaket.zip` ⚠, `GET /api/quarter-review.pdf`, `GET /api/quarter-review`, `GET /api/refund-form.pdf`, `GET /api/reminders`, `GET /api/sepa`, `GET /api/suggestions`, `GET /api/umsatz-akte`, `GET /api/umsatz-beleg`
 
 **Buchhaltung ändern:** `GET /api/sepa.xml` ⚠, `POST /api/abgleich`, `POST /api/beitraege-vorschlaege`, `POST /api/beitrag-zuordnen`, `POST /api/bill-approval-revoke`, `POST /api/bill-approve`, `POST /api/bill-cancel`, `POST /api/bill-release`, `POST /api/bill-transferred`, `POST /api/bill-writeoff`, `POST /api/bill`, `POST /api/book`, `POST /api/cancel-invoice`, `POST /api/debit-notice`, `POST /api/dues`, `POST /api/einvoice`, `POST /api/forget`, `POST /api/import-bank`, `POST /api/import-master`, `POST /api/invoice`, `POST /api/kasse-aktiv`, `POST /api/kasse-anfang`, `POST /api/kasse-beleg`, `POST /api/kasse-loeschen` ⚠, `POST /api/kasse-neu`, `POST /api/kasse-umbenennen`, `POST /api/kasse-ungueltig`, `POST /api/klaerfall-melden`, `POST /api/mail-cancel`, `POST /api/mail-send`, `POST /api/mandate-revoke`, `POST /api/mandate`, `POST /api/member-target`, `POST /api/park`, `POST /api/preview-bank`, `POST /api/preview-master`, `POST /api/quarter-review`, `POST /api/reverse-bank`, `POST /api/sepa-aufteilen`, `POST /api/sepa-batch-status`, `POST /api/sepa-batch`, `POST /api/sepa-begleitzettel`, `POST /api/sepa-debit-reject`, `POST /api/sepa-debit-remove`, `POST /api/sepa-mandat-vergessen` ⚠, `POST /api/sepa-vorschau`, `POST /api/series-preview`, `POST /api/series`, `POST /api/umsatz-beleg-entfernen`, `POST /api/umsatz-beleg`, `POST /api/umsatz-gueltig`, `POST /api/umsatz-notiz`, `POST /api/umsatz-ungueltig`
 
@@ -98,7 +98,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 - `static/js/views/sepa.js`: activeMandate, bindMandateSection, mandateSection, sepaDialog → /api/debit-notice, /api/mandate, /api/mandate-revoke, /api/mandate.pdf, /api/sepa, /api/sepa-batch, /api/sepa-batch-status, /api/sepa-debit-reject, /api/sepa-debit-remove, /api/sepa.xml
 - `static/js/views/settings.js`: settings → /api/backup, /api/gliederung-import, /api/gliederung-vorschau, /api/keycloak, /api/kv-nummern, /api/mail-check, /api/mail-forget, /api/mail-password, /api/mail-status, /api/mail-test, /api/mandate.pdf, /api/ortsverband, /api/ortsverband-loeschen, /api/ortsverband-status, /api/ov-gebiet, /api/ov-gebiete, /api/password, /api/preview.pdf, /api/settings
 - `static/js/views/sicherheit.js`: sicherheit → /api/dateipruefung, /api/notfall-an, /api/notfall-aus, /api/schutz, /api/schutz-einstellungen, /api/schutz-freigeben, /api/schutz-liste-laden, /api/schutz-mitschnitt, /api/schutz-sperren, /api/sicherheit, /api/sicherheit-ereignisse, /api/sicherheit-ereignisse.csv, /api/sicherheit-verwaltung, /api/sitzung-beenden, /api/sperre-aufheben, /api/wartung
-- `static/js/views/umsaetze.js`: kontoumsaetze, umsatzKeys → /api/reverse-bank, /api/umsatz-gueltig
+- `static/js/views/umsaetze.js`: kontoumsaetze, umsatzKeys → /api/kontoumsaetze.zip, /api/reverse-bank, /api/umsatz-gueltig
 - `static/js/views/umsatz-akte.js`: akteFeld, umsatzName → /api/umsatz-akte, /api/umsatz-beleg, /api/umsatz-beleg-entfernen, /api/umsatz-notiz
 - `static/js/views/verbuchen.js`: verbuchen, verbuchenKeys
 - `static/js/views/wahlrecht.js`: wahlrecht → /api/wahlrecht, /api/wahlrecht.csv, /api/wahlrecht.pdf
@@ -109,7 +109,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 
 JU Hamburg Finanzen – local authenticated pilot server.
 
-Tests: test_austritte.py, test_doppelte.py, test_http.py, test_karte.py, test_keycloak_app.py, test_mitgliederverwaltung.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_static.py, test_uebernahme.py, test_umsatzakte.py, test_zugferd.py
+Tests: test_austritte.py, test_doppelte.py, test_http.py, test_karte.py, test_keycloak_app.py, test_mitgliederverwaltung.py, test_rechnungen.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_static.py, test_uebernahme.py, test_umsatzakte.py, test_zugferd.py
 
 - `backups_dir()`
 - `save_receipt(store, table, rid, number, filename, suffix, raw)` – Beleg (Eingangsrechnung, Kassenbeleg oder Beleg am Kontoumsatz) in Daten/Belege speichern – nie einen vorhandenen überschreiben.
@@ -747,10 +747,11 @@ Tabellen: `umsatz_belege`, `umsatz_notizen`
 Tests: test_umsatzakte.py
 
 - `init(db)`
+- `verknuepfte(store, bid=…)` – Belege, die das Programm selbst zum Kontoumsatz kennt (ab 0.66): zugeordnete Ausgangsrechnungen (eine → ihre PDF, mehrere – etwa
 - `ergaenzen(store, rows)` – Umsätze der Gesamtdaten um das ergänzen, was die Liste der Kontoumsätze zeigt – ohne Dateinamen:
 - `stand(store)` – Stand des Kontoauszugs für den Satz über der Liste: `am` = letzter Import (Zeitpunkt), `bis` = jüngster Buchungstag.
 - `ohne_beleg(store, year)` – Anzahl verbuchter Ausgaben eines Jahres ohne Beleg (Regel `OHNE_BELEG`) – für das Prüfpaket.
-- `akte(store, bid)` – Notiz (Text, wer, wann) und Belege (Kennung, Name, Größe, wer, wann) eines Kontoumsatzes – Abruf für die Oberfläche.
+- `akte(store, bid)` – Notiz (Text, wer, wann), angeheftete Belege (Kennung, Name, Größe, wer, wann) und ab 0.66 die verknüpften Rechnungen (Art, Titel,
 - `notiz(store, bid, text, actor)` – Notiz zum Kontoumsatz speichern (leer = löschen) – im Protokoll ohne den Text. → gespeicherte Notiz oder None.
 - `datei(name, content_b64)` – Belegdatei prüfen wie alle Belege (`verbindlichkeiten.check_file`), aber ohne E-Rechnung: nur PDF, PNG, JPG. → (Endung, Bytes)
 - `anheften(store, bid, name, suffix, size, actor, speichern)` – Beleg am Kontoumsatz eintragen und die Datei über `speichern(Kennung, Nummer, Dateiname)` ablegen lassen
@@ -906,6 +907,8 @@ Tests: test_beitraege.py, test_berichte.py, test_erechnung.py, test_http.py, tes
 - `cash_name(k, year)` – Dateiname eines Kassenbuchs ohne Endung: „Kassenbuch-2026“ (Bargeldkasse, wie seit 0.25), sonst mit Name und Konto
 - `audit_package(store, year, data_dir, out)` – Kassenprüfer-Paket als ZIP in das Dateiobjekt out schreiben (Ordner Kassenpruefung-JJJJ) – Datei für Datei,
 - `audit_files(store, year, data_dir)` – Inhalt des Pakets als (Dateiname → Bytes, Prüfhinweise) – für Tests und kleine Bestände.
+- `umsatz_name(year, monat=…)` – Ordner- und Dateiname des Exports der Kontoumsätze: „Kontoumsaetze-2026“ bzw. „Kontoumsaetze-2026-11“.
+- `umsatz_paket(store, year, monat, data_dir, out)` – Kontoumsätze mit Belegen als ZIP in das Dateiobjekt out (ab 0.66, Wunsch Lennert Gust 08.12.2026): die Liste wie in DATEV
 
 ## Rechnungen und Versand
 
@@ -968,7 +971,7 @@ E-Mail-Versand von Rechnungen über SMTP (z. B. Strato) – Nachricht, Verbindun
 Tests: test_lastschrift.py, test_mahnung.py, test_rechnungen.py, test_sicherheit.py, test_zugferd.py
 
 - `texts(cfg, inv, test=…)` – Betreff und Text aus der Vorlage für die Rechnungsart (oder die Zahlungserinnerung, wenn inv['reminder']).
-- `html_body(cfg, inv, body)` – Schlichte HTML-Fassung (Inline-Stile, ohne externe Bilder oder Skripte).
+- `html_body(cfg, inv, body, logo=…)` – Schlichte HTML-Fassung (Inline-Stile, ohne externe Bilder oder Skripte). Ab 0.67 feiner gesetzt, Aufbau wie bisher (Wunsch Lennert
 - `message(cfg, inv, pdf, to, test=…)`
 - `recipient_address(store, inv)` – Versandadresse: an der Rechnung hinterlegt, sonst die aktuelle E-Mail des Mitglieds.
 - `tls_context()`
@@ -992,6 +995,7 @@ Tests: test_lastschrift.py, test_mahnung.py, test_rechnungen.py, test_sicherheit
 - `status()`
 - `busy()`
 - `paid_amount(store, iid)`
+- `rechnung_datei(store, iid)` – Eine Rechnung als PDF wie beim Download (E-Rechnung, wenn vollständig; mit offenem Betrag) → (PDF, Dateiname).
 - `plan(store, ids, resend=…)` – Welche Rechnungen werden versendet, welche übersprungen (mit Grund).
 - `reminder_terms(cfg, level, today=…)` – Angaben einer Zahlungserinnerung: laufende Nummer und neue Frist (heute + Frist laut Stammdaten).
 - `reminders(store, ids=…, resend=…, today=…)` – Überfällige offene Rechnungen mit Erinnerungsstand; reason None = Erinnerung kann jetzt raus.

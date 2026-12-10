@@ -35,7 +35,9 @@ export function akteFeld(box, b, { geaendert = () => {}, nachBeleg = async () =>
       </div>
       <div class="ua-teil">
         <h3 class="ua-titel">Belege</h3>
-        ${a.belege.length ? html`<ul class="ua-belege">${a.belege.map((x) => html`<li>${icon('file', 16)}
+        ${a.verknuepft.length || a.belege.length ? html`<ul class="ua-belege">${a.verknuepft.map((x) => html`<li>${icon('file', 16)}
+          <span class="ua-name" title="${x.titel}, zugeordnet beim Verbuchen">${x.titel}</span><span class="ua-gr">aus dem Programm</span>
+          <a class="blatt-link" href="${x.url}" target="_blank" rel="noopener" aria-label="${x.titel} ansehen">Ansehen</a></li>`)}${a.belege.map((x) => html`<li>${icon('file', 16)}
           <span class="ua-name" title="${x.name}, angeheftet von ${x.von}, ${wann(x.am)}">${x.name}</span><span class="ua-gr">${groesse(x.size)}</span>
           <a class="blatt-link" href="/api/umsatz-beleg?id=${x.id}" target="_blank" rel="noopener" aria-label="${x.name} ansehen">Ansehen</a>
           ${darf ? html`<button type="button" class="ua-weg" data-weg="${x.id}" aria-label="${x.name} entfernen">${icon('trash', 16)}</button>` : ''}</li>`)}</ul>`
@@ -74,7 +76,7 @@ export function akteFeld(box, b, { geaendert = () => {}, nachBeleg = async () =>
       } finally {
         if (n) {
           const neu = await laden();
-          geaendert({ belege: neu.belege.length });
+          geaendert({ belege: neu.belege.length + neu.verknuepft.length });
           await nachBeleg();
           toast(n === 1 ? 'Beleg angeheftet.' : `${n} Belege angeheftet.`);
         } else if (lebt()) ablage.disabled = false;
@@ -97,7 +99,7 @@ export function akteFeld(box, b, { geaendert = () => {}, nachBeleg = async () =>
         await api('/api/umsatz-beleg-entfernen', { id: x.id });
         el.close();
         const neu = await laden();
-        geaendert({ belege: neu.belege.length });
+        geaendert({ belege: neu.belege.length + neu.verknuepft.length });
         await nachBeleg();
         toast('Beleg entfernt.');
       });

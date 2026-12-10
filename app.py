@@ -42,7 +42,7 @@ import geheimnis
 import zugang
 import keycloak
 
-VERSION='0.65'
+VERSION='0.67'
 APP_NAME='JU Hamburg Finanzen'
 ROOT=Path(__file__).resolve().parent
 # Datenordner: --data, Umgebungsvariable JU_FINANZEN_DATEN oder (Altbestand) Daten neben dem Programm.
@@ -58,7 +58,7 @@ KC_JE_GERAET=5         # je Gerät (Handler.device); verdrängt wird nur innerha
 NO_RIGHT='Dafür fehlt die Berechtigung. Rollen und Rechte vergibt die Verwaltung (Benutzer und Rollen).'
 # Serverbetrieb (0.35): kritische Aktionen nur mit frischer Passwortbestätigung (POST /api/bestaetigen, gilt 5 Minuten)
 # Regel (AGENTS.md): alles, was alle Daten ausliefert, löscht, Zugänge/Rechte ändert oder Mail und Bankverbindung umlenken kann
-CONFIRM={('GET','/api/backup'),('GET','/api/pruefpaket.zip'),('GET','/api/op-listen.zip'),('GET','/api/sepa.xml'),
+CONFIRM={('GET','/api/backup'),('GET','/api/pruefpaket.zip'),('GET','/api/kontoumsaetze.zip'),('GET','/api/op-listen.zip'),('GET','/api/sepa.xml'),
          ('POST','/api/benutzer'),('POST','/api/rolle'),('POST','/api/rolle-loeschen'),('POST','/api/settings'),('POST','/api/mail-password'),
          ('POST','/api/member-delete'),('POST','/api/members-import'),('POST','/api/austritte-uebernehmen'),('POST','/api/mitglieder-liste'),('POST','/api/zusammenfuehren'),('POST','/api/ov-abgleich'),('POST','/api/ortsverband-loeschen'),('POST','/api/rpj-projekt-loeschen'),
          ('POST','/api/rpj-abruf-loeschen'),('POST','/api/sepa-mandat-vergessen'),('POST','/api/kasse-loeschen'),
@@ -68,7 +68,7 @@ CONFIRM={('GET','/api/backup'),('GET','/api/pruefpaket.zip'),('GET','/api/op-lis
          ('POST','/api/schutz-mitschnitt')}   # der Mitschnitt zeigt 15 Minuten Adresse und Pfad aller Personen
 CONFIRM_SECONDS=300
 # Exporte aller Daten: je Person höchstens einer gleichzeitig, insgesamt EXPORTE_MAX – sonst 429 (Handler.export_beginnen)
-EXPORT_WEGE={('GET','/api/backup'),('GET','/api/pruefpaket.zip'),('GET','/api/op-listen.zip'),('POST','/api/mitglieder-liste')}
+EXPORT_WEGE={('GET','/api/backup'),('GET','/api/pruefpaket.zip'),('GET','/api/kontoumsaetze.zip'),('GET','/api/op-listen.zip'),('POST','/api/mitglieder-liste')}
 EXPORTE=set();EXPORT_LOCK=threading.Lock();EXPORTE_MAX=2
 SENDEN_SEKUNDEN=900    # Gesamtfrist für send_file: wer langsamer liest, belegt Verbindung, Export und temporäre Kopie nicht länger
 FREI_MIN=64*1024**2    # Reserve nach der größten temporären Kopie unter DATA (platz_pruefen): Journal der Datenbank, Protokoll – klein, damit Tests auch in einem kleinen tmpfs laufen
@@ -353,12 +353,13 @@ def anhang_art(inv):
 def mail_preview_page(cfg,inv):
     """HTML-Seite für die Vorschau im Programm: Kopfangaben und die E-Mail, wie sie verschickt wird."""
     subject,body=versand.texts(cfg,inv)
-    page=versand.html_body(cfg,inv,body)
+    logo='data:image/png;base64,'+base64.b64encode(rechnung_pdf.LOGO.read_bytes()).decode() if rechnung_pdf.LOGO.exists() else ''
+    page=versand.html_body(cfg,inv,body,logo)   # die Vorschau darf nur data:-Bilder laden (CSP), die Nachricht trägt das Logo als cid:
     meta=''.join(f'<tr><td style="color:#5b6b7f;padding:2px 12px 2px 0">{k}</td><td>{html_escape(v)}</td></tr>' for k,v in (
         ('Von',f"{cfg.get('mail_from_name','')} <{cfg.get('mail_from') or 'Absender fehlt'}>"),('An',f"{inv['recipient']} <{inv.get('email') or 'keine E-Mail-Adresse'}>"),
         ('Betreff',subject),('Anhang',rechnung_pdf.filename(inv)+anhang_art(inv))))
     head=f'<div style="font:13px Helvetica,Arial,sans-serif;background:#fff;padding:12px 16px;border-bottom:1px solid #d5dde8"><table>{meta}</table></div>'
-    return page.replace('<body style="margin:0;padding:0;background:#f4f6f9">','<body style="margin:0;padding:0;background:#f4f6f9">'+head,1)
+    return page.replace(versand.BODY,versand.BODY+head,1)
 
 PREVIEWS_PER_ACTOR=3   # offene Importvorschauen je Person – eine neue verdrängt die älteste eigene
 PREVIEWS_MAX=12        # alle zusammen (eine Bankvorschau hält bis ~30 MB, weit unter MemoryMax=768M): darüber neue ablehnen statt fremde verdrängen
@@ -730,8 +731,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/haushalt.pdf':
                     year=int(query['year'][0]);return self.send(200,haushalt.pdf_report(store,year),'application/pdf',inline=f'Haushalt-{year}.pdf')
                 if path=='/api/invoice.pdf':
-                    inv=rechnung_pdf.invoice_data(store,int(query['id'][0]));inv['paid']=versand.paid_amount(store,inv['id'])   # wie Versand und Vorschau: offener Betrag
-                    return self.send(200,zugferd.pdf(inv)[0],'application/pdf',inline=rechnung_pdf.filename(inv))   # ab 0.59 als E-Rechnung, wenn die Rechnung vollständig ist
+                    pdf,name=versand.rechnung_datei(store,int(query['id'][0]))   # ab 0.59 als E-Rechnung, wenn vollständig; offener Betrag wie Versand und Vorschau
+                    return self.send(200,pdf,'application/pdf',inline=name)
                 if path=='/api/invoices.pdf':
                     ids=[int(x) for x in query['ids'][0].split(',') if x.strip()]
                     if not 0<len(ids)<=2000: raise ValueError('Bitte 1 bis 2000 Rechnungen auswählen.')
@@ -813,6 +814,14 @@ class Handler(BaseHTTPRequestHandler):
                         size=tmp.tell();tmp.seek(0)
                         with store.db: store.audit(self.session()['actor'],'Kassenprüfer-Paket erstellt',{'year':year,'bytes':size})
                         return self.send_file(tmp,size,'application/zip',f'Kassenpruefung-{year}.zip')
+                if path=='/api/kontoumsaetze.zip':   # ab 0.66: Kontoumsätze mit Belegen, nach Datum geordnet (Jahr oder Monat)
+                    year=int(query['year'][0]);monat=int(query['monat'][0]) if query.get('monat',[''])[0] else None
+                    platz_pruefen()
+                    with tempfile.TemporaryFile(dir=DATA) as tmp:
+                        n=berichte.umsatz_paket(store,year,monat,DATA,tmp)
+                        size=tmp.tell();tmp.seek(0)
+                        with store.db: store.audit(self.session()['actor'],'Kontoumsätze mit Belegen exportiert',{'year':year,'monat':monat,'umsaetze':n,'bytes':size})
+                        return self.send_file(tmp,size,'application/zip',berichte.umsatz_name(year,monat)+'.zip')
                 if path=='/api/konten': return self.send(200,kontenrahmen.accounts(store,int(query['year'][0])))
                 if path=='/api/konto':
                     return self.send(200,kontenrahmen.ledger(store,query['code'][0],int(query['year'][0]),query.get('kv',[''])[0] or None))

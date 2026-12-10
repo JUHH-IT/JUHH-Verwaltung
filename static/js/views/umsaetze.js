@@ -2,11 +2,11 @@
 // Wunsch 08.12.2026): alle Umsätze des Jahres untereinander, mit Suche, Gegenkonto, Bankverbindung, Notiz, Beleg und Stand;
 // ein Klick klappt den Umsatz unter seiner Zeile auf (Zuordnung, Notiz, Belege, Aktionen). Verbucht wird in der Maske (views/verbuchen.js,
 // dieselbe Kontierung wie bisher); diese Seite zeigt den Bestand und führt dorthin. Die Kasse bleibt bei views/bank.js.
-import { api } from '../api.js';
+import { api, download } from '../api.js';
 import { html, mount } from '../html.js';
 import { eur, signed, date, toInput, findIban } from '../format.js';
 import { store, render, refresh, ledgerRows, kvName, accountName, titleLabel, can } from '../store.js';
-import { pageHead, icon, safe, confirmAction } from '../ui.js';
+import { pageHead, icon, safe, confirmAction, toast } from '../ui.js';
 import { importDialog, masterDialog, learningDialog } from './imports.js';
 import { reconcileDialog } from './reconcile.js';
 import { voidBankDialog, roundSources } from './bank.js';
@@ -176,6 +176,7 @@ function zeichne(main) {
       <details class="ku-mehr"><summary class="btn">Mehr ${icon('chevron', 16)}</summary><div class="ku-menu">
         <button type="button" data-learning>Lernbeispiele (${store.workflow.examples.length})</button>
         <button type="button" data-master>Excel übernehmen</button></div></details>
+      <button type="button" class="btn" data-export title="${zeitName}: Liste und alle Belege als ZIP, nach Datum geordnet">Export mit Belegen</button>
       <button type="button" class="btn" data-reconcile>Abgleich</button>
       <button type="button" class="btn" data-import>Kontoauszug importieren</button>`)}
     <div class="blatt">
@@ -227,6 +228,14 @@ function zeichne(main) {
   main.querySelector('[data-master]').onclick = masterDialog;
   main.querySelector('[data-learning]').onclick = learningDialog;
   main.querySelector('[data-reconcile]').onclick = () => safe(reconcileDialog);
+  main.querySelector('[data-export]').onclick = (e) => safe(async () => {   // ab 0.66: Liste wie DATEV und Belege, Zeitraum wie gewählt
+    const monat = sicht.zeitraum ? Number(sicht.zeitraum.slice(5)) : '';
+    e.target.disabled = true;
+    try {
+      const datei = `Kontoumsaetze-${store.year}${monat ? `-${String(monat).padStart(2, '0')}` : ''}.zip`;
+      if (await download(`/api/kontoumsaetze.zip?year=${store.year}&monat=${monat}`, datei)) toast(`${zeitName}: Kontoumsätze mit Belegen heruntergeladen.`);
+    } finally { e.target.disabled = false; }
+  });
   const mehr = main.querySelector('.ku-mehr');
   mehr.onkeydown = (e) => { if (e.key === 'Escape' && mehr.open) { e.stopPropagation(); mehr.open = false; mehr.querySelector('summary').focus(); } };
   mehr.querySelectorAll('.ku-menu button').forEach((k) => k.addEventListener('click', () => { mehr.open = false; }));

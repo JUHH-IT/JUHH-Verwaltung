@@ -7,6 +7,8 @@ Eigene Tabellen, damit `bank` bleibt, wie sie ist (`bank.note` trägt weiter den
   nicht überschreibt), `name` ist der Dateiname beim Anheften.
 Geprüft wird die Datei mit `verbindlichkeiten.check_file`, gespeichert von `app.save_receipt` – wie alle Belege.
 Nur Kontoumsätze (`ledger='bank'`); Kassenbelege tragen ihren Beleg in `bank.attachment` (kasse.py).
+Ab 0.66 (Wunsch Lennert Gust 08.12.2026) hängen zugeordnete Ausgangs- und Eingangsrechnungen von selbst am Umsatz (`verknuepfte`):
+abgeleitet aus der geltenden Zuordnung, nie als Kopie gespeichert – nach einem Storno ist der Beleg wieder weg.
 """
 from datetime import datetime
 from pathlib import Path
@@ -57,14 +59,36 @@ def _umsatz(store, bid):
     return b
 
 
+def verknuepfte(store, bid=None):
+    """Belege, die das Programm selbst zum Kontoumsatz kennt (ab 0.66): zugeordnete Ausgangsrechnungen (eine → ihre PDF, mehrere – etwa
+    eine Sammellastschrift – → eine Sammel-PDF) und Eingangsrechnungen bzw. Auslagenerstattungen mit Datei. Nur die geltende Zuordnung
+    (`payments`/`bill_payments`; Stornos wandern nach `reversed_allocations`). → {Umsatz: [{art, titel, url, rechnungen | bill, attachment}]}"""
+    wo, args = (' WHERE p.bank_id=?', (bid,)) if bid is not None else ('', ())
+    out, rechnungen = {}, {}
+    for r in store.db.execute(f'SELECT p.bank_id,i.id,i.number FROM payments p JOIN invoices i ON i.id=p.invoice_id{wo} ORDER BY i.number', args):
+        rechnungen.setdefault(r[0], {})[r[1]] = r[2]
+    for b, rs in rechnungen.items():
+        ids = list(rs)
+        out[b] = [{'art': 'rechnung', 'titel': f'Rechnung {rs[ids[0]]}', 'url': f'/api/invoice.pdf?id={ids[0]}', 'rechnungen': ids} if len(ids) == 1
+                  else {'art': 'rechnungen', 'titel': f'{len(ids)} Rechnungen', 'url': f"/api/invoices.pdf?ids={','.join(map(str, ids))}", 'rechnungen': ids}]
+    for r in store.db.execute('SELECT DISTINCT p.bank_id,x.id,x.number,x.kind,x.attachment FROM bill_payments p JOIN bills x ON x.id=p.bill_id'
+                              f"{wo or ' WHERE 1'} AND x.attachment IS NOT NULL ORDER BY x.number", args):
+        out.setdefault(r[0], []).append({'art': 'eingangsrechnung', 'titel': f"{'Auslagenerstattung' if r[3] == 'refund' else 'Eingangsrechnung'} {r[2]}",
+                                         'url': f'/api/bill-file?id={r[1]}' + ('&view=1' if r[4].lower().endswith('.xml') else ''),
+                                         'bill': r[1], 'attachment': r[4]})
+    return out
+
+
 def ergaenzen(store, rows):
     """Umsätze der Gesamtdaten um das ergänzen, was die Liste der Kontoumsätze zeigt – ohne Dateinamen:
-    `hat_notiz`, `notiz` (die ersten NOTIZ_KURZ Zeichen, ab 0.64 für die Spalte „Notiz“), `belege` (Anzahl), `ohne_beleg` (Regel `OHNE_BELEG`) und bei verbuchten Kontoumsätzen `bezug`
+    `hat_notiz`, `notiz` (die ersten NOTIZ_KURZ Zeichen, ab 0.64 für die Spalte „Notiz“), `belege` (Anzahl, ab 0.66 mit `verknuepfte`), `ohne_beleg` (Regel `OHNE_BELEG`) und bei verbuchten Kontoumsätzen `bezug`
     (`{art, titel, zusatz}`: Rechnung bzw. Eingangsrechnung mit Nummer, Beitrag mit Mitglied bzw. Anzahl)."""
     from core import bank_source
     db = store.db
     notiz = {r[0]: r[1] for r in db.execute('SELECT bank_id,substr(text,1,?) FROM umsatz_notizen', (NOTIZ_KURZ,))}
     belege = {r[0]: r[1] for r in db.execute('SELECT bank_id,COUNT(*) FROM umsatz_belege GROUP BY bank_id')}
+    for bid, docs in verknuepfte(store).items():   # ab 0.66 zählen zugeordnete Rechnungen als Beleg mit
+        belege[bid] = belege.get(bid, 0) + len(docs)
     ohne = {r[0] for r in db.execute(f'SELECT b.id FROM bank b WHERE {OHNE_BELEG}')}
     rechnung, eingang, beitrag = {}, {}, {}
     for r in db.execute('SELECT p.bank_id,i.number,i.recipient FROM payments p JOIN invoices i ON i.id=p.invoice_id ORDER BY p.id'):
@@ -106,11 +130,13 @@ def ohne_beleg(store, year):
 
 
 def akte(store, bid):
-    """Notiz (Text, wer, wann) und Belege (Kennung, Name, Größe, wer, wann) eines Kontoumsatzes – Abruf für die Oberfläche."""
+    """Notiz (Text, wer, wann), angeheftete Belege (Kennung, Name, Größe, wer, wann) und ab 0.66 die verknüpften Rechnungen (Art, Titel,
+    Adresse zum Ansehen) eines Kontoumsatzes – Abruf für die Oberfläche."""
     _umsatz(store, bid)
     n = store.db.execute('SELECT text,von,am FROM umsatz_notizen WHERE bank_id=?', (bid,)).fetchone()
     return {'notiz': dict(n) if n else None,
-            'belege': store.rows('SELECT id,name,size,von,am FROM umsatz_belege WHERE bank_id=? ORDER BY id', (bid,))}
+            'belege': store.rows('SELECT id,name,size,von,am FROM umsatz_belege WHERE bank_id=? ORDER BY id', (bid,)),
+            'verknuepft': [{k: d[k] for k in ('art', 'titel', 'url')} for d in verknuepfte(store, bid).get(bid, [])]}
 
 
 def notiz(store, bid, text, actor):
