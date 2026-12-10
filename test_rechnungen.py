@@ -208,9 +208,48 @@ class MailTests(Base):
         self.assertIn('Hallo Erika,', text)
         self.assertIn(inv['number'], text)
         self.assertIn('30,00 €', text)
-        self.assertIn('<b', msg.get_body(('html',)).get_content().lower())
+        html = msg.get_body(('html',)).get_content()
         attachment = next(msg.iter_attachments())
         self.assertEqual(attachment.get_filename(), inv['number'] + '.pdf')
+        # ab 0.67: Aufbau der Rechnung, Logo steckt in der Nachricht (multipart/related) und wird über cid: gezeigt
+        related = next(p for p in msg.walk() if p.get_content_type() == 'multipart/related')
+        logo = next(p for p in related.iter_parts() if p.get_content_type() == 'image/png')
+        self.assertEqual(logo.get_content(), rechnung_pdf.LOGO.read_bytes())
+        self.assertIn(f'src="cid:{logo["Content-ID"][1:-1]}"', html)
+        self.assertEqual([a.get_filename() for a in msg.iter_attachments()], [inv['number'] + '.pdf'])   # das Logo ist kein Anhang
+        self.assertNotRegex(html, r'(src|href)="https?:')                                            # nichts aus dem Internet
+        for teil in ('Beitragsrechnung 2026', f"{inv['number']} vom ", '30,00 €', 'Zahlbar bis ', 'Empfänger', 'Verwendungszweck', 'DE89\xa03704'):
+            self.assertIn(teil, html)
+
+    def test_html_zeile_unter_dem_betrag(self):
+        mid = self.member()
+        iid = self.s.issue_dues(2026, [mid], 'Test')[0]
+        cfg = self.s.config()
+        inv = rechnung_pdf.invoice_data(self.s, iid)
+        body = versand.texts(cfg, inv)[1]
+        self.assertIn('Zahlbar bis ', versand.html_body(cfg, inv, body))
+        teil = dict(inv, paid=1000)                                       # teilweise bezahlt: groß steht, was offen ist
+        html = versand.html_body(cfg, teil, body)
+        self.assertIn('>20,00 €</div>', html)
+        self.assertIn('Bereits bezahlt', html)
+        voll = versand.html_body(cfg, dict(inv, paid=inv['total']), body)
+        self.assertIn('>Bereits bezahlt</div>', voll)
+        self.assertNotIn('IBAN', voll)                                    # nichts mehr zu überweisen
+        storno = versand.html_body(cfg, dict(inv, status='cancelled'), body)
+        self.assertIn('>Storniert</div>', storno)
+        self.assertNotIn('Zahlbar bis', storno)
+        erinnerung = dict(inv, reminder=versand.reminder_terms(cfg, 1))
+        self.assertIn('>Zahlungserinnerung</td>', versand.html_body(cfg, erinnerung, body))
+        self.assertIn('Bitte zahlen bis ', versand.html_body(cfg, erinnerung, body))
+
+    def test_vorschau_zeigt_logo_als_data(self):
+        mid = self.member()
+        iid = self.s.issue_dues(2026, [mid], 'Test')[0]
+        import app
+        seite = app.mail_preview_page(self.s.config(), rechnung_pdf.invoice_data(self.s, iid))
+        self.assertIn('src="data:image/png;base64,', seite)               # die Vorschau darf nur data:-Bilder laden (CSP)
+        self.assertNotIn('cid:', seite)
+        self.assertIn('>Betreff<', seite)                                 # Kopfangaben stehen über der Mail
 
     def test_html_escapes_values(self):
         mid = self.member(name='<script>alert(1)</script>')

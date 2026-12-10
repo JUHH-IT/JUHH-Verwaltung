@@ -109,7 +109,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 
 JU Hamburg Finanzen – local authenticated pilot server.
 
-Tests: test_austritte.py, test_doppelte.py, test_http.py, test_karte.py, test_keycloak_app.py, test_mitgliederverwaltung.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_static.py, test_uebernahme.py, test_umsatzakte.py, test_zugferd.py
+Tests: test_austritte.py, test_doppelte.py, test_http.py, test_karte.py, test_keycloak_app.py, test_mitgliederverwaltung.py, test_rechnungen.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_static.py, test_uebernahme.py, test_umsatzakte.py, test_zugferd.py
 
 - `backups_dir()`
 - `save_receipt(store, table, rid, number, filename, suffix, raw)` – Beleg (Eingangsrechnung, Kassenbeleg oder Beleg am Kontoumsatz) in Daten/Belege speichern – nie einen vorhandenen überschreiben.
@@ -968,7 +968,7 @@ E-Mail-Versand von Rechnungen über SMTP (z. B. Strato) – Nachricht, Verbindun
 Tests: test_lastschrift.py, test_mahnung.py, test_rechnungen.py, test_sicherheit.py, test_zugferd.py
 
 - `texts(cfg, inv, test=…)` – Betreff und Text aus der Vorlage für die Rechnungsart (oder die Zahlungserinnerung, wenn inv['reminder']).
-- `html_body(cfg, inv, body)` – Schlichte HTML-Fassung (Inline-Stile, ohne externe Bilder oder Skripte).
+- `html_body(cfg, inv, body, logo=…)` – HTML-Fassung im Aufbau der Rechnung (ab 0.67, Entwurf B, Wunsch Lennert Gust 10.12.2026): Logo, Überschrift wie auf der PDF,
 - `message(cfg, inv, pdf, to, test=…)`
 - `recipient_address(store, inv)` – Versandadresse: an der Rechnung hinterlegt, sonst die aktuelle E-Mail des Mitglieds.
 - `tls_context()`
