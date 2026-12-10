@@ -329,6 +329,9 @@ dialog#preview::backdrop { background: rgba(16, 45, 59, 0.35); }
 #toast { position: fixed; right: 24px; bottom: 24px; max-width: 480px; background: var(--navy); color: #fff; padding: 12px 20px; border-radius: 12px; box-shadow: var(--shadow-float); display: none; z-index: 100; font-size: 14px; }
 #toast.error { background: var(--danger); }
 #toast.show { display: block; }
+/* Hinweis auf Änderungen anderer (ab 0.69, main.js standPruefen): ruhig wie eine Karte, der Toast liegt bei Bedarf darüber */
+#stand-hinweis { position: fixed; right: 24px; bottom: 24px; max-width: 480px; display: flex; align-items: center; gap: 16px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); padding: 8px 8px 8px 18px; border-radius: 12px; box-shadow: var(--shadow-float); z-index: 90; font-size: 14px; }
+#stand-hinweis[hidden] { display: none; }
 
 /* ---------- Anmeldung ---------- */
 .login { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 32px 16px; text-align: center; }
@@ -484,6 +487,7 @@ tr.is-picked td { background: var(--navy-50); }
   .staffel { grid-template-columns: 1fr 1fr; }
   .transfer-fields { grid-template-columns: 1fr; }
   #toast { left: 12px; right: 12px; bottom: 12px; max-width: none; }
+  #stand-hinweis { left: 12px; right: 12px; bottom: 12px; max-width: none; justify-content: space-between; }
 }
 @media (max-width: 380px) {
   .cards { grid-template-columns: 1fr; }

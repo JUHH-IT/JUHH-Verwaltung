@@ -45,7 +45,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 
 **Verband ändern oder Buchhaltung ändern:** `POST /api/cash-donation`, `POST /api/rpj-zuordnen-mehrere`, `POST /api/rpj-zuordnen`
 
-**angemeldet:** `GET /api/data`, `GET /api/haushalt`, `GET /api/karte-gebiete`, `GET /api/regelwerk`, `GET /api/workflow`, `POST /api/bestaetigen`, `POST /api/logout`, `POST /api/password`
+**angemeldet:** `GET /api/data`, `GET /api/haushalt`, `GET /api/karte-gebiete`, `GET /api/regelwerk`, `GET /api/stand`, `GET /api/workflow`, `POST /api/bestaetigen`, `POST /api/logout`, `POST /api/password`
 
 **ohne Anmeldung** (`rollen.OUTSIDE`): `/api/keycloak/rueckkehr`, `/api/keycloak/start`, `/api/login`, `/api/status`
 
@@ -59,7 +59,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 - `static/js/format.js`: bookingKind, date, dateTime, eur, findIban, parseCents, plain, shortDate, signed, toInput, todayIso, weekdayDate
 - `static/js/gliederung.js`: bindKvOv, kvLabel, kvOvFields, memberKvs, ovById, ovLabel, ovsOf, setKvOv
 - `static/js/html.js`: esc, html, mount, raw
-- `static/js/main.js` → /api/bestaetigen, /api/keycloak, /api/login, /api/logout, /api/status
+- `static/js/main.js` → /api/bestaetigen, /api/keycloak, /api/login, /api/logout, /api/stand, /api/status
 - `static/js/member-picker.js`: CASE_REASON, EXTERNAL_REASON, addressLine, caseLabel, externalLabel, fold, matchMembers, membersLabel, membersPayload, pickMembers, sortName, suggestMembers
 - `static/js/mitglieder-listen.js`: anschriftVollstaendig, fehlt, gespeichert, isActive, listen, speichern
 - `static/js/ov-gebiete.js`: gebietFelder, gebietText, gebietVon, gebietVorschlaege, gebieteDialog → /api/ov-gebiet, /api/ov-gebiete
@@ -123,6 +123,10 @@ Tests: test_austritte.py, test_doppelte.py, test_http.py, test_karte.py, test_ke
 - `wait_text(seconds)`
 - `belegt(e)` – SQLite meldet „database is locked“: eine andere Verbindung hält die Sperre länger als Store.WARTEN_MS (kein Fehler der Anfrage).
 - `user_fingerprint(name)` – Fingerabdruck aus Passwort-Hash und Sitzungsstand (Servermodus): ändert sich das Passwort – auch über verwaltung.py –
+- `datenstand()` – Stand der Datenbank (ab 0.69): ändert sich mit jeder Änderung durch irgendeine Verbindung – auch verwaltung.py oder ein anderer
+- Klasse `Zwischenspeicher` – Fertige (gzip-)Antworten der Gesamtdaten je Schlüssel – der Schlüssel enthält den Datenstand, jede Änderung macht alte Einträge
+  - `Zwischenspeicher.get(key)`
+  - `Zwischenspeicher.put(key, wert)`
 - `anmeldung_festhalten(db, art, person, geraet, detail=…)` – Sicherheitsereignis einer erfolgreichen Anmeldung. Ist die Datenbank belegt, gilt die Anmeldung trotzdem – das Serverprotokoll
 - `log(text)`
 - `log_error(where)` – Unerwarteten Fehler ohne Inhalte protokollieren: Art und Programmstelle, keine Werte (keine Daten im Protokoll).
@@ -174,6 +178,7 @@ Tests: test_austritte.py, test_doppelte.py, test_http.py, test_karte.py, test_ke
   - `Handler.export_beginnen(method, path)` – Export aller Daten (EXPORT_WEGE): je Person höchstens einer gleichzeitig, insgesamt EXPORTE_MAX – sonst 429. True = Antwort gesendet.
   - `Handler.export_ende()` – Platz eines Exports wieder freigeben (siehe export_beginnen).
   - `Handler.sperre_info(store, s)` – Sperre für /api/status: nur für Angemeldete; Grund und Auslöser nur mit „Sicherheit lesen“.
+  - `Handler.gesamtdaten(store, year, rights)` – /api/data: Store.snapshot kostet bei großem Bestand über eine halbe Sekunde – gleicher Datenstand, Tag, Jahr und gleiche Rechte
   - `Handler.rights(store)` – Rechte der angemeldeten Person (rollen.py).
   - `Handler.from_proxy()`
   - `Handler.adresse()` – Adresse des Aufrufers – nur über schutz.aufrufer (X-Forwarded-For zählt allein von 127.0.0.1); None = unlesbar.
@@ -213,7 +218,7 @@ Tests: test_austritte.py, test_auswertung.py, test_beitraege.py, test_bereinigun
   - `Store.audit(actor, action, detail)`
   - `Store.save_settings(data, actor)`
   - `Store.member(data, actor)`
-  - `Store.update_member(mid, data, actor)`
+  - `Store.update_member(mid, data, actor)` – Mitglied ändern. `data['stand']` (ab 0.69, mitglieder.stand beim Öffnen des Dialogs): hat inzwischen jemand anderes das Mitglied
   - `Store.individual_dues(m, year, rates=…)` – Individueller Jahresbeitrag für ein Jahr laut Verlauf (mitglieder.record_dues); ohne Verlauf der Wert am Mitglied (vor 0.24).
   - `Store.dues_for_invoice(m, year, cfg=…)` – Beitrag für den Beitragslauf: festgelegtes Soll (Mitgliederbuchhaltung) vor der Berechnung; 0 € → keine Rechnung.
   - `Store.dues_calc(m, year, cfg=…, rates=…)` – Beitrag eines Mitglieds: {'amount': Cent, 'basis': Text} oder None (kein Beitrag in diesem Jahr).
@@ -318,6 +323,7 @@ Tabellen: `deleted_members`, `dues_rates`
 Tests: test_austritte.py, test_doppelte.py, test_gliederung.py, test_kenntnis.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_ovabgleich.py, test_pruefung.py, test_tabellen.py, test_wahlrecht.py
 
 - `next_id(db)` – Nächste Mitglieds-id: nie eine schon einmal vergebene (auch nicht die eines gelöschten Mitglieds).
+- `stand(row)` – Stand eines Mitglieds für die Prüfung beim Speichern (ab 0.69): Prüfsumme über alle gespeicherten Angaben – ändert sie sich zwischen
 - `insert(db, v)` – Mitglied mit geprüften Werten (values) anlegen; liefert die id.
 - `init(db)` – Neue Spalten anlegen und vorhandene Mitglieder einmalig aufteilen (additiv; name/address bleiben).
 - `split_name(name)` – „Anna von Berg“ → („Anna“, „von Berg“), „Berg, Anna“ → („Anna“, „Berg“); ein einzelnes Wort ist der Nachname.

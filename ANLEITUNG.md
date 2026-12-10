@@ -180,6 +180,12 @@ Links die Seitenleiste mit Haushaltsjahr und den Bereichen (ab 0.31 nach Aufgabe
 
 Tastatur beim Verbuchen (Kontoumsätze und Kasse): **J/K** (oder Pfeiltasten) nächster/vorheriger Umsatz, **Enter** verbuchen, **P** parken, **/** Suche. In der Liste der Kontoumsätze wechseln **J/K** den gewählten Umsatz, **/** springt in die Suche.
 
+### Mehrere Personen gleichzeitig (ab 0.69)
+
+- **Hinweis auf neuere Daten:** Ändert jemand anderes etwas (oder ein Vorgang im Hintergrund, z. B. der E-Mail-Versand), erscheint unten rechts „Die Daten wurden inzwischen geändert.“ mit **Aktualisieren**. Das Programm lädt nie von selbst neu – so springt nichts unter einer halb ausgefüllten Eingabe weg. Geprüft wird alle 30 Sekunden, nur solange der Tab sichtbar ist, und sofort beim Zurückkehren zum Tab. Diese Prüfung zählt nicht als Aktivität: Nach 120 Minuten ohne eigene Aktion endet die Sitzung wie bisher.
+- **Mitglied bearbeiten:** Haben zwei Personen dasselbe Mitglied geöffnet, gilt die Änderung, die zuerst gespeichert wird. Die zweite bekommt „Inzwischen hat jemand anderes dieses Mitglied geändert – nichts wurde überschrieben“: Dialog schließen, Mitglied neu öffnen, Änderung noch einmal eintragen.
+- **Schneller bei vielen Daten:** Die Gesamtdaten (Mitglieder, Rechnungen, Kontoumsätze) rechnet der Server je Datenstand nur einmal; alle mit denselben Rechten bekommen danach dieselbe fertige Antwort, bis sich etwas ändert. Lesen und Speichern warten nicht mehr aufeinander.
+
 ### Darstellung: Klassisch oder Glas (ab 0.48)
 
 Auf der Anmeldeseite (unter „Mit JU-Konto anmelden“ bzw. „Anmelden“) und jederzeit über **Darstellung** unten in der Seitenleiste:
