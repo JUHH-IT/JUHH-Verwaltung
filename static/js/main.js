@@ -347,6 +347,7 @@ function restart(notice = '') {
   if (relogin) return;
   relogin = true;
   while (closeTop()) { /* alle Ebenen schließen */ }
+  document.getElementById('stand-hinweis').hidden = true;   // gehört zur abgelaufenen Sitzung
   boot(notice).finally(() => { relogin = false; });
 }
 onUnauthorized(() => restart('Die Sitzung ist abgelaufen. Bitte erneut anmelden.'));

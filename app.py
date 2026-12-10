@@ -215,7 +215,7 @@ def datenstand():
             if _STAND['con']: _STAND['con'].close()
             _STAND['con']=sqlite3.connect(f'file:{DB}?mode=ro',uri=True,timeout=Store.WARTEN_MS/1000,check_same_thread=False)
             _STAND['datei']=datei;_STAND['start']=secrets.token_hex(4)
-        return f"{_STAND['start']}.{_STAND['con'].execute('PRAGMA data_version').fetchone()[0]}"
+        return f"{_STAND['start']}.{_STAND['con'].execute('PRAGMA data_version').fetchall()[0][0]}"
 
 class Zwischenspeicher:
     """Fertige (gzip-)Antworten der Gesamtdaten je Schlüssel – der Schlüssel enthält den Datenstand, jede Änderung macht alte Einträge
