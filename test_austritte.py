@@ -92,6 +92,22 @@ class AnlegenTests(Basis):
         self.assertEqual((detail['number'], detail['grund']), ('2001', austritte.GRUND))   # Herkunft: Sammelpunkt unter „Zur Kenntnis“
         self.assertEqual(json.loads(self.s.db.execute("SELECT detail FROM audit WHERE action='Austritte abgeglichen'").fetchone()[0])['angelegt'], 1)
 
+    def test_format_der_einlesedatei(self):
+        # Antwort Lennert Gust 10.12.2026: Die Austrittsliste ist aufgebaut wie die Einlesedatei (Export der CDU-Mitgliederverwaltung) –
+        # erfundene Person, Spaltenköpfe wie finanzen_mitglieder_gesamt.csv plus Austrittsdatum, Windows-1252, CRLF
+        kopf = ('LVKV_Name;Ortsverband;Ortsbezeichnung;Mitgliedsnummer;Anrede;Briefanrede_1;Titel;Adelname;Vorname;Nachname;Strasse;PLZ;PLZ_Ort;'
+                'Nationalität;Geschlecht;Geburtstag;Geburtsmonat;Geburtsjahr;Jahre;Vereine;Verein_Eintritt;KV_Eintritt;Jubiläumjahre;Beitragsfrei;'
+                'Gastmitglied;Verein;Kontostand;Jahresbeitrag;Zahler_Zahlungsart;Telefon_Privat;Handy_Privat;Email_Privat;Austrittsdatum')
+        zeile = ('Hamburg-Altona;12;Testort;T0000000009;Frau;Liebe Paula;;;Paula;Probe;Teststraße 9;21999;21999 Teststadt;D;W;'
+                 '17;8;2002;24;JU;14.09.22;03.10.22;3;N;N;JU;-30;30;R;040 123;0170 123;paula@example.org;30.11.2025')
+        p = austritte.vorschau(self.s, ('\r\n'.join([kopf, zeile]) + '\r\n').encode('cp1252'), 'austritte.csv')
+        self.assertEqual((p['anlegen_fehlt'], self.zeile(p, 2)['state']), ([], 'anlegen'))
+        self.assertEqual(austritte.uebernehmen(self.s, p, [2], 'Test', '')['angelegt'], 1)
+        m = dict(self.s.db.execute("SELECT * FROM members WHERE number='T0000000009'").fetchone())
+        self.assertEqual((m['name'], m['street'], m['zip'], m['city'], m['birth'], m['joined'], m['kv'], m['email'], m['payment_method']),
+                         ('Paula Probe', 'Teststraße 9', '21999', 'Teststadt', '2002-08-17', '2022-09-14', '5100', 'paula@example.org', 'R'))
+        self.assertEqual((m['left_on'], m['external_balance']), ('2025-11-30', -3000))
+
     def test_namensgleiche_und_unklare_nummern_werden_nicht_angelegt(self):
         anlegen(self.s, '01234', 'Eva', 'Erste')
         anlegen(self.s, '001234', 'Ida', 'Zweite')
