@@ -57,6 +57,66 @@ class Basis(unittest.TestCase):
         return next(r for r in prev['rows'] if r['row_no'] == row_no)
 
 
+VOLL = 'Mitgliedsnummer;Anrede;Vorname;Nachname;Straße;PLZ;Ort;Geburtsdatum;Eintrittsdatum;Kreisverband;Austrittsdatum;Kontostand;E-Mail'
+
+
+def voll(*zeilen):
+    return '\n'.join((VOLL, *zeilen)).encode()
+
+
+class AnlegenTests(Basis):
+    """Ab 0.68 (Wunsch Lennert Gust 10.12.2026): Ausgetretene, die das Programm nicht kennt, mit allen Angaben der Datei anlegen."""
+    def vorschau_voll(self, *zeilen):
+        return austritte.vorschau(self.s, voll(*zeilen), 'austritte.csv')
+
+    def test_unbekannte_werden_mit_allen_angaben_angelegt(self):
+        p = self.vorschau_voll('2001;Frau;Erika;Musterfrau;Beispielweg 7;20002;Hamburg;03.04.1999;01.02.2018;5100;31.12.2025;-30;erika@example.org',
+                               '1001;Frau;Anna;Beispiel;Musterweg 1;20001;Hamburg;01.02.2000;01.01.2021;5100;31.12.2025;;',
+                               '2003;Herr;Max;Ohnekreis;Weg 2;20003;Hamburg;01.01.2001;01.01.2020;;31.12.2025;;',
+                               '2004;Herr;Otto;Bleibt;Weg 3;20004;Hamburg;01.01.2001;01.01.2020;5100;;;')
+        neu, anna, ohne_kv, ohne_austritt = (self.zeile(p, n) for n in (2, 3, 4, 5))
+        self.assertEqual((neu['state'], neu['kv'], neu['left'], neu['hinweis']), ('anlegen', '5100', '2025-12-31', ''))
+        self.assertEqual((anna['state'], ohne_austritt['state'], p['counts']['anlegen'], p['anlegen_fehlt']), ('eintragen', 'ohne', 1, []))
+        self.assertEqual(ohne_kv['state'], 'fehlt')
+        self.assertIn('Anlegen nicht möglich: Kreisverband fehlt.', ohne_kv['hinweis'])
+        vorher = self.s.db.execute('SELECT COUNT(*) FROM members').fetchone()[0]
+        res = austritte.uebernehmen(self.s, p, [2, 3], 'Test', 'laut Liste')
+        self.assertEqual((res['angelegt'], res['eingetragen']), (1, 1))
+        self.assertEqual(self.s.db.execute('SELECT COUNT(*) FROM members').fetchone()[0], vorher + 1)
+        m = dict(self.s.db.execute("SELECT * FROM members WHERE number='2001'").fetchone())
+        self.assertEqual((m['name'], m['salutation'], m['street'], m['zip'], m['city'], m['birth'], m['joined'], m['kv'], m['email']),
+                         ('Erika Musterfrau', 'Frau', 'Beispielweg 7', '20002', 'Hamburg', '1999-04-03', '2018-02-01', '5100', 'erika@example.org'))
+        self.assertEqual((m['left_on'], m['left_reason'], m['external_balance']), ('2025-12-31', 'laut Liste', -3000))
+        self.assertTrue(any('angelegt' in e['text'] for e in mitglieder.verlauf(self.s, m['id'])))
+        detail = json.loads(self.s.db.execute("SELECT detail FROM audit WHERE action='Mitglied angelegt' ORDER BY id DESC").fetchone()[0])
+        self.assertEqual((detail['number'], detail['grund']), ('2001', austritte.GRUND))   # Herkunft: Sammelpunkt unter „Zur Kenntnis“
+        self.assertEqual(json.loads(self.s.db.execute("SELECT detail FROM audit WHERE action='Austritte abgeglichen'").fetchone()[0])['angelegt'], 1)
+
+    def test_namensgleiche_und_unklare_nummern_werden_nicht_angelegt(self):
+        anlegen(self.s, '01234', 'Eva', 'Erste')
+        anlegen(self.s, '001234', 'Ida', 'Zweite')
+        p = self.vorschau_voll('9001;Frau;Anna;Beispiel;Weg 1;20001;Hamburg;01.02.2000;01.01.2021;5100;31.12.2025;;',   # gleicher Name: Treffer
+                               '1234;Frau;Neue;Person;Weg 1;20001;Hamburg;01.02.2000;01.01.2021;5100;31.12.2025;;')     # Nummer mehrdeutig
+        self.assertEqual(self.zeile(p, 2)['state'], 'pruefen')
+        unklar = self.zeile(p, 3)
+        self.assertEqual(unklar['state'], 'fehlt')
+        self.assertIn('passt ohne führende Nullen zu 2 Mitgliedern', unklar['hinweis'])
+        self.assertEqual(p['counts']['anlegen'], 0)
+
+    def test_ohne_pflichtspalten_nennt_die_vorschau_was_fehlt(self):
+        p = self.vorschau('2001;Frau;;Erika;Musterfrau;31.12.2025;;-30')   # wie die Musterdatei: nur Nummer, Name, Austritt, Kontostand
+        self.assertEqual((self.zeile(p, 2)['state'], p['counts']['anlegen']), ('fehlt', 0))
+        self.assertEqual(p['anlegen_fehlt'], ['Straße', 'PLZ', 'Ort', 'Geburtsdatum', 'Eintrittsdatum', 'Kreisverband'])
+
+    def test_inzwischen_angelegt_bricht_alles_ab(self):
+        p = self.vorschau_voll('2001;Frau;Erika;Musterfrau;Beispielweg 7;20002;Hamburg;03.04.1999;01.02.2018;5100;31.12.2025;;',
+                               '1001;Frau;Anna;Beispiel;Musterweg 1;20001;Hamburg;01.02.2000;01.01.2021;5100;31.12.2025;;')
+        anlegen(self.s, '2001', 'Erika', 'Musterfrau')
+        with self.assertRaisesRegex(ValueError, 'inzwischen angelegt'):
+            austritte.uebernehmen(self.s, p, [2, 3], 'Test')
+        self.assertIsNone(self.m(self.anna)['left_on'])                 # alles oder nichts
+
+
 class VorschauTests(Basis):
     def test_zustaende(self):
         p = self.vorschau('1001;Frau;;Anna;Beispiel;31.12.2025;;0',            # 2 sicher
@@ -68,7 +128,7 @@ class VorschauTests(Basis):
                           '1003;Frau;;Clara;Probe;;01.02.2026;0')               # 8 kein Austrittsdatum (Inaktiv_Ab zählt nicht)
         self.assertEqual([(r['row_no'], r['state']) for r in p['rows']],
                          [(2, 'eintragen'), (3, 'pruefen'), (4, 'pruefen'), (5, 'gleich'), (6, 'fehlt'), (7, 'fehler'), (8, 'ohne')])
-        self.assertEqual(p['counts'], {'eintragen': 1, 'aendern': 0, 'pruefen': 2, 'gleich': 1, 'fehlt': 1, 'ohne': 1, 'fehler': 1})
+        self.assertEqual(p['counts'], {'eintragen': 1, 'aendern': 0, 'pruefen': 2, 'anlegen': 0, 'gleich': 1, 'fehlt': 1, 'ohne': 1, 'fehler': 1})
         self.assertEqual((self.zeile(p, 2)['left'], self.zeile(p, 2)['member']), ('2025-12-31', {'number': '1001', 'name': 'Anna Beispiel', 'kv': '5100'}))
         self.assertEqual(self.zeile(p, 3)['member_id'], self.bernd)
         self.assertIn('führende Nullen', self.zeile(p, 3)['hinweis'])
@@ -121,7 +181,7 @@ class VorschauTests(Basis):
 class UebernehmenTests(Basis):
     def test_traegt_datum_kontostand_und_grund_der_auswahl_ein(self):
         p = self.vorschau('1001;Herr;Prof.;Anna;Beispiel;31.12.2025;;99', '1003;Frau;;Clara;Probe;31.12.2025;;-24,50', '1004;Frau;;Dora;Schon;30.06.2025;;0')
-        self.assertEqual(austritte.uebernehmen(self.s, p, [3, 4], 'Lena', ' laut Liste  vom 18.11.2026 '), {'eingetragen': 1, 'geaendert': 1, 'kontostand': 2})
+        self.assertEqual(austritte.uebernehmen(self.s, p, [3, 4], 'Lena', ' laut Liste  vom 18.11.2026 '), {'eingetragen': 1, 'geaendert': 1, 'kontostand': 2, 'angelegt': 0})
         anna = self.m(self.anna)
         self.assertEqual((anna['left_on'], anna['external_balance'], anna['title']), (None, None, None))   # abgewählt: nichts aus der Datei
         clara = self.m(self.clara)
@@ -132,12 +192,12 @@ class UebernehmenTests(Basis):
         self.assertEqual(mitglieder.verlauf(self.s, self.clara)[0]['text'], 'Austritt zum 31.12.2025 eingetragen (Abgleich der Austritte)')
         zeile = self.s.db.execute("SELECT actor,detail FROM audit WHERE action='Austritte abgeglichen'").fetchone()
         self.assertEqual((zeile[0], json.loads(zeile[1])),
-                         ('Lena', {'datei': 'austritte.csv', 'eingetragen': 1, 'geaendert': 1, 'kontostand': 2, 'grund': True}))
+                         ('Lena', {'datei': 'austritte.csv', 'eingetragen': 1, 'geaendert': 1, 'kontostand': 2, 'angelegt': 0, 'grund': True}))
 
     def test_ohne_grund_und_ohne_spalte_kontostand_bleibt_beides(self):
         p = austritte.vorschau(self.s, 'Mitgliedsnummer;Vorname;Nachname;Austrittsdatum\n1003;Clara;Probe;31.12.2025'.encode(), 'kurz.csv')
         self.assertFalse(p['kontostand'])
-        self.assertEqual(austritte.uebernehmen(self.s, p, [2], 'Lena', ''), {'eingetragen': 1, 'geaendert': 0, 'kontostand': 0})
+        self.assertEqual(austritte.uebernehmen(self.s, p, [2], 'Lena', ''), {'eingetragen': 1, 'geaendert': 0, 'kontostand': 0, 'angelegt': 0})
         self.assertEqual((self.m(self.clara)['left_reason'], self.m(self.clara)['external_balance']), (None, 1200))
 
     def test_leere_zelle_laesst_den_kontostand_und_unlesbarer_ist_ein_fehler(self):
@@ -227,6 +287,10 @@ class ServerTests(unittest.TestCase):
         p = request('/api/austritte-vorschau', datei, csrf)
         self.assertEqual((p['counts']['eintragen'], p['rows'][0]['member']['name'], p['kontostand']), (1, 'Anna Beispiel', True))
         self.assertNotIn('kontostand', p['rows'][0])                                        # Beträge bleiben auf dem Server
+        neu = request('/api/austritte-vorschau', {'filename': 'voll.csv', 'content': base64.b64encode(voll(
+            '2001;Frau;Erika;Musterfrau;Beispielweg 7;20002;Hamburg;03.04.1999;01.02.2018;5100;31.12.2025;;')).decode()}, csrf)
+        self.assertEqual(neu['rows'][0]['state'], 'anlegen')
+        self.assertNotIn('neu', neu['rows'][0])                                             # anzulegende Angaben bleiben auf dem Server
         self.assertEqual(fehler('/api/austritte-uebernehmen', {'token': p['token'], 'selected': [2]}, csrf)[0], 428)   # viele Mitglieder auf einmal: nur mit frischer Bestätigung
         request('/api/bestaetigen', {'password': test_server.PASSWORT}, csrf)
         self.assertEqual(fehler('/api/austritte-uebernehmen', {'token': 'falsch', 'selected': [2]}, csrf)[1], 'Vorschau abgelaufen. Datei erneut auswählen.')
