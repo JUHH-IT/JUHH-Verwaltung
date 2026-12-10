@@ -336,7 +336,7 @@ Im geöffneten Mitglied **Austritt eintragen**: **Austrittsdatum** (Vorgabe heut
 
 ### Austritte aus einer Datei abgleichen (ab 0.61)
 
-Für viele Austritte auf einmal: Seite **Mitglieder** → unter „Abgleichen“ **Austritte abgleichen** → Datei wählen (Excel .xlsx/.xls oder CSV, auch kennwortgeschützt). Die Datei braucht eine Kopfzeile mit **Mitgliedsnummer**, **Vorname**, **Nachname** und **Austrittsdatum** – so wie die Austrittsliste der Mitgliederverwaltung. Hat die Datei eine Spalte **Kontostand**, wird er mit übernommen. Alle anderen Spalten (Anrede, Titel, Inaktiv_Ab …) bleiben unbeachtet. **Eine Zeile ohne Austrittsdatum ist kein Austritt** – auch dann nicht, wenn „Inaktiv_Ab“ gefüllt ist.
+Für viele Austritte auf einmal: Seite **Mitglieder** → oben rechts **Austritte abgleichen** (neben „Liste importieren“; bis 0.64 in der Zeile „Abgleichen“) → Datei wählen (Excel .xlsx/.xls oder CSV, auch kennwortgeschützt). Die Datei braucht eine Kopfzeile mit **Mitgliedsnummer**, **Vorname**, **Nachname** und **Austrittsdatum** – so wie die Austrittsliste der Mitgliederverwaltung. Hat die Datei eine Spalte **Kontostand**, wird er mit übernommen. Alle anderen Spalten (Anrede, Titel, Inaktiv_Ab …) bleiben unbeachtet. **Eine Zeile ohne Austrittsdatum ist kein Austritt** – auch dann nicht, wenn „Inaktiv_Ab“ gefüllt ist.
 
 Das Programm sucht jedes Mitglied und zeigt eine Vorschau. Gespeichert wird erst mit **… Austritte eintragen**, und nur für die angewählten Zeilen:
 

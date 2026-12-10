@@ -698,6 +698,7 @@ export function members(main) {
   const fehltText = (text) => html`<span class="ml-fehlt"><span class="punkt" aria-hidden="true"></span>${text}</span>`;
   mount(main, html`<div class="page wide ml-page">
     ${pageHead('Mitgliederverwaltung', 'Mitglieder', write ? html`
+      <button type="button" class="btn" data-austritte>Austritte abgleichen</button>
       <button type="button" class="btn" data-import>Liste importieren</button>
       <button type="button" class="btn primary" data-new>${icon('plus', 16)} Mitglied anlegen</button>` : '')}
     <div class="blatt">
@@ -713,8 +714,7 @@ export function members(main) {
           ${reihe('arbeit', 'Arbeitsvorrat', lists.filter((l) => l.arbeit).map(reiter))}
           ${saved.length ? reihe('eigene', 'Eigene Ansichten', saved.map((v, i) => html`<button type="button" role="tab" data-saved="${i}" aria-selected="${ansicht === v.name}">${v.name}</button>`)) : ''}
           <span>Abgleichen</span><div><button type="button" class="blatt-link" data-doubles>Doppelte prüfen</button>
-            <button type="button" class="blatt-link" data-ov-abgleich>Ortsverbände abgleichen</button>
-            ${write ? html`<button type="button" class="blatt-link" data-austritte>Austritte abgleichen</button>` : ''}</div>
+            <button type="button" class="blatt-link" data-ov-abgleich>Ortsverbände abgleichen</button></div>
         </div>
         ${cases ? html`<p class="ml-hinweis"><span class="punkt" aria-hidden="true"></span><span>${cases} ${cases === 1 ? 'Beitragszahlung wartet' : 'Beitragszahlungen warten'} auf Klärung, zu wem sie gehören.
           <button type="button" class="blatt-link" data-go-cases>Klärfälle öffnen</button></span></p>` : ''}
