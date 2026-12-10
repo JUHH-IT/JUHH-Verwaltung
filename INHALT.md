@@ -971,7 +971,7 @@ E-Mail-Versand von Rechnungen über SMTP (z. B. Strato) – Nachricht, Verbindun
 Tests: test_lastschrift.py, test_mahnung.py, test_rechnungen.py, test_sicherheit.py, test_zugferd.py
 
 - `texts(cfg, inv, test=…)` – Betreff und Text aus der Vorlage für die Rechnungsart (oder die Zahlungserinnerung, wenn inv['reminder']).
-- `html_body(cfg, inv, body, logo=…)` – HTML-Fassung im Aufbau der Rechnung (ab 0.67, Entwurf B, Wunsch Lennert Gust 10.12.2026): Logo, Überschrift wie auf der PDF,
+- `html_body(cfg, inv, body, logo=…)` – Schlichte HTML-Fassung (Inline-Stile, ohne externe Bilder oder Skripte). Ab 0.67 feiner gesetzt, Aufbau wie bisher (Wunsch Lennert
 - `message(cfg, inv, pdf, to, test=…)`
 - `recipient_address(store, inv)` – Versandadresse: an der Rechnung hinterlegt, sonst die aktuelle E-Mail des Mitglieds.
 - `tls_context()`
