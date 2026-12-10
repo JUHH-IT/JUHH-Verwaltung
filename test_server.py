@@ -645,6 +645,11 @@ class ServerHttpTests(unittest.TestCase):
 
 
 class StartTests(unittest.TestCase):
+    def test_warteschlange_fuer_mehrere_personen(self):
+        # 0.69: Python nimmt sonst nur 5 Verbindungen vorab an – ein Seitenaufbau mehrerer Personen wartete dann 1 s auf Wiederholung
+        self.assertGreaterEqual(app.LocalServer.request_queue_size, 64)
+        self.assertLess(app.LocalServer.request_queue_size, 4096)   # Obergrenze des Systems (somaxconn)
+
     def test_addresses_and_bind_rules(self):
         self.assertEqual(app.clean_address(' HTTPS://Ju.Beispiel.ts.net/ '), 'https://ju.beispiel.ts.net')
         self.assertEqual(app.clean_address('http://100.64.0.7:8769'), 'http://100.64.0.7:8769')

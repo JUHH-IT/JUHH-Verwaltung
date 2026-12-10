@@ -304,6 +304,8 @@ class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     MAX_CONNECTIONS = 48   # gleichzeitige Verbindungen; weitere werden sofort geschlossen (Schutz vor Überlastung)
     JE_ADRESSE = 8         # davon je Gegenstelle – außer lokal: hinter Tailscale Serve kommen alle von 127.0.0.1 (dort hilft die Frist in Handler)
+    request_queue_size = 64   # noch nicht angenommene Verbindungen (Python: 5). Gemessen 0.69: bei 16 gleichzeitigen Abrufen verwarf das System
+                              # sonst bis zu jede sechste, der Browser wartete 1 s auf den nächsten Versuch; die Grenze oben bleibt MAX_CONNECTIONS
     def __init__(self,*args,**kwargs):
         self.slots=threading.BoundedSemaphore(self.MAX_CONNECTIONS)
         self.je_adresse={};self.zaehler=threading.Lock()
