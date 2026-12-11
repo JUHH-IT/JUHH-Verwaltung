@@ -223,7 +223,7 @@ def austritt(store, member_id, left_on, reason, actor):
 MAX_NOTE = 1000
 ABGEHAKT = 'Änderungen zur Kenntnis genommen'   # kenntnis.abhaken (kenntnis.ABGEHAKT; hier ohne Import, kenntnis importiert mitglieder)
 VERLAUF = ('Mitglied angelegt', 'Mitglied geändert', 'Austritt eingetragen', 'Austritt zurückgenommen', 'Notiz zum Mitglied geändert',
-           'Mitglieder zusammengeführt')
+           'Mitglieder zusammengeführt', 'Amt eingetragen', 'Amtszeit geändert', 'Amtszeit gelöscht', 'Amt beendet')   # Ämter ab 0.71 (aemter.py)
 
 
 def notiz(store, member_id, text, actor):
@@ -280,6 +280,13 @@ def verlauf(store, member_id, limit=50):
             text = f"Austritt zum {german_date(detail['nachher']['austritt'])} eingetragen" + (f" ({detail['grund']})" if detail.get('grund') else '')
         elif action == 'Notiz zum Mitglied geändert':
             text = 'Notiz gelöscht' if detail.get('leer') else 'Notiz geändert'
+        elif action in ('Amt eingetragen', 'Amtszeit gelöscht') and detail.get('amt'):
+            vorne = 'Wiedergewählt:' if detail.get('wiederwahl') else f'{action}:'
+            text = f"{vorne} {detail['amt']} {german_date(detail['von'])} – {german_date(detail['bis'])}"
+        elif action == 'Amtszeit geändert' and detail.get('amt'):
+            text = f"Amtszeit geändert: {detail['amt']} {german_date(detail['nachher']['von'])} – {german_date(detail['nachher']['bis'])}"
+        elif action == 'Amt beendet' and detail.get('amt'):
+            text = f"Amt beendet: {detail['amt']} zum {german_date(detail['bis'])}"
         elif action == 'Mitglieder zusammengeführt':
             text = f"Zusammengeführt mit Nr. {(detail.get('entfaellt') or {}).get('number', '?')}"
             if detail.get('ergaenzt'):
@@ -945,7 +952,7 @@ def apply(store, prev, selected, actor):
 # Was ein Mitglied an Buchhaltung bindet (Aufbewahrungspflicht): dann nur Austritt eintragen, nicht löschen.
 BLOCKERS = (('invoices', 'member_id', ('Rechnung', 'Rechnungen')), ('dues_assignments', 'member_id', ('zugeordnete Beitragszahlung', 'zugeordnete Beitragszahlungen')),
             ('mandates', 'member_id', ('SEPA-Mandat', 'SEPA-Mandate')), ('refunds', 'member_id', ('Auslagenerstattung', 'Auslagenerstattungen')))
-OWNED = ('dues_rates', 'dues_targets', 'sepa_mandates')   # gehören nur zum Mitglied (Beitragsverlauf, Soll-Festlegungen, gemerkte Mandatsreferenzen) und gehen mit
+OWNED = ('dues_rates', 'dues_targets', 'sepa_mandates', 'amtszeiten')   # gehören nur zum Mitglied (Beitragsverlauf, Soll-Festlegungen, gemerkte Mandatsreferenzen) und gehen mit
 
 
 def delete_blockers(db, member_id):
@@ -991,4 +998,5 @@ def delete(store, member_id, actor, arrears_ok=False):
         store.db.execute('UPDATE members SET geworben_von=NULL WHERE geworben_von=?', (member_id,))   # Verweis „geworben von“ entfällt
         store.db.execute('DELETE FROM members WHERE id=?', (member_id,))
         store.db.execute('INSERT OR IGNORE INTO deleted_members(id,deleted) VALUES(?,?)', (member_id, datetime.now().isoformat(timespec='seconds')))
+        __import__('aemter').zugang_aktualisieren(store.db)   # verknüpfter Zugang ohne Mitglied: gesperrt (0.71)
         store.audit(actor, 'Mitglied gelöscht', {'id': member_id, 'number': m['number'], 'rueckstand_bestaetigt': arrears_ok is True})

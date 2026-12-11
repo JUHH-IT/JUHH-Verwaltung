@@ -3,6 +3,7 @@
 // einzige Ausnahme im Keycloak-Betrieb (ab 0.36): das Startpasswort einer Person genau einmal direkt aus der Antwort des Servers.
 import { api } from '../api.js';
 import { html, mount } from '../html.js';
+import { date } from '../format.js';
 import { store, refresh } from '../store.js';
 import { pageHead, icon, safe, toast, dialog, closeDialog, table } from '../ui.js';
 
@@ -32,7 +33,8 @@ function describe(entry) {
 const fullName = (u) => [u.vorname, u.nachname].filter(Boolean).join(' ');
 const kvName = (code) => (code ? data.kreisverbaende.find((k) => k.code === code)?.name || code : 'Landesebene');
 // Status wie der Server ihn prüft (rollen.GILT): inaktiv, abgelaufen („gültig bis“ vorbei) oder aktiv
-const status = (u) => (!u.active ? html`<span class="badge warn">inaktiv</span>` : u.abgelaufen ? html`<span class="badge danger">abgelaufen</span>` : html`<span class="badge ok">aktiv</span>`);
+const status = (u) => html`${!u.active ? html`<span class="badge warn">inaktiv</span>` : u.abgelaufen ? html`<span class="badge danger">abgelaufen</span>` : html`<span class="badge ok">aktiv</span>`}${
+  u.mitglied ? html`<span class="sub">${u.amt_bis && u.amt_bis !== '0000-01-01' ? `am Amt bis ${date(u.amt_bis)}` : 'am Amt – kein Amt eingetragen'}</span>` : ''}`;   // 0.71
 
 const kc = () => store.auth === 'keycloak';
 const kcStatus = (u) => (u.keycloak_verbunden ? html`<span class="badge ok">verbunden</span>` : html`<span class="badge warn">nicht mit Keycloak verbunden</span>`);
@@ -84,6 +86,9 @@ function userDialog(u = null) {
         ${data.kreisverbaende.map((k) => html`<option value="${k.code}" ${v('kreisverband') === k.code ? 'selected' : ''}>${k.name}</option>`)}</select></label>
       <label class="field">Zugang gültig bis (optional)<input name="gueltig_bis" type="date" value="${v('gueltig_bis')}">
         <span class="small muted">Leer = unbefristet. Nach diesem Tag gilt die Person als inaktiv.</span></label>
+      <label class="field">Zugang am Amt: Mitgliedsnummer (optional)<input name="mitglied_nummer" maxlength="40" autocomplete="off" value="${u?.mitglied?.number || ''}">
+        <span class="small muted">Der Zugang endet mit dem letzten Amt dieses Mitglieds (Mitglied → Ämter); „gültig bis“ bleibt Obergrenze.
+          Ohne eingetragenes Amt ist er gesperrt. Nicht für Personen, die Benutzer ändern dürfen.${u?.mitglied ? ` Verknüpft: ${u.mitglied.name}.` : ''}</span></label>
     </div>
     <fieldset class="field"><legend>Rollen</legend>
       ${data.roles.map((r) => html`<label class="check"><input type="checkbox" name="role" value="${r.id}" ${u?.roles.includes(r.id) ? 'checked' : ''}> ${r.name}</label>`)}
@@ -114,7 +119,7 @@ function userDialog(u = null) {
       const name = u ? u.name : value('name');
       const r = await api('/api/benutzer', { id: u ? u.id : null, name,
         vorname: value('vorname'), nachname: value('nachname'), email: value('email'), telefon: value('telefon'), funktion: value('funktion'),
-        kreisverband: value('kreisverband'), gueltig_bis: value('gueltig_bis'), totp_pflicht: f.namedItem('totp_pflicht').checked,
+        kreisverband: value('kreisverband'), gueltig_bis: value('gueltig_bis'), mitglied_nummer: value('mitglied_nummer'), totp_pflicht: f.namedItem('totp_pflicht').checked,
         roles: [...form.querySelectorAll('input[name="role"]:checked')].map((c) => Number(c.value)),
         password: kc() ? '' : value('password'), active: f.namedItem('active').checked });
       el.close();

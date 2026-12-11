@@ -8,6 +8,7 @@ import { api, download } from '../api.js';
 import { html, mount, raw } from '../html.js';
 import { eur, signed, date, dateTime, weekdayDate, toInput, todayIso } from '../format.js';
 import { store, refresh, kvName, go, can } from '../store.js';
+import { aemterKarte, aemterBinden } from './aemter.js';
 import { pageHead, icon, table, empty, dialog, overlay, safe, toast, badge, uploadProtected } from '../ui.js';
 import { kvOvFields, bindKvOv, setKvOv, ovById, ovLabel, ovsOf } from '../gliederung.js';
 import { invoiceBadge } from './invoices.js';
@@ -405,6 +406,7 @@ export function account(id, { back = null, tab = null } = {}) {
           <dt>Geburtsdatum</dt><dd>${date(m.birth)}</dd>
           <dt>Jahresbeitrag</dt><dd>${m.dues !== null && m.dues !== undefined ? html`${eur(m.dues)} <span class="muted">(fester Betrag)</span>` : 'automatisch nach Alter'}</dd>
           ${m.wahl ? html`<dt>Status</dt><dd>${wahlBadge(m.wahl.status)}</dd>` : ''}</dl></section>
+        ${aemterKarte(a, write)}
         <section class="akte-card"><h4>Beiträge</h4>${a.jahre.length ? html`<ul class="akte-years">${a.jahre.slice(-3).reverse().map((j) => html`
           <li><span>${j.year}</span>${badge(YEAR[j.stand][0], YEAR[j.stand][1])}</li>`)}</ul>` : html`<p class="small muted">Kein Beitragsjahr seit Datenbeginn.</p>`}
           ${money ? '' : html`<p class="small muted">Beträge und Zahlungen stehen in der Buchhaltung.</p>`}</section>
@@ -424,6 +426,7 @@ export function account(id, { back = null, tab = null } = {}) {
       verlauf: () => history(a.verlauf),
     };
     mount(body, show[tab]());
+    aemterBinden(box, f, a, () => reopen('ueberblick'));   // Ämter (0.71)
     box.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; draw(a); }));
     box.querySelector('[data-kenntnis]')?.addEventListener('click', () => { el.close(); go('kenntnis'); });
     box.querySelector('[data-edit]')?.addEventListener('click', () => memberDialog(f));
@@ -440,6 +443,12 @@ export function account(id, { back = null, tab = null } = {}) {
     if (tab === 'konto') accountBox({ ...m, ...f }, a, box, () => reopen('konto'));   // mit Bankdaten aus der Akte (Mandat vorausgefüllt)
   }
 }
+
+/** Amtsende, wenn am 35. Geburtstag ein Amt läuft (Satzung § 2 Abs. 2: Mitglied bis dahin) – sonst undefined (0.71). */
+const amtBis = (m) => {
+  const b35 = `${Number(m.birth.slice(0, 4)) + 35}${m.birth.slice(4)}`;
+  return (store.data.amtszeiten || []).filter((z) => z.member_id === m.id && z.von <= b35 && z.bis >= b35).map((z) => z.bis).sort().pop();
+};
 
 /** Verlauf aus dem Protokoll: Datum, Änderung, wer. */
 const history = (rows) => (rows.length ? html`<ol class="akte-history">${rows.map((r) => html`<li><span class="muted">${dateTime(r.time)}</span>
@@ -736,7 +745,7 @@ export function members(main) {
               <td><strong>${sortName(m)}</strong><span class="sub"><span>${m.number}${!m.left_on && m.joined ? `, seit ${m.joined.slice(0, 4)}` : ''}</span>${zusatz.map((z) => html`, <span>${z}</span>`)}</span></td>
               <td>${m.street || ''}${ort ? html`<span class="sub">${ort}</span>` : ''}${anschriftVollstaendig(m) ? '' : fehltText('Anschrift prüfen')}</td>
               <td>${kvName(m.kv)}${m.ov_id ? html`<span class="sub">${ovLabel(ovById(m.ov_id))}</span>` : ''}</td><td>${m.email || fehltText('E-Mail fehlt')}</td>
-              <td class="num">${age ?? '—'}${age !== null && m.birth && Number(m.birth.slice(0, 4)) === store.year - 35 ? html`<span class="sub">wird 35</span>` : ''}</td>
+              <td class="num">${age ?? '—'}${age !== null && m.birth && Number(m.birth.slice(0, 4)) === store.year - 35 ? html`<span class="sub">wird 35${amtBis(m) ? ` · Amt bis ${date(amtBis(m))}` : ''}</span>` : ''}</td>
               <td title="${m.dues_basis || ''}"><span class="ml-stand ${kind}">${label}</span>${hint || activeMandate(m.id) ? html`<span class="sub">${[hint, activeMandate(m.id) && 'Lastschrift'].filter(Boolean).join(', ')}</span>` : ''}</td>
               ${wahl ? html`<td>${m.wahl ? html`<span class="ml-stand ${WAHL[m.wahl.status][1]}">${WAHL[m.wahl.status][0]}</span>${m.wahl.status === 'nicht' ? html`<span class="sub">${m.wahl.gruende.join(', ')}</span>` : ''}` : ''}</td>` : ''}</tr>`;
           }), { className: 'blatt-tab' }) : ''}

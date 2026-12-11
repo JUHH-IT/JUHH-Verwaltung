@@ -253,6 +253,9 @@ def zusammenfuehren(store, keep, drop, actor, buchhaltung=False):
         for table, _ in UMHAENGEN:
             store.db.execute(f'UPDATE {table} SET member_id=? WHERE member_id=?', (keep, drop))
         store.db.execute('DELETE FROM dues_rates WHERE member_id=?', (drop,))   # Beitragsverlauf: der des bleibenden Mitglieds gilt
+        store.db.execute('UPDATE amtszeiten SET member_id=? WHERE member_id=?', (keep, drop))   # Ämter (0.71) – keine Buchhaltung
+        store.db.execute('UPDATE users SET mitglied_id=? WHERE mitglied_id=?', (keep, drop))   # Zugang am Amt folgt dem bleibenden
+        __import__('aemter').zugang_aktualisieren(store.db)
         store.db.execute('DELETE FROM mitglieder_keine_doppelten WHERE a=? OR b=?', (drop, drop))
         store.db.execute('UPDATE members SET geworben_von=? WHERE geworben_von=?', (keep, drop))   # „geworben von“ (0.52) zeigt aufs bleibende
         store.db.execute('UPDATE members SET geworben_von=NULL WHERE id=? AND geworben_von=?', (keep, keep))   # nie sich selbst

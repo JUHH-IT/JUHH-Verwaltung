@@ -51,15 +51,18 @@ FREE = 'frei'   # jede angemeldete Person
 
 # Einzige Stelle für „darf hinein“: aktiv und nicht abgelaufen (gueltig_bis = letzter gültiger Tag). Spalten ohne Tabellenpräfix,
 # damit die Bedingung in jede Abfrage auf `users` passt (rights_of, _admins, zugang.check_login, app.user_fingerprint, verwaltung)
-GILT = "(active=1 AND (gueltig_bis IS NULL OR gueltig_bis>=date('now','localtime')))"
+# ab 0.71: ein mit einem Mitglied verknüpfter Zugang endet zusätzlich mit dessen letztem Amt (amt_bis, aemter.zugang_aktualisieren)
+GILT = ("(active=1 AND (gueltig_bis IS NULL OR gueltig_bis>=date('now','localtime')) "
+        "AND (amt_bis IS NULL OR amt_bis>=date('now','localtime')))")
 # neue Spalten der Personen (additiv, 0.36); keycloak_id setzt nur die Keycloak-Anbindung, nie die Oberfläche
 USER_COLUMNS = (('active', 'INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))'), ('vorname', 'TEXT'), ('nachname', 'TEXT'), ('email', 'TEXT'),
                 ('telefon', 'TEXT'), ('funktion', 'TEXT'), ('kreisverband', 'TEXT'), ('gueltig_bis', 'TEXT'),
                 ('totp_pflicht', 'INTEGER NOT NULL DEFAULT 1 CHECK(totp_pflicht IN (0,1))'), ('keycloak_id', 'TEXT'),
-                ('sitzung_stand', 'INTEGER NOT NULL DEFAULT 0'), ('sitzung_beendet_am', 'REAL NOT NULL DEFAULT 0'))
+                ('sitzung_stand', 'INTEGER NOT NULL DEFAULT 0'), ('sitzung_beendet_am', 'REAL NOT NULL DEFAULT 0'),
+                ('mitglied_id', 'INTEGER'), ('amt_bis', 'TEXT'))   # 0.71: Zugang am Amt eines Mitglieds (aemter.py)
 USERNAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{1,39}')   # Benutzername neuer Personen (bestehende Namen bleiben gültig)
 PHONE = re.compile(r'[+0-9 /()-]{1,30}')
-FIELDS = ('vorname', 'nachname', 'email', 'telefon', 'funktion', 'kreisverband', 'gueltig_bis')   # Angaben zur Person (Oberfläche, Protokoll)
+FIELDS = ('vorname', 'nachname', 'email', 'telefon', 'funktion', 'kreisverband', 'gueltig_bis', 'mitglied_id')   # Angaben zur Person (Oberfläche, Protokoll)
 
 
 def _w(*areas): return tuple((area, 'schreiben') for area in areas)
@@ -98,7 +101,8 @@ GET = {
 }
 POST = {
     '/api/logout': FREE, '/api/password': FREE,
-    **{path: _w('einstellungen') for path in ('/api/settings', '/api/mail-password', '/api/mail-forget', '/api/mail-check', '/api/mail-test')},
+    **{path: _w('einstellungen') for path in ('/api/settings', '/api/mail-password', '/api/mail-forget', '/api/mail-check', '/api/mail-test',
+                                              '/api/amt', '/api/amt-loeschen')},   # Ämter als Stammdaten (0.71)
     **{path: _w(_V) for path in (
         '/api/haushalt-plan', '/api/haushalt-import', '/api/kv-plan', '/api/kv-values', '/api/kv-label', '/api/preview-kv-master',
         '/api/import-kv-master', '/api/rpj-jahr', '/api/rpj-projekt', '/api/rpj-projekt-loeschen', '/api/rpj-abruf',
@@ -108,7 +112,8 @@ POST = {
     **{path: _w(_M) for path in (
         '/api/member', '/api/members-preview', '/api/members-import', '/api/austritte-vorschau', '/api/austritte-uebernehmen', '/api/gliederung-vorschau', '/api/gliederung-import',
         '/api/ortsverband', '/api/ortsverband-status', '/api/ortsverband-loeschen', '/api/kv-nummern', '/api/klaerfall-klaeren',
-        '/api/klaerfall-notiz', '/api/member-update', '/api/member-delete', '/api/member-austritt', '/api/member-notiz', '/api/kein-duplikat', '/api/zusammenfuehren')},
+        '/api/klaerfall-notiz', '/api/member-update', '/api/member-delete', '/api/member-austritt', '/api/member-notiz', '/api/kein-duplikat', '/api/zusammenfuehren',
+        '/api/amtszeit', '/api/amtszeit-loeschen', '/api/amtszeit-abschluss')},
     '/api/adresse-pruefen': _r(_M), '/api/strassen-suche': _r(_M), '/api/mitglieder-liste': _r(_M), '/api/zusammenfuehren-vorschau': _r(_M),
     '/api/ov-gebiet': _w(_M), '/api/ov-abgleich': _w(_M),   # Ortsverband nach Adresse (0.52)
     '/api/kenntnis-abhaken': _w(_M),   # Änderungen zur Kenntnis nehmen (0.54)
@@ -137,7 +142,7 @@ OUTSIDE = ('/api/status', '/api/login', '/api/keycloak/start', '/api/keycloak/ru
 
 # Gesamtdaten: welcher Schlüssel gehört zu welchem Bereich (alles andere sehen alle Angemeldeten)
 SNAPSHOT = {
-    'members': _M, 'ovs': _M, 'cases': _M, 'kenntnis': _M,
+    'members': _M, 'ovs': _M, 'cases': _M, 'kenntnis': _M, 'amtszeiten': _M, 'amtsende': _M,   # Ämter der Mitglieder (0.71)
     'invoices': _B, 'bank': _B, 'bank_stand': _B, 'dues_open': _B, 'dues_open_all': _B, 'bills': _B, 'reviews_due': _B, 'mandates': _B,
     'sepa_ready': _B, 'sepa_check': _B, 'cash': _B, 'cash_overdue': _B, 'reminders_ready': _B, 'next_numbers': _B,
     'journal': _B, 'unallocated_dues': _B, 'dues_book': _B, 'audit': _B,
@@ -266,13 +271,15 @@ def overview(db):
               'users': db.execute('SELECT COUNT(*) FROM user_roles WHERE role_id=?', (r[0],)).fetchone()[0]}
              for r in db.execute('SELECT id,name,rights FROM roles ORDER BY id').fetchall()]
     users = []
-    keys = ('id', 'name', 'password', 'active', 'totp_pflicht', 'keycloak_id', *FIELDS)
+    keys = ('id', 'name', 'password', 'active', 'totp_pflicht', 'keycloak_id', 'amt_bis', *FIELDS)
     for row in db.execute(f'SELECT {",".join(keys)},{GILT} FROM users ORDER BY name COLLATE NOCASE').fetchall():
         u = dict(zip(keys, row))
         u['gilt'] = row[-1]
         users.append({'id': u['id'], 'name': u['name'], 'active': bool(u['active']), 'abgelaufen': bool(u['active'] and not u['gilt']),
                       'has_password': str(u['password'] or '').startswith('scrypt$'), **{k: u[k] for k in FIELDS},
                       'totp_pflicht': bool(u['totp_pflicht']), 'keycloak_verbunden': bool(u['keycloak_id']),
+                      'amt_bis': u['amt_bis'], 'mitglied': (dict(m) if (m := db.execute(
+                          'SELECT id,number,name FROM members WHERE id=?', (u['mitglied_id'],)).fetchone()) else None) if u['mitglied_id'] else None,
                       'roles': [r[0] for r in db.execute('SELECT role_id FROM user_roles WHERE user_id=? ORDER BY role_id', (u['id'],)).fetchall()]})
     # Protokoll der Verwaltung: wer hat wem welche Rolle gegeben, welche Rechte geändert (ohne Passwörter)
     audit = [{'time': a[0], 'actor': a[1], 'action': a[2], 'detail': json.loads(a[3] or '{}')} for a in db.execute(
@@ -297,6 +304,16 @@ def audit_kurz(action, detail):
 def _audit(db, actor, action, detail):
     db.execute('INSERT INTO audit(time,actor,action,detail) VALUES(?,?,?,?)',
                (datetime.now().isoformat(timespec='seconds'), actor, action, json.dumps(detail, ensure_ascii=False)))
+
+
+def _check_amt_ohne_verwaltung(db):
+    """0.71: Zugänge, die am Amt eines Mitglieds hängen, haben nie „Verwaltung schreiben“ – Amtsdaten (Mitgliederverwaltung) sollen den
+    Zugang der Verwaltung nie sperren oder verlängern können."""
+    for name, rights in db.execute('SELECT u.name,r.rights FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id '
+                                   'WHERE u.mitglied_id IS NOT NULL').fetchall():
+        if json.loads(rights or '{}').get('verwaltung') == 'schreiben':
+            raise ValueError(f'„{name}“ hängt am Amt eines Mitglieds und kann deshalb nicht „Verwaltung ändern“ bekommen – '
+                             'erst die Verknüpfung mit dem Mitglied lösen.')
 
 
 def _check_admin_remains(db):
@@ -346,6 +363,7 @@ def save_role(db, data, actor):
             db.execute('UPDATE roles SET name=?,rights=? WHERE id=?', (name, json.dumps(rights, ensure_ascii=False), role[0]))
             rid = role[0]
             _check_admin_remains(db)
+            _check_amt_ohne_verwaltung(db)
             _audit(db, actor, 'Rolle geändert', {'rolle': name, 'vorher': {'name': role[1], 'rechte': json.loads(role[2] or '{}')}, 'rechte': rights})
         else:
             if other is not None:
@@ -389,6 +407,15 @@ def _person(db, data):
         result['gueltig_bis'] = datetime.strptime(until, '%Y-%m-%d').date().isoformat() if until else None
     except ValueError:
         raise ValueError('„Zugang gültig bis“ muss ein Datum JJJJ-MM-TT sein.') from None
+    nummer = text('mitglied_nummer')   # 0.71: Zugang am Amt – über die Mitgliedsnummer (die Verwaltung sieht keine Mitgliederliste)
+    if not nummer:
+        result['mitglied_id'] = None
+    else:
+        treffer = db.execute('SELECT id FROM members WHERE number=?', (nummer,)).fetchall()
+        if len(treffer) != 1:
+            raise ValueError(f'Zugang am Amt: Mitgliedsnummer „{nummer}“ nicht gefunden.' if not treffer
+                             else f'Zugang am Amt: Mitgliedsnummer „{nummer}“ ist nicht eindeutig.')
+        result['mitglied_id'] = treffer[0][0]
     if not isinstance(data.get('totp_pflicht', True), bool):
         raise ValueError('Ungültige Angabe zur Authenticator-App.')
     result['totp_pflicht'] = 1 if data.get('totp_pflicht', True) else 0
@@ -465,6 +492,8 @@ def save_user(db, data, actor, lokal=True):
             raise ValueError('„Zugang gültig bis“ darf nicht in der Vergangenheit liegen.')
         db.execute('DELETE FROM user_roles WHERE user_id=?', (uid,))
         db.executemany('INSERT INTO user_roles(user_id,role_id) VALUES(?,?)', [(uid, r) for r in sorted(set(roles))])
+        _check_amt_ohne_verwaltung(db)
+        __import__('aemter').zugang_aktualisieren(db)   # 0.71: Zugang am Amt sofort nachziehen
         _check_admin_remains(db)
         detail = {'benutzer': name, 'aktiv': bool(active), 'rollen': _role_names(db, uid), 'passwort_neu': bool(hashed),
                   **person, 'totp_pflicht': bool(person['totp_pflicht'])}

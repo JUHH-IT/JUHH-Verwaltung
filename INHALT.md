@@ -19,7 +19,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 
 **Buchhaltung ändern:** `GET /api/sepa.xml` ⚠, `POST /api/abgleich`, `POST /api/beitraege-vorschlaege`, `POST /api/beitrag-zuordnen`, `POST /api/bill-approval-revoke`, `POST /api/bill-approve`, `POST /api/bill-cancel`, `POST /api/bill-release`, `POST /api/bill-transferred`, `POST /api/bill-writeoff`, `POST /api/bill`, `POST /api/book`, `POST /api/cancel-invoice`, `POST /api/debit-notice`, `POST /api/dues`, `POST /api/einvoice`, `POST /api/forget`, `POST /api/import-bank`, `POST /api/import-master`, `POST /api/invoice`, `POST /api/kasse-aktiv`, `POST /api/kasse-anfang`, `POST /api/kasse-beleg`, `POST /api/kasse-loeschen` ⚠, `POST /api/kasse-neu`, `POST /api/kasse-umbenennen`, `POST /api/kasse-ungueltig`, `POST /api/klaerfall-melden`, `POST /api/mail-cancel`, `POST /api/mail-send`, `POST /api/mandate-revoke`, `POST /api/mandate`, `POST /api/member-target`, `POST /api/park`, `POST /api/preview-bank`, `POST /api/preview-master`, `POST /api/quarter-review`, `POST /api/reverse-bank`, `POST /api/sepa-aufteilen`, `POST /api/sepa-batch-status`, `POST /api/sepa-batch`, `POST /api/sepa-begleitzettel`, `POST /api/sepa-debit-reject`, `POST /api/sepa-debit-remove`, `POST /api/sepa-mandat-vergessen` ⚠, `POST /api/sepa-vorschau`, `POST /api/series-preview`, `POST /api/series`, `POST /api/umsatz-beleg-entfernen`, `POST /api/umsatz-beleg`, `POST /api/umsatz-gueltig`, `POST /api/umsatz-notiz`, `POST /api/umsatz-ungueltig`
 
-**Einstellungen ändern:** `POST /api/mail-check`, `POST /api/mail-forget`, `POST /api/mail-password` ⚠, `POST /api/mail-test`, `POST /api/settings` ⚠
+**Einstellungen ändern:** `POST /api/amt-loeschen`, `POST /api/amt`, `POST /api/mail-check`, `POST /api/mail-forget`, `POST /api/mail-password` ⚠, `POST /api/mail-test`, `POST /api/settings` ⚠
 
 **Mitgliederverwaltung lesen:** `GET /api/doppelte`, `GET /api/karte`, `GET /api/kenntnis`, `GET /api/klaerfaelle`, `GET /api/member-account`, `GET /api/mitgliedsnummer`, `GET /api/ov-abgleich`, `GET /api/ov-gebiete`, `GET /api/wahlrecht.csv`, `GET /api/wahlrecht.pdf`, `GET /api/wahlrecht`, `POST /api/adresse-pruefen`, `POST /api/mitglieder-liste` ⚠, `POST /api/strassen-suche`, `POST /api/zusammenfuehren-vorschau`
 
@@ -27,7 +27,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 
 **Mitgliederverwaltung lesen oder Einstellungen lesen oder Benutzer und Rollen lesen:** `GET /api/adressen-status`
 
-**Mitgliederverwaltung ändern:** `POST /api/austritte-uebernehmen` ⚠, `POST /api/austritte-vorschau`, `POST /api/gliederung-import`, `POST /api/gliederung-vorschau`, `POST /api/kein-duplikat`, `POST /api/kenntnis-abhaken`, `POST /api/klaerfall-klaeren`, `POST /api/klaerfall-notiz`, `POST /api/kv-nummern`, `POST /api/member-austritt`, `POST /api/member-delete` ⚠, `POST /api/member-notiz`, `POST /api/member-update`, `POST /api/member`, `POST /api/members-import` ⚠, `POST /api/members-preview`, `POST /api/ortsverband-loeschen` ⚠, `POST /api/ortsverband-status`, `POST /api/ortsverband`, `POST /api/ov-abgleich` ⚠, `POST /api/ov-gebiet`, `POST /api/zusammenfuehren` ⚠
+**Mitgliederverwaltung ändern:** `POST /api/amtszeit-abschluss`, `POST /api/amtszeit-loeschen`, `POST /api/amtszeit`, `POST /api/austritte-uebernehmen` ⚠, `POST /api/austritte-vorschau`, `POST /api/gliederung-import`, `POST /api/gliederung-vorschau`, `POST /api/kein-duplikat`, `POST /api/kenntnis-abhaken`, `POST /api/klaerfall-klaeren`, `POST /api/klaerfall-notiz`, `POST /api/kv-nummern`, `POST /api/member-austritt`, `POST /api/member-delete` ⚠, `POST /api/member-notiz`, `POST /api/member-update`, `POST /api/member`, `POST /api/members-import` ⚠, `POST /api/members-preview`, `POST /api/ortsverband-loeschen` ⚠, `POST /api/ortsverband-status`, `POST /api/ortsverband`, `POST /api/ov-abgleich` ⚠, `POST /api/ov-gebiet`, `POST /api/zusammenfuehren` ⚠
 
 **Mitgliederverwaltung ändern oder Benutzer und Rollen ändern:** `POST /api/adressen-laden`
 
@@ -66,6 +66,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 - `static/js/rpj-field.js`: RPJ_CATEGORIES, bindRpj, categoryOptions, projectLabel, requestLabel, rpjCategory, rpjField, rpjKind, rpjMissing, rpjProjects, rpjRequests, rpjValue, targetOptions
 - `static/js/store.js`: accountName, can, currentKasse, daysOverdue, eligibleInvoices, go, inLedger, kvName, ledgerRows, onChange, openBills, ownAccount, refresh, render, setKasse, store, titleLabel, titleOf, yearBank → /api/data, /api/haushalt, /api/status, /api/workflow
 - `static/js/ui.js`: badge, closeDialog, closeTop, confirmAction, dialog, empty, icon, mailPreview, meter, overlay, pageHead, safe, table, toast, uploadProtected → /api/mail-preview, /api/preview.pdf
+- `static/js/views/aemter.js`: aemterBinden, aemterKarte, aemterStammdaten, aemterStammdatenBinden, amtStand, amtsendeBinden, amtsendeHinweis → /api/amt, /api/amt-loeschen, /api/amtszeit, /api/amtszeit-abschluss, /api/amtszeit-loeschen
 - `static/js/views/austritte.js`: austritteDialog → /api/austritte-uebernehmen, /api/austritte-vorschau
 - `static/js/views/auswertung.js`: aussageBestand, aussageBindung, aussageDichte, aussageGliederung, aussageStruktur, auswertung, flaecheKm2, klassen, skala, stufe, vorn → /api/auswertung, /api/auswertung.csv, /api/auswertung.pdf, /api/karte, /api/karte-gebiete
 - `static/js/views/bank.js`: bankKeys, parkForm, renderLedger, reversedNote, roundSources, useLedger, voidBankDialog → /api/kasse-datei, /api/park, /api/reverse-bank, /api/umsatz-gueltig, /api/umsatz-ungueltig
@@ -200,7 +201,7 @@ Local JU Hamburg finance pilot. All currency values are integer cents.
 
 Tabellen: `accounts`, `audit`, `bank`, `budgets`, `entries`, `imports`, `invoices`, `journals`, `kv`, `lines`, `mailings`, `members`, `payments`, `reversed_allocations`, `settings`, `users`
 
-Tests: test_austritte.py, test_auswertung.py, test_beitraege.py, test_bereinigung.py, test_berichte.py, test_core.py, test_doppelte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_gliederung.py, test_haushaltsposten.py, test_http.py, test_import.py, test_karte.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_konten.py, test_kvabgleich.py, test_kvbudget.py, test_lastschrift.py, test_mahnung.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_opliste.py, test_ovabgleich.py, test_pdfschrift.py, test_pruefung.py, test_rechnungen.py, test_regelwerk.py, test_rollen.py, test_rpj.py, test_schutz.py, test_sepadatei.py, test_server.py, test_sicherheit.py, test_storno.py, test_uebernahme.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_verbindlichkeiten.py, test_wahlrecht.py, test_zugferd.py
+Tests: test_aemter.py, test_austritte.py, test_auswertung.py, test_beitraege.py, test_bereinigung.py, test_berichte.py, test_core.py, test_doppelte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_gliederung.py, test_haushaltsposten.py, test_http.py, test_import.py, test_karte.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_konten.py, test_kvabgleich.py, test_kvbudget.py, test_lastschrift.py, test_mahnung.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_opliste.py, test_ovabgleich.py, test_pdfschrift.py, test_pruefung.py, test_rechnungen.py, test_regelwerk.py, test_rollen.py, test_rpj.py, test_schutz.py, test_sepadatei.py, test_server.py, test_sicherheit.py, test_storno.py, test_uebernahme.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_verbindlichkeiten.py, test_wahlrecht.py, test_zugferd.py
 
 - `bank_source(kind, b)` – Journal-Quelle eines Bankumsatzes je Zuordnungsrunde: bank:7, nach dem ersten Storno bank:7/1 usw.
 - `ensure_rows(db, table, rows)` – Grunddaten (Bereiche, Konten) anlegen, falls sie fehlen. Erst lesen: Store() entsteht je Anfrage, ein INSERT OR IGNORE
@@ -315,7 +316,7 @@ Mitglieder-Stammdaten: Vorname/Nachname und Anschrift in Feldern, Prüfung, Mitg
 
 Tabellen: `deleted_members`, `dues_rates`
 
-Tests: test_austritte.py, test_doppelte.py, test_gliederung.py, test_kenntnis.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_ovabgleich.py, test_pruefung.py, test_tabellen.py, test_wahlrecht.py
+Tests: test_aemter.py, test_austritte.py, test_doppelte.py, test_gliederung.py, test_kenntnis.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_ovabgleich.py, test_pruefung.py, test_tabellen.py, test_wahlrecht.py
 
 - `next_id(db)` – Nächste Mitglieds-id: nie eine schon einmal vergebene (auch nicht die eines gelöschten Mitglieds).
 - `insert(db, v)` – Mitglied mit geprüften Werten (values) anlegen; liefert die id.
@@ -371,13 +372,36 @@ Tests: test_austritte.py
 - `vorschau(store, raw, filename, password=…)` – Vorschau des Abgleichs: je Zeile eintragen / aendern / pruefen / gleich / fehlt / ohne / fehler – nichts wird gespeichert.
 - `uebernehmen(store, prev, selected, actor, grund=…)` – Ausgewählte Zeilen der Vorschau eintragen – alles oder nichts. Jede Zeile muss noch so im Programm stehen wie in der Vorschau.
 
+### aemter.py
+
+Ämter der Mitglieder (ab 0.71, Wünsche Lennert Gust 10.12.2026: „pro Mitglied Posten eintragen …, von wann bis wann er welchen Posten
+
+Tabellen: `aemter`, `amtszeiten`
+
+Tests: test_aemter.py
+
+- `init(db)`
+- `plus_jahre(day, jahre)` – 2026-03-14 + 2 → 2028-03-14 (29. Februar → 28. Februar).
+- `liste(store)`
+- `amt_speichern(store, data, actor)` – Amt anlegen (ohne id) oder ändern: Name, übliche Amtszeit in Jahren (1–10), aktiv (inaktive sind nicht mehr wählbar).
+- `amt_loeschen(store, amt_id, actor)`
+- `amtszeiten(store, member_id)`
+- `laufend(store)` – Für die Gesamtdaten: Amtszeiten ohne Abschluss (laufend, künftig, abgelaufen und noch zu bestätigen) – je Mitglied.
+- `amtszeit_speichern(store, data, actor)` – Amtszeit anlegen (ohne id) oder ändern. Neue nur mit aktivem Amt; „bis“ leer = „von“ plus übliche Amtszeit des Amts.
+- `amtszeit_loeschen(store, zid, actor)`
+- `alter_am(birth, day)`
+- `mitgliedschaft_bis(birth, zeiten)` – Satzung § 2 Abs. 1 Nr. 4 und Abs. 2: Ende der Mitgliedschaft wegen Alters – der Tag vor dem 35. Geburtstag, bei einem Amt an diesem Tag
+- `abgelaufen(store, heute=…)` – Amtszeiten, deren Ende vorbei und noch nicht bestätigt ist – der Hinweis „Amtszeit abgelaufen“. Je Eintrag: ob die Person am
+- `abschliessen(store, zid, ergebnis, actor, von=…, bis=…, austritt=…)` – „Wiedergewählt“ (neue Amtszeit von–bis, bis leer = übliche Amtszeit) oder „Amt beendet“ (bei 35 oder älter auf Wunsch Austritt
+- `zugang_aktualisieren(db)` – users.amt_bis verknüpfter Zugänge = Ende der letzten Amtszeit des Mitglieds (ohne Amtszeit gesperrt); nicht verknüpft: NULL.
+
 ### doppelte.py
 
 Doppelte Mitglieder finden (ab 0.45, Wunsch Lennert Gust 21.11.2026: „eine Funktion, um doppelte Mitglieder zu finden“).
 
 Tabellen: `mitglieder_keine_doppelten`
 
-Tests: test_doppelte.py, test_mitgliedbank.py, test_ovabgleich.py
+Tests: test_aemter.py, test_doppelte.py, test_mitgliedbank.py, test_ovabgleich.py
 
 - `init(db)`
 - `paare(members)` – {(a, b): {Grund, …}} für alle Paare möglicher Doppelter (a < b); members: Zeilen mit id, name, first_name, last_name, birth,
@@ -540,7 +564,7 @@ Tests: test_http.py, test_karte.py, test_ovabgleich.py
 
 Auswertung der Mitgliederdaten (Wunsch Lennert Gust 10.11.2026: „ein Punkt Auswertung, wo ich die Mitgliederdaten auswerten kann“).
 
-Tests: test_auswertung.py
+Tests: test_aemter.py, test_auswertung.py
 
 - `cohorts(pool, day)` – Bindung je Eintrittsjahr (die letzten COHORT_YEARS Jahre bis zum Tag): Eintritte und in `kept` der Anteil, der 1 bis KEPT_YEARS Jahre
 - `left_by_tenure(left)` – Austritte nach vollendeten Jahren Mitgliedschaft am Austrittstag (LEFT_GROUPS) und wie viele am Tag danach 35 oder älter waren
@@ -1131,7 +1155,7 @@ Tests: test_bereinigung.py, test_rpj.py, test_tabellen.py
 
 Anmeldung mit Benutzername und Passwort im Serverbetrieb (Ubuntu-Server hinter Tailscale).
 
-Tests: test_austritte.py, test_http.py, test_keycloak_app.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_uebernahme.py, test_umsatzakte.py, test_zugferd.py
+Tests: test_aemter.py, test_austritte.py, test_http.py, test_keycloak_app.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_uebernahme.py, test_umsatzakte.py, test_zugferd.py
 
 - `check_new(password)` – Anforderungen an ein neues Passwort; Fehlermeldung als ValueError.
 - `hash_password(password)`
@@ -1156,7 +1180,7 @@ Rollen und Rechte im Serverbetrieb (ab 0.34).
 
 Tabellen: `roles`, `user_roles`
 
-Tests: test_auswertung.py, test_core.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_mitgliedbank.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_umsatz_ungueltig.py
+Tests: test_aemter.py, test_auswertung.py, test_core.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_mitgliedbank.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_umsatz_ungueltig.py
 
 - `required(method, path)` – Nötiges Recht für eine Adresse; unbekannte Adressen verlangen „Verwaltung schreiben“.
 - `allowed(rights, need)`

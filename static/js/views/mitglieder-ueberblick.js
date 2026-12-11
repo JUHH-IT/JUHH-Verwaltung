@@ -4,6 +4,7 @@
 // Kreisverbände und Bewegung des Jahres. Nur lesend, ohne Beträge; Zahlen kommen aus den Gesamtdaten, nur Zusätze werden nachgeladen.
 import { api } from '../api.js';
 import { html, mount } from '../html.js';
+import { amtsendeHinweis, amtsendeBinden } from './aemter.js';
 import { date, shortDate, todayIso } from '../format.js';
 import { store, go, can, refresh } from '../store.js';
 import { pageHead, icon, safe, toast } from '../ui.js';
@@ -129,6 +130,7 @@ function draw(main, extra) {
     ${pageHead(tag(today).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), 'Cockpit', schreiben ? html`
       <button type="button" class="btn" data-import>Liste importieren</button>
       <button type="button" class="btn primary" data-new>${icon('plus', 16)} Mitglied anlegen</button>` : '')}
+    ${amtsendeHinweis()}
     <div class="blatt">
       <section class="blatt-teil ck-lage" aria-label="Lage">
         <div><h2 class="blatt-aussage gross">${kopf}</h2><p class="blatt-text">${untertitel}</p></div>
@@ -225,6 +227,7 @@ function draw(main, extra) {
     </div>
   </div>`);
 
+  amtsendeBinden(main);   // Ämter (0.71)
   main.querySelector('[data-new]')?.addEventListener('click', () => memberDialog());
   main.querySelector('[data-import]')?.addEventListener('click', importMembersDialog);
   main.querySelectorAll('[data-kenntnis]').forEach((b) => (b.onclick = () => go('kenntnis')));

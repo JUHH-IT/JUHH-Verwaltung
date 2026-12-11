@@ -314,6 +314,43 @@ try {
   check((await page.locator('tbody tr').first().textContent()).includes('erika@example.org'), 'E-Mail in der Liste');
   await shot('10-mitglieder');
 
+  // Ämter (0.71): in der Akte eintragen, abgelaufene Amtszeit auf dem Start festhalten, Ämterliste in den Einstellungen
+  const tagIso = (d) => new Date(Date.now() + d * 864e5).toISOString().slice(0, 10);
+  await page.click('[data-member]');
+  await page.waitForSelector('#modal [data-amt-neu]');
+  await page.click('#modal [data-amt-neu]');
+  await page.selectOption('#amt-form select[name=amt_id]', { label: 'Kreisvorsitzender' });
+  await page.fill('#amt-form input[name=von]', tagIso(-100));
+  check((await page.locator('#amt-form [data-ende]').textContent()).includes('übliche Amtszeit 2 Jahre'), 'Amt: Ende aus der üblichen Amtszeit vorbelegt');
+  await page.click('#amt-form button[type=submit]');
+  check((await toast()).includes('Amt eingetragen'), 'Amt in der Akte eintragen');
+  await page.waitForSelector('#modal [data-aemter] li');
+  check((await page.locator('#modal [data-aemter]').textContent()).includes('läuft'), 'Akte zeigt das laufende Amt');
+  await page.click('#modal [data-amt-neu]');
+  await page.selectOption('#amt-form select[name=amt_id]', { label: 'Ortsvorsitzender' });
+  await page.fill('#amt-form input[name=von]', tagIso(-800));
+  await page.fill('#amt-form input[name=bis]', tagIso(-5));
+  await page.click('#amt-form button[type=submit]');
+  check((await toast()).includes('Amt eingetragen'), 'Abgelaufene Amtszeit eintragen');
+  await page.waitForFunction(() => (document.querySelector('#modal [data-aemter]')?.textContent || '').includes('abgelaufen'), null, { timeout: 8000 });
+  await dialogClose();
+  await page.click('[data-page=overview]');
+  await page.waitForSelector('[data-amtsende]');
+  await shot('10b-amtszeit-abgelaufen');
+  await page.click('[data-amtsende-klaeren]');
+  await page.check('#amtsende-form input[name=ergebnis][value=beendet]');
+  check(await page.locator('#amtsende-form [data-austritt-zeile]').count() === 0, 'Amt beendet: unter 35 kein Austritt angeboten');
+  await page.click('#amtsende-form button[type=submit]');
+  check((await toast()).includes('Amt beendet'), 'Abgelaufene Amtszeit als beendet festhalten');
+  check(await page.locator('[data-amtsende]').count() === 0, 'Hinweis verschwindet nach dem Festhalten');
+  await page.click('[data-page=settings]');
+  await page.click('[data-tab=aemter]');
+  await page.fill('[data-amt-form] input[name=name]', 'Kreisschatzmeister');
+  await page.click('[data-amt-form] button[type=submit]');
+  check((await toast()).includes('Amt angelegt'), 'Einstellungen: Amt anlegen');
+  check((await page.locator('main table').textContent()).includes('Kreisschatzmeister'), 'Einstellungen: Ämterliste');
+  await shot('10c-aemter');
+
   // Beitragslauf mit Vorschau, Festschreiben und Versand
   await page.click('[data-page=invoices]');
   await page.click('[data-dues]');

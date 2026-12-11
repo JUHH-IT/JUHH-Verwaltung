@@ -10,8 +10,9 @@ import { erechnungFehlt } from './mailing.js';
 import { gebietVon, gebietText, gebietFelder, gebietVorschlaege } from '../ov-gebiete.js';
 import { accountField, bindAccountPickers } from '../account-picker.js';
 import { addressState, addressSummary, addressCredit, loadAddressData, loadedText } from '../adressdaten.js';
+import { aemterStammdaten, aemterStammdatenBinden } from './aemter.js';
 
-const TABS = [['schalter', 'Schalter'], ['verein', 'Verein & Bank'], ['beitraege', 'Beiträge'], ['gliederung', 'Gliederung'], ['versand', 'E-Mail-Versand'], ['vorlagen', 'Vorlagen'], ['sicherung', 'Sicherung']];
+const TABS = [['schalter', 'Schalter'], ['verein', 'Verein & Bank'], ['beitraege', 'Beiträge'], ['gliederung', 'Gliederung'], ['aemter', 'Ämter'], ['versand', 'E-Mail-Versand'], ['vorlagen', 'Vorlagen'], ['sicherung', 'Sicherung']];
 // ohne das Recht „Einstellungen“ bleibt nur die eigene Anmeldung (Passwort ändern)
 const tabs = () => (can('einstellungen') ? [...TABS, ['zugang', 'Anmeldung']] : [['zugang', 'Anmeldung']]);
 const PLACEHOLDERS = [['vorname', 'Vorname'], ['name', 'Name'], ['nummer', 'Rechnungsnummer'], ['betrag', 'Betrag'], ['faellig', 'Fällig am'],
@@ -440,7 +441,7 @@ export async function settings(main) {
   const status = tab === 'versand' ? await safe(() => api('/api/mail-status')) : null;
   if (!tabs().some(([id]) => id === tab)) tab = 'schalter';
   const gebiete = tab === 'gliederung' ? await safe(() => api('/api/ov-gebiete')) : null;   // Stadtteile je Ortsverband (0.52)
-  const views = { schalter, verein, beitraege, gliederung: () => gliederung(gebiete), versand: (x) => versand(x, status), vorlagen, sicherung, zugang };
+  const views = { schalter, verein, beitraege, gliederung: () => gliederung(gebiete), aemter: aemterStammdaten, versand: (x) => versand(x, status), vorlagen, sicherung, zugang };
   mount(main, html`<div class="page">
     ${pageHead('Verwaltung · Schalter und Stammdaten für Rechnungen, Beiträge, Gliederung und Versand', 'Einstellungen')}
     <div class="tabs" role="tablist" aria-label="Bereich">${tabs().map(([id, label]) => html`
@@ -449,6 +450,7 @@ export async function settings(main) {
   </div>`);
   const rerender = () => settings(main);
   bindAccountPickers(main);
+  aemterStammdatenBinden(main, rerender);   // Ämter (0.71)
   const liability = main.querySelector('input[name="liability_account"]');
   // vorhandenes Konto gewählt: dessen Bezeichnung übernehmen, damit Speichern es nicht umbenennt
   if (liability) liability.addEventListener('change', () => {

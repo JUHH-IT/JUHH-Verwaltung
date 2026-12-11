@@ -26,7 +26,7 @@ let gebiete = null;          // Flächen der Stadtteile (öffentliche Daten): ei
 let lage = null;             // Lage der Mitglieder (/api/karte): je Aufruf der Seite einmal geladen
 
 const LISTS = {
-  age_limit: ['Altersgrenze 35', 'Mitgliedschaft endet mit Vollendung des 35. Lebensjahres (Satzung § 2 Abs. 1 Nr. 4): erreicht oder in den nächsten 12 Monaten. Ausnahme: Amtsträger (§ 2 Abs. 2).'],
+  age_limit: ['Altersgrenze 35', 'Mitgliedschaft endet mit Vollendung des 35. Lebensjahres (Satzung § 2 Abs. 1 Nr. 4): erreicht oder in den nächsten 12 Monaten. Wer am 35. Geburtstag ein Amt hat, bleibt bis zum Amtsende (§ 2 Abs. 2) – dann steht hier das Amtsende.'],
   jubilees: ['Jubiläen', 'Mitglieder mit 5, 10, 15 oder 20 Jahren Mitgliedschaft im Jahr des Stichtags.'],
   birthdays: ['Geburtstage', 'Geburtstage in den nächsten 30 Tagen ab Stichtag.'],
   new: ['Neue Mitglieder', 'Eintritt in den letzten 90 Tagen vor dem Stichtag.'],
@@ -333,7 +333,7 @@ function listen(r) {
   const darf = can('mitglieder');
   const alle = listTab === 'gaps' ? r.lists.gaps[gapTab].items : r.lists[listTab], rows = listeGanz ? alle : alle.slice(0, KURZ);
   const anzahl = (k) => (k === 'gaps' ? Object.values(r.lists.gaps).reduce((s, g) => s + g.count, 0) : r.lists[k].length);
-  const stand = (x) => (listTab === 'age_limit' ? html`<span class="${x.reached ? 'aw-warn' : 'alt'}">${x.reached ? 'erreicht' : 'demnächst'}</span>`
+  const stand = (x) => (listTab === 'age_limit' ? html`<span class="${x.reached ? 'aw-warn' : 'alt'}">${x.reached ? 'erreicht' : 'demnächst'}</span>${x.amt ? html`<span class="sub">Amtsende ${x.amt}</span>` : ''}`
     : listTab === 'jubilees' ? `${x.years} Jahre` : listTab === 'birthdays' ? `wird ${x.age}` : '');
   const reihen = (titel, items) => {
     const max = Math.max(1, ...items.map((i) => i.count || 0));
