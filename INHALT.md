@@ -628,7 +628,8 @@ Tests: test_beitragsjahre.py
 - `bei_zahlung(inv)` – Beitragsrechnung, die das Hauptbuch erst bei Zahlung bucht (ab 0.73).
 - `jahre(inv)` – Beitragsjahre einer Rechnung (aus den Zeilen, sonst das Jahr der Rechnung), aufsteigend.
 - `text(inv)` – Beitragsjahre für PDF, E-Mail und Verwendungszweck: „2027“ bzw. „2026/2027“.
-- `vergeben(store, member_id=…)` – Schon berechnete Beitragsjahre je Mitglied (auch stornierte Rechnungen – dann gilt das festgelegte Soll): {Mitglied: {Jahr: Nummer}}.
+- `vergeben(store, member_id=…)` – Schon berechnete Beitragsjahre je Mitglied: {Mitglied: {Jahr: Nummer}}. Stornierte zählen nicht (ab 0.74) – der Beitragslauf
+- `freigeben(store, member_id, year, actor)` – Vor einer neuen Beitragsrechnung (in derselben Schreibtransaktion): eine stornierte Rechnung desselben Mitglieds und Jahres gibt
 - `teile(store, invoice_id)` – Beträge einer Beitragsrechnung je Jahr, aufsteigend: [(Jahr, Betrag)].
 - `verteilen(teile, gedeckt, betrag)` – Zahlung (betrag > 0) bzw. Rücklastschrift (< 0) auf die Jahre einer Rechnung verteilen: teile = [(Jahr, Betrag)] aufsteigend,
 - `zeilen(store, inv, bank, betrag)` – Buchungszeilen einer Zahlung auf eine Beitragsrechnung (im Bankumsatz, vor Store.journal): je Beitragsjahr eine Zeile –

@@ -53,8 +53,10 @@ def _context(store, today=None):
     for r in store.db.execute('SELECT member_id,valid_from,amount FROM dues_rates ORDER BY member_id,valid_from'):
         ctx['rates'].setdefault(r[0], []).append((r[1], r[2]))
     for r in store.rows(f"SELECT i.id,i.number,i.member_id,j.year,j.amount total,i.status,i.issued,i.due FROM {beitragsjahre.JAHRE} j "
-                        "JOIN invoices i ON i.id=j.invoice_id WHERE i.member_id IS NOT NULL AND NOT COALESCE(json_extract(i.snapshot,'$.pilot'),0)"):
-        ctx['invoices'].setdefault(r['member_id'], {})[r['year']] = r   # je Beitragsjahr (0.73); Pilotrechnungen zählen nicht (wie Monatsbericht, Versand)
+                        "JOIN invoices i ON i.id=j.invoice_id WHERE i.member_id IS NOT NULL AND NOT COALESCE(json_extract(i.snapshot,'$.pilot'),0) "
+                        "ORDER BY i.status!='cancelled',i.id"):
+        # je Beitragsjahr (0.73); Pilotrechnungen zählen nicht (wie Monatsbericht, Versand); die gültige Rechnung geht der stornierten vor (0.74)
+        ctx['invoices'].setdefault(r['member_id'], {})[r['year']] = r
     for r in store.rows('SELECT a.member_id,a.year,a.amount,j.day,j.id journal_id FROM dues_assignments a JOIN entries e ON e.id=a.entry_id '
                         'JOIN journals j ON j.id=e.journal_id ORDER BY j.day,a.id'):
         if r['journal_id'] not in skip and r['day'] <= today and r['year'] >= first:
@@ -92,9 +94,9 @@ def target(store, m, year, ctx, kuenftig=False):
             'amount': None, 'basis': f"Beitragsrechnung {inv['number']}", 'source': 'invoice', 'due': due,
             'issue': f"Beitragsrechnung {inv['number']} nach dem Austritt – bitte stornieren"}
     if inv:
-        if inv['status'] == 'cancelled':      # kein stiller Erlass: Soll mit Grund festlegen (eine neue Beitragsrechnung ist nicht möglich)
+        if inv['status'] == 'cancelled':      # kein stiller Erlass: neu abrechnen (Beitragslauf, ab 0.74) oder Soll mit Grund festlegen
             return {'amount': None, 'basis': f"Beitragsrechnung {inv['number']} storniert", 'source': 'invoice', 'due': due,
-                    'issue': f"Beitragsrechnung {inv['number']} storniert – Soll festlegen"}
+                    'issue': f"Beitragsrechnung {inv['number']} storniert – im Beitragslauf neu abrechnen oder Soll festlegen"}
         return {'amount': inv['total'], 'basis': f"Beitragsrechnung {inv['number']}", 'source': 'invoice', 'issue': None,
                 'due': max(due, inv['due'] or due), 'invoice': inv['number']}      # nie vor dem Zahlungsziel der Rechnung fällig
     if year > ctx['year'] and not kuenftig:
