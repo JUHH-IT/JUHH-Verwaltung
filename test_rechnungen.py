@@ -141,6 +141,29 @@ class WerBekommtRechnungTests(Base):
         self.assertEqual((len(erstellt), nummern), (3, ['O1', 'R1', 'W1']))
         self.assertEqual(self.s.dues_amount(self.s.db.execute('SELECT * FROM members WHERE id=?', (ids['ist35'],)).fetchone(), 2026), None)
 
+    def test_ausgetretene_und_ausnahmen(self):
+        """0.76 (Wünsche Lennert Gust 11.12.2026): Ausgetretene stehen nicht im Beitragslauf; einzelne Mitglieder lassen sich mit Grund
+        herausnehmen und wieder aufnehmen."""
+        import mitgliederkonto as mk
+        bleibt, raus, geht = self.person('B1'), self.person('X1'), self.person('G1')
+        heute = date.today()
+        with self.s.db:
+            self.s.db.execute('UPDATE members SET left_on=? WHERE id=?', ((heute - timedelta(days=1)).isoformat(), raus))
+            self.s.db.execute('UPDATE members SET left_on=? WHERE id=?', ((heute + timedelta(days=30)).isoformat(), geht))   # Austritt erst künftig
+        jahr = heute.year
+        self.assertEqual(sorted(r['number'] for r in self.s.dues_preview(jahr)), ['B1', 'G1'])
+        with self.assertRaises(ValueError):
+            mk.ausnehmen(self.s, bleibt, '  ', 'Test')                                                     # Grund nötig
+        mk.ausnehmen(self.s, bleibt, 'Zahlungsart klären', 'Test')
+        vorschau = {r['number']: r for r in self.s.dues_preview(jahr)}
+        self.assertEqual((vorschau['B1']['ausnahme']['reason'], vorschau['G1']['ausnahme']), ('Zahlungsart klären', None))
+        self.assertEqual(self.s.issue_dues(jahr, [bleibt, raus], 'Test'), [])                              # auch direkt übergeben: keine
+        mk.aufnehmen(self.s, bleibt, 'Test')
+        self.assertIsNone({r['number']: r for r in self.s.dues_preview(jahr)}['B1']['ausnahme'])
+        self.assertEqual(len(self.s.issue_dues(jahr, [bleibt], 'Test')), 1)
+        self.assertEqual([r[0] for r in self.s.db.execute("SELECT action FROM audit WHERE action LIKE '%Beitragslauf%' ORDER BY id")],
+                         ['Aus dem Beitragslauf genommen', 'Wieder im Beitragslauf'])
+
     def test_zuordnung_in_den_stammdaten(self):
         self.s.save_settings({'zahlart_rechnung': 'r, ü ; R', 'zahlart_sepa': 'L,B'}, 'Test')
         cfg = self.s.config()

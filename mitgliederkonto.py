@@ -30,7 +30,8 @@ def init(db):
     db.executescript('''
     CREATE TABLE IF NOT EXISTS dues_targets(id INTEGER PRIMARY KEY,member_id INTEGER NOT NULL REFERENCES members(id),year INTEGER NOT NULL,
         amount INTEGER NOT NULL CHECK(amount>=0),reason TEXT NOT NULL,created TEXT NOT NULL,actor TEXT,UNIQUE(member_id,year));
-    ''')
+    CREATE TABLE IF NOT EXISTS dues_holds(member_id INTEGER PRIMARY KEY REFERENCES members(id),reason TEXT NOT NULL,created TEXT NOT NULL,actor TEXT);
+    ''')   # dues_holds: aus dem Beitragslauf genommen (ab 0.76)
     db.commit()
 
 
@@ -278,6 +279,38 @@ def issues(store, kv=None, today=None):
     rows = overview(store, today=today)
     return [{**m, 'issues': rows[m['id']]['issues']} for m in store.rows('SELECT id,number,name,first_name,last_name,kv FROM members ORDER BY kv,name')
             if rows[m['id']]['issues'] and (not kv or m['kv'] == kv)]
+
+
+def ausnahmen(store):
+    """Mitglieder, die aus dem Beitragslauf genommen sind: {Mitglied: {'reason', 'created', 'actor'}} (ab 0.76)."""
+    return {r['member_id']: {k: r[k] for k in ('reason', 'created', 'actor')} for r in store.rows('SELECT * FROM dues_holds')}
+
+
+def ausnehmen(store, member_id, reason, actor):
+    """Mitglied aus dem Beitragslauf nehmen, bis es wieder aufgenommen wird – mit Grund (Wunsch Lennert Gust 11.12.2026: „weil dort
+    noch Klärungsbedarf ist“). Ändert kein Soll und keine Rechnung."""
+    m = store.db.execute('SELECT id,number FROM members WHERE id=?', (int(member_id),)).fetchone()
+    if not m:
+        raise ValueError('Mitglied nicht gefunden.')
+    reason = ' '.join(str(reason or '').split())
+    if not reason:
+        raise ValueError('Bitte einen Grund angeben (z. B. Zahlungsart klären).')
+    if len(reason) > MAX_REASON:
+        raise ValueError(f'Grund höchstens {MAX_REASON} Zeichen.')
+    with store.db:
+        store.db.execute('INSERT INTO dues_holds(member_id,reason,created,actor) VALUES(?,?,?,?) ON CONFLICT(member_id) '
+                         'DO UPDATE SET reason=excluded.reason,created=excluded.created,actor=excluded.actor',
+                         (m['id'], reason, datetime.now().isoformat(timespec='seconds'), actor))
+        store.audit(actor, 'Aus dem Beitragslauf genommen', {'member': m['id'], 'number': m['number'], 'grund': reason})
+
+
+def aufnehmen(store, member_id, actor):
+    """Mitglied wieder in den Beitragslauf aufnehmen."""
+    with store.db:
+        m = store.db.execute('SELECT m.id,m.number FROM members m JOIN dues_holds h ON h.member_id=m.id WHERE m.id=?', (int(member_id),)).fetchone()
+        if m:
+            store.db.execute('DELETE FROM dues_holds WHERE member_id=?', (m['id'],))
+            store.audit(actor, 'Wieder im Beitragslauf', {'member': m['id'], 'number': m['number']})
 
 
 def set_target(store, member_id, year, amount, reason, actor):

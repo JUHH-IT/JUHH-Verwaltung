@@ -124,7 +124,7 @@ POST = {
         '/api/kasse-anfang', '/api/kasse-neu', '/api/kasse-ungueltig', '/api/kasse-umbenennen', '/api/kasse-aktiv', '/api/kasse-loeschen', '/api/bill-cancel', '/api/bill-transferred', '/api/abgleich', '/api/bill-release',
         '/api/mandate', '/api/mandate-revoke', '/api/sepa-batch', '/api/sepa-batch-status', '/api/sepa-debit-remove',
         '/api/sepa-debit-reject', '/api/debit-notice', '/api/bill-approve', '/api/bill-approval-revoke', '/api/quarter-review',
-        '/api/bill-writeoff', '/api/series-preview', '/api/series', '/api/mail-send', '/api/mail-cancel', '/api/dues', '/api/invoice',
+        '/api/bill-writeoff', '/api/series-preview', '/api/series', '/api/mail-send', '/api/mail-cancel', '/api/dues', '/api/dues-ausnahme', '/api/invoice',
         '/api/cancel-invoice', '/api/preview-bank', '/api/preview-master', '/api/import-master', '/api/import-bank', '/api/book',
         '/api/park', '/api/forget', '/api/reverse-bank', '/api/umsatz-ungueltig', '/api/umsatz-gueltig',
         '/api/umsatz-notiz', '/api/umsatz-beleg', '/api/umsatz-beleg-entfernen')},   # Notiz und Belege am Kontoumsatz (0.58)

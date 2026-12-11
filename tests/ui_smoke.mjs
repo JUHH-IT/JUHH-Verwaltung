@@ -373,6 +373,18 @@ try {
   check((await page.locator('#modal tbody').textContent()).includes('individueller Jahresbeitrag'), 'Beitragslauf zeigt Berechnungsgrundlage');
   check((await page.locator('#modal').textContent()).includes('Rechnungszahler (Zahlungsart R)'),
     'Beitragslauf nennt die Regel: Rechnungszahler und Lastschriftzahler mit Mandat unter 35');
+  // 0.76: im Fenster Beitragslauf ein Mitglied mit Grund herausnehmen und wieder aufnehmen
+  const erikaZeile = page.locator('#modal tr[data-dues-zeile]:has-text("erika@example.org")');
+  await erikaZeile.locator('[data-ausnehmen]').click();
+  await erikaZeile.locator('input[data-grund]').fill('Zahlungsart klären');
+  await erikaZeile.locator('[data-ausnahme-ok]').click();
+  await page.waitForSelector('#modal tr[data-dues-zeile]:has-text("erika@example.org") [data-aufnehmen]');
+  check((await erikaZeile.textContent()).includes('Ausgenommen') && (await erikaZeile.textContent()).includes('Zahlungsart klären')
+    && await erikaZeile.locator('.dues-check').isDisabled(), 'Beitragslauf: Mitglied mit Grund herausgenommen, nicht wählbar');
+  await shot('14b-beitragslauf-ausnahme');
+  await erikaZeile.locator('[data-aufnehmen]').click();
+  await page.waitForSelector('#modal tr[data-dues-zeile]:has-text("erika@example.org") [data-ausnehmen]');
+  check(await erikaZeile.locator('.dues-check').isChecked(), 'Beitragslauf: wieder aufgenommen und ausgewählt');
   await page.click('#modal [data-mail]');
   check(await page.frameLocator('#preview iframe.mail-frame').locator('text=erika@example.org').first().waitFor({ timeout: 8000 }).then(() => true, () => false), 'E-Mail-Vorschau vor dem Festschreiben');
   await page.locator('#preview [data-close]').first().click();

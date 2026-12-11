@@ -26,19 +26,21 @@ const FILTERS = [
   ['cancelled', 'Storniert', (i) => i.status === 'cancelled'],
 ];
 
-async function duesDialog(years = [store.year]) {
+async function duesDialog(years = [store.year], { suche = '', gewaehlt = null } = {}) {
   // ab 0.70: Tabelle einmal aufbauen; Suche blendet nur Zeilen aus, Häkchen ändern nur die Leiste – sonst verlöre die Suche bei jedem Klick ihren Text
   // ab 0.73: mehrere Beitragsjahre auf einer Rechnung je Mitglied (z. B. 2026 und 2027); gebucht wird erst die Zahlung, je Jahr
   const label = years.join('/');
   const rows = await api('/api/dues-preview?years=' + years.join(','));
   // ab 0.70 Rechnungszahler; ab 0.75 auch Lastschriftzahler mit gültigem Mandat (die JU zieht selbst ein, die Rechnung kündigt den Einzug an)
-  const ready = (r) => !r.error && !r.existing && r.amount !== null && (r.zahlweg === 'rechnung' || (r.zahlweg === 'sepa' && r.debit));
+  const ready = (r) => !r.error && !r.existing && !r.ausnahme && r.amount !== null && (r.zahlweg === 'rechnung' || (r.zahlweg === 'sepa' && r.debit));
   const cfg = store.data.settings;
   const anzahl = (f) => rows.filter(f).length;
   const ohneMandat = anzahl((r) => (r.error || '').startsWith('Lastschrift'));
   const klaeren = anzahl((r) => (r.error || '').startsWith('Zahlungsart'));
   const ab35 = anzahl((r) => r.basis === 'am 1. Januar 35 oder älter');
-  const chosen = new Set(rows.filter(ready).map((r) => r.id));
+  const ausgenommen = anzahl((r) => r.ausnahme);
+  // nach Ausnehmen/Aufnehmen baut sich das Fenster neu auf: Suche und Auswahl bleiben (gewaehlt), wer nicht bereit ist, fällt heraus
+  const chosen = new Set(rows.filter(ready).map((r) => r.id).filter((id) => !gewaehlt || gewaehlt.includes(id)));
   const byId = new Map(rows.map((r) => [r.id, r]));
   const schon = (r) => Object.entries(r.taken || {}).map(([y, n]) => `${y}: ${n}`).join(' · ');
   const el = dialog('Beitragslauf', html`
@@ -50,7 +52,8 @@ async function duesDialog(years = [store.year]) {
       wählt alle gerade angezeigten an oder ab – mit der Suche also auch einzelne Personen.${years.length > 1 ? ' Mehrere Jahre: eine Rechnung je Mitglied mit einer Zeile je Jahr, das noch keine Rechnung hat; die Zahlung wird je Jahr gebucht, Vorauszahlungen zählen im Beitragsjahr.' : ''}</p>
     <p class="small">Beitragsrechnungen bekommen Mitglieder, die am 1. Januar des Beitragsjahres unter 35 sind: Rechnungszahler (Zahlungsart ${cfg.zahlart_rechnung})
       und Lastschriftzahler (${cfg.zahlart_sepa}) mit gültigem Mandat – ihre Rechnung kündigt den Einzug an, die Datei entsteht unter Lastschriften.
-      ${ohneMandat ? html`<strong>${ohneMandat} mit Lastschrift ohne gültiges Mandat</strong> – Mandat am Mitglied erfassen. ` : ''}${ab35 ? `${ab35} sind am 1. Januar 35 oder älter. ` : ''}${klaeren
+      ${ohneMandat ? html`<strong>${ohneMandat} mit Lastschrift ohne gültiges Mandat</strong> – Mandat am Mitglied erfassen. ` : ''}${ab35 ? `${ab35} sind am 1. Januar 35 oder älter. ` : ''}${ausgenommen
+        ? `${ausgenommen} aus dem Beitragslauf genommen. ` : ''}Ausgetretene stehen nicht in der Liste. ${klaeren
         ? html`<strong>${klaeren} mit unbekannter Zahlungsart</strong> – im Mitglied ändern oder unter Einstellungen → Beiträge zuordnen.` : ''}</p>
     ${erechnungHinweis('dues')}
     ${rows.length ? table([{ label: html`<input type="checkbox" data-dues-alle aria-label="Alle angezeigten an- oder abwählen">` }, 'Mitglied',
@@ -60,10 +63,12 @@ async function duesDialog(years = [store.year]) {
       <td>${r.name}<span class="sub">${r.number} · ${r.email || 'keine E-Mail'}</span></td>
       <td class="num">${r.amount === null ? '—' : eur(r.amount)}${r.basis ? html`<span class="sub">${years.length > 1 && r.years?.length ? `${r.years.join(', ')} · ` : ''}${r.basis}</span>` : ''}</td>
       <td>${r.due ? date(r.due) : '—'}${r.debit && ready(r) ? html`<span class="sub">per Lastschrift</span>` : ''}</td>
-      <td>${r.error ? badge(r.error, 'danger') : r.existing ? badge(r.existing) : r.amount === null ? badge('kein Beitrag')
+      <td>${r.ausnahme ? html`${badge('Ausgenommen', 'warn')}<span class="sub">${r.ausnahme.reason}</span>` : r.error ? badge(r.error, 'danger') : r.existing ? badge(r.existing) : r.amount === null ? badge('kein Beitrag')
         : r.zahlweg === 'sepa' && !r.debit ? badge('0 € – keine Rechnung') : badge(r.zahlweg === 'sepa' ? 'Bereit (Lastschrift)' : 'Bereit', 'ok')}${!r.existing && schon(r) ? html`<span class="sub">schon berechnet: ${schon(r)}</span>` : ''}</td>
       <td style="white-space:nowrap">${ready(r) ? html`<a class="btn small" href="/api/preview.pdf?dues=${r.id}&years=${years.join(',')}" target="_blank" rel="noopener">PDF</a>
-        <button type="button" class="btn small ghost" data-mail="${r.id}">E-Mail</button>` : ''}</td></tr>`))
+        <button type="button" class="btn small ghost" data-mail="${r.id}">E-Mail</button>` : ''}
+        ${r.ausnahme ? html`<button type="button" class="btn small" data-aufnehmen="${r.id}">Wieder aufnehmen</button>`
+          : r.existing ? '' : html`<button type="button" class="btn small ghost" data-ausnehmen="${r.id}">Ausnehmen</button>`}</td></tr>`))
       : empty('Keine Mitglieder', 'Zuerst Mitglieder anlegen.')}
     <p class="small muted" data-dues-keine hidden>Niemand passt zur Suche.</p>
     <div class="bulkbar"><strong data-dues-summe></strong>
@@ -105,6 +110,26 @@ async function duesDialog(years = [store.year]) {
     if (!neu.length) { c.checked = true; return; }   // mindestens ein Jahr
     safe(() => duesDialog(neu));
   }));
+  // ab 0.76: einzelne Mitglieder aus dem Beitragslauf nehmen (mit Grund) und wieder aufnehmen – bleibt bis zum Aufnehmen
+  const neuAufbauen = (plus) => duesDialog(years, { suche: el.querySelector('#dues-suche').value, gewaehlt: [...chosen, ...(plus ? [plus] : [])] });
+  el.querySelectorAll('[data-ausnehmen]').forEach((b) => (b.onclick = () => {
+    const id = Number(b.dataset.ausnehmen);
+    mount(b.closest('td'), html`<label class="field">Grund<input data-grund maxlength="200" autocomplete="off" placeholder="z. B. Zahlungsart klären"></label>
+      <button type="button" class="btn small primary" data-ausnahme-ok>Ausnehmen</button>
+      <button type="button" class="btn small ghost" data-ausnahme-abbrechen>Abbrechen</button>`);
+    const td = el.querySelector(`[data-dues-zeile="${id}"] td:last-child`);
+    td.querySelector('[data-grund]').focus();
+    td.querySelector('[data-ausnahme-abbrechen]').onclick = () => safe(() => neuAufbauen());
+    td.querySelector('[data-ausnahme-ok]').onclick = () => safe(async () => {
+      await api('/api/dues-ausnahme', { member: id, aus: true, reason: td.querySelector('[data-grund]').value });
+      await neuAufbauen();
+    });
+  }));
+  el.querySelectorAll('[data-aufnehmen]').forEach((b) => (b.onclick = () => safe(async () => {
+    await api('/api/dues-ausnahme', { member: Number(b.dataset.aufnehmen), aus: false });
+    await neuAufbauen(Number(b.dataset.aufnehmen));
+  })));
+  if (suche) { const s = el.querySelector('#dues-suche'); s.value = suche; s.oninput({ target: s }); }
   el.querySelectorAll('[data-mail]').forEach((b) => (b.onclick = () => mailPreview(`dues=${b.dataset.mail}&years=${years.join(',')}`, 'Vorschau Beitragsrechnung')));
   el.querySelector('#issue-dues').onclick = (e) => safe(async () => {
     e.target.disabled = true;
