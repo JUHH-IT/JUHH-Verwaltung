@@ -240,6 +240,8 @@ class Letterhead(Flowable):
         c.drawText(text)
         # Informationsblock
         rows = [('Rechnungsnummer', inv['number']), ('Rechnungsdatum', german_date(inv['issued']))]
+        if snap.get('ersetzt'):   # Rechnungskorrektur (0.79)
+            rows.append(('Ersetzt Rechnung', snap['ersetzt']['number']))
         if inv['status'] == 'issued' and inv['total'] > 0:
             rows.append(('Einzug am', german_date(debit_of(inv)['date'])) if debit_of(inv) else ('Zahlbar bis', german_date(lastschrift.payable_by(inv))))
         if snap.get('member_number'):

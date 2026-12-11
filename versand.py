@@ -48,6 +48,13 @@ def texts(cfg, inv, test=False):
     subject = _clean_header(stammdaten.fill(cfg[f'tpl_{kind}_subject'], values))
     debit = kind == 'dues' and rechnung_pdf.debit_of(inv)  # Beitrag per Lastschrift: Text mit Vorabankündigung
     body = stammdaten.fill(cfg['tpl_debit_body' if debit else f'tpl_{kind}_body'], values).replace('\r\n', '\n').strip()
+    ersetzt = kind != 'reminder' and (inv.get('snap') or {}).get('ersetzt')
+    if ersetzt:   # Rechnungskorrektur (0.79): nach der Anrede sagen, welche Rechnung ersetzt wird und was sich geändert hat
+        teile = body.split('\n\n')
+        hinweis = (f"Diese Rechnung ersetzt die Rechnung {ersetzt['number']} vom {german_date(ersetzt['issued'])}. Die bisherige Rechnung "
+                   f"ist storniert und muss nicht mehr bezahlt werden. Geändert hat sich: {ersetzt['grund'].rstrip('.')}.")
+        body = '\n\n'.join(teile[:1] + [hinweis] + teile[1:])
+        subject = _clean_header(f"{subject} (ersetzt {ersetzt['number']})")
     if test:
         subject = '[TEST] ' + subject
         body = ('Testnachricht – so sieht die E-Mail für den Empfänger aus. Sie wurde nur an dich gesendet; '

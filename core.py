@@ -343,13 +343,14 @@ class Store:
                 'pdf_text':cfg['pdf_dues_text' if kind=='dues' else 'pdf_normal_text'],
                 'member_number':member_number,'age_basis':cfg.get('age_basis'),'rule':'Satzung 11.04.2026 §49','pilot':False}
 
-    def _issue(self,kind,m,year,recipient,address,kv,issued,due,lines,actor,email=None,basis=None):
+    def _issue(self,kind,m,year,recipient,address,kv,issued,due,lines,actor,email=None,basis=None,ersetzt=None):
         cfg=self.check_issuer(kind)
         if not recipient.strip() or not address.strip(): raise ValueError('Empfänger und Anschrift fehlen.')
         number=self.next_numbers(kind,1,issued)[0]
         total=sum(l['amount'] for l in lines)
         snapshot=self.snapshot_for(kind,cfg,m['number'] if m else None)
         if basis: snapshot['dues_basis']=basis
+        if ersetzt: snapshot['ersetzt']=ersetzt   # Rechnungskorrektur (0.79): Nummer/Datum der stornierten Rechnung und was sich geändert hat
         if kind=='dues': snapshot['buchung']=__import__('beitragsjahre').ZAHLUNG   # ab 0.73: im Hauptbuch erst bei Zahlung (je Beitragsjahr)
         if kind=='dues' and total:
             import lastschrift
@@ -529,19 +530,77 @@ class Store:
     def reverse_invoice(self,iid,actor):
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            i=self.db.execute('SELECT * FROM invoices WHERE id=?',(iid,)).fetchone()
-            if not i or i['status']!='issued': raise ValueError('Rechnung ist nicht stornierbar.')
-            # Zahlungen, die sich aufheben (z. B. Zahlung und Rücklastschrift), sperren das Storno nicht
-            if self.db.execute('SELECT COALESCE(SUM(amount),0) FROM payments WHERE invoice_id=?',(iid,)).fetchone()[0]: raise ValueError('Rechnung mit Zahlungszuordnung benötigt eine gesonderte Erstattungsprüfung; Storno hier gesperrt.')
-            batch=self.db.execute("SELECT b.msg_id,b.status FROM debits d JOIN debit_batches b ON b.id=d.batch_id WHERE d.invoice_id=? AND d.status='pending'",(iid,)).fetchone()
-            if batch: raise ValueError(f"Die Rechnung steckt in der Lastschriftdatei {batch['msg_id']}. "+('Zuerst die Lastschrift dort herausnehmen.' if batch['status']=='created' else 'Die Datei ist eingereicht – erst Gutschrift oder Rücklastschrift abwarten und zuordnen.'))
-            j=self.db.execute('SELECT id,year,day FROM journals WHERE source=?',('invoice:'+str(iid),)).fetchone()
-            if j:
-                entries=self.rows('SELECT account,kv,credit debit,debit credit,title FROM entries WHERE journal_id=?',(j['id'],))
-                # Storno im Haushaltsjahr der Rechnung (wie bei Bankumsätzen und Eingangsrechnungen)
-                self.journal(date.today().isoformat(),'Storno '+i['number'],'cancel:'+str(iid),entries,j['id'],year=j['year'] or int(j['day'][:4]))
-            self.db.execute("UPDATE invoices SET status='cancelled' WHERE id=?",(iid,))
-            self.audit(actor,'Rechnung storniert',{'id':iid})
+            self._storno(iid,actor)
+
+    def _storno(self,iid,actor):
+        """Rechnung stornieren – nur innerhalb einer Schreibtransaktion (reverse_invoice, correct_invoice)."""
+        i=self.db.execute('SELECT * FROM invoices WHERE id=?',(iid,)).fetchone()
+        if not i or i['status']!='issued': raise ValueError('Rechnung ist nicht stornierbar.')
+        # Zahlungen, die sich aufheben (z. B. Zahlung und Rücklastschrift), sperren das Storno nicht
+        if self.db.execute('SELECT COALESCE(SUM(amount),0) FROM payments WHERE invoice_id=?',(iid,)).fetchone()[0]: raise ValueError('Rechnung mit Zahlungszuordnung benötigt eine gesonderte Erstattungsprüfung; Storno hier gesperrt.')
+        batch=self.db.execute("SELECT b.msg_id,b.status FROM debits d JOIN debit_batches b ON b.id=d.batch_id WHERE d.invoice_id=? AND d.status='pending'",(iid,)).fetchone()
+        if batch: raise ValueError(f"Die Rechnung steckt in der Lastschriftdatei {batch['msg_id']}. "+('Zuerst die Lastschrift dort herausnehmen.' if batch['status']=='created' else 'Die Datei ist eingereicht – erst Gutschrift oder Rücklastschrift abwarten und zuordnen.'))
+        j=self.db.execute('SELECT id,year,day FROM journals WHERE source=?',('invoice:'+str(iid),)).fetchone()
+        if j:
+            entries=self.rows('SELECT account,kv,credit debit,debit credit,title FROM entries WHERE journal_id=?',(j['id'],))
+            # Storno im Haushaltsjahr der Rechnung (wie bei Bankumsätzen und Eingangsrechnungen)
+            self.journal(date.today().isoformat(),'Storno '+i['number'],'cancel:'+str(iid),entries,j['id'],year=j['year'] or int(j['day'][:4]))
+        self.db.execute("UPDATE invoices SET status='cancelled' WHERE id=?",(iid,))
+        self.audit(actor,'Rechnung storniert',{'id':iid})
+        return i
+
+    def korrektur(self,iid):
+        """Angaben einer Rechnung für „Korrigieren“ (0.79): Empfänger, Anschrift, E-Mail, Fälligkeit, Positionen; `grund` = warum es nicht geht."""
+        i=self.db.execute('SELECT * FROM invoices WHERE id=?',(int(iid),)).fetchone()
+        if not i: raise ValueError('Rechnung nicht gefunden.')
+        grund=('Rechnung ist storniert.' if i['status']!='issued' else
+               'Pilotrechnung – nicht korrigierbar.' if json.loads(i['snapshot']).get('pilot') else
+               'Rechnung mit Zahlungszuordnung – nicht korrigierbar.' if self.db.execute('SELECT COALESCE(SUM(amount),0) FROM payments WHERE invoice_id=?',(i['id'],)).fetchone()[0] else None)
+        return {'id':i['id'],'number':i['number'],'kind':i['kind'],'member_id':i['member_id'],'recipient':i['recipient'],'address':i['address'],
+                'email':i['email'] or '','due':i['due'],'grund':grund,
+                'lines':self.rows('SELECT description,amount,year FROM lines WHERE invoice_id=? ORDER BY id',(i['id'],))}
+
+    def correct_invoice(self,iid,data,actor):
+        """Rechnung korrigieren (Wunsch Lennert Gust 11.12.2026: „es geht darum, dass sich was an der Rechnung geändert hat und das soll
+        mitgeteilt werden und eine neue zugesendet werden“): in EINER Schreibtransaktion die alte stornieren und eine neue gleicher Art mit
+        neuer Nummer festschreiben. Positionen sind die der alten (Konto und Beitragsjahr bleiben), Text und Betrag änderbar, einzelne
+        entfernbar. Die neue nennt im Abbild die alte und den Grund (`ersetzt`) – PDF und E-Mail weisen darauf hin. → Kennung der neuen."""
+        alt=self.korrektur(iid)
+        if alt['grund']: raise ValueError(alt['grund'])
+        grund=' '.join(str(data.get('grund') or '').split())
+        if not grund: raise ValueError('Bitte angeben, was sich geändert hat (steht in der E-Mail an den Empfänger).')
+        if len(grund)>200: raise ValueError('Was sich geändert hat: höchstens 200 Zeichen.')
+        cfg=self.check_issuer(alt['kind'])
+        items=data.get('lines') or []
+        if not items: raise ValueError('Mindestens eine Position erforderlich.')
+        idx=[int(l.get('index',-1)) for l in items]
+        if len(set(idx))!=len(idx) or not all(0<=k<len(alt['lines']) for k in idx): raise ValueError('Positionen passen nicht zur Rechnung – bitte neu öffnen.')
+        lines=[]
+        for k,l in zip(idx,items):
+            vorher=self.db.execute('SELECT account FROM lines WHERE invoice_id=? ORDER BY id LIMIT 1 OFFSET ?',(alt['id'],k)).fetchone()
+            amount,text=money(l.get('amount','')),zeilen(l.get('description'))
+            if amount<0 or not text: raise ValueError('Positionen benötigen einen Betrag (0 oder mehr) und eine Beschreibung.')
+            if len(text)>MAX_LINE_TEXT: raise ValueError(f'Positionstext höchstens {MAX_LINE_TEXT} Zeichen.')
+            lines.append({'description':text,'amount':amount,'account':vorher['account'],'year':alt['lines'][k]['year']})
+        if alt['kind']!='dues' and not sum(l['amount'] for l in lines): raise ValueError('Der Rechnungsbetrag ist 0 – dann die Rechnung nur stornieren.')
+        today=date.today().isoformat()
+        due=iso(data.get('due') or alt['due'])
+        if due<today: raise ValueError('Das Fälligkeitsdatum liegt in der Vergangenheit.')
+        recipient=' '.join(str(data.get('recipient') or '').split());address=zeilen(data.get('address'))
+        email=email_address(data.get('email'))
+        with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            i=self._storno(alt['id'],actor)
+            m=self.db.execute('SELECT * FROM members WHERE id=?',(i['member_id'],)).fetchone() if i['member_id'] else None
+            snap=json.loads(i['snapshot'])
+            year=i['year']
+            if alt['kind']=='dues':
+                for l in lines: l['year']=l['year'] or year   # Rechnung von vor 0.73: Jahr der Rechnung an die Zeile
+                __import__('beitragsjahre').freigeben(self,i['member_id'],year,actor)   # UNIQUE(member_id,year,kind) gilt auch für stornierte
+            neu=self._issue(alt['kind'],m,year,recipient,address,i['kv'],today,due,lines,actor,email=email or None,basis=snap.get('dues_basis'),
+                            ersetzt={'number':i['number'],'issued':i['issued'],'grund':grund})
+            self.audit(actor,'Rechnung korrigiert',{'alt':i['number'],'neu':neu,'grund':grund})
+        return neu
 
     def preview_bank(self,raw,filename):
         h=hashlib.sha256(raw).hexdigest()

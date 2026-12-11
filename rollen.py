@@ -79,7 +79,7 @@ GET = {
         '/api/refund-form.pdf', '/api/bill-transfers', '/api/bill-qr.svg', '/api/monatsbericht.pdf', '/api/pruefpaket.zip', '/api/kontoumsaetze.zip',
         '/api/konten', '/api/konto', '/api/konto.csv', '/api/beitraege-offen', '/api/member-dues', '/api/member-account.pdf',
         '/api/op-liste', '/api/op-liste.pdf', '/api/op-liste.csv', '/api/op-listen.zip', '/api/mitgliederkonten.csv',
-        '/api/donations', '/api/sepa', '/api/sepa-hinweis', '/api/sepa-hinweis-vorschau', '/api/mandate.pdf', '/api/reminders', '/api/quarter-review',
+        '/api/donations', '/api/sepa', '/api/sepa-hinweis', '/api/sepa-hinweis-vorschau', '/api/rechnung-korrektur', '/api/mandate.pdf', '/api/reminders', '/api/quarter-review',
         '/api/quarter-review.pdf', '/api/matches', '/api/abgleich', '/api/mail-status', '/api/journal.csv')},
     **{path: _r(_V) for path in ('/api/haushalt.pdf', '/api/rpj-projekt', '/api/rpj.pdf', '/api/rpj-projekt.pdf', '/api/rpj.csv',
                                   '/api/rpj-buchungen.csv', '/api/rpj-vorlage.csv', '/api/kv-ledger', '/api/kv.pdf', '/api/kv-detail')},
@@ -124,7 +124,7 @@ POST = {
         '/api/kasse-anfang', '/api/kasse-neu', '/api/kasse-ungueltig', '/api/kasse-umbenennen', '/api/kasse-aktiv', '/api/kasse-loeschen', '/api/bill-cancel', '/api/bill-transferred', '/api/abgleich', '/api/bill-release',
         '/api/mandate', '/api/mandate-revoke', '/api/sepa-batch', '/api/sepa-batch-status', '/api/sepa-debit-remove',
         '/api/sepa-debit-reject', '/api/debit-notice', '/api/bill-approve', '/api/bill-approval-revoke', '/api/quarter-review',
-        '/api/bill-writeoff', '/api/series-preview', '/api/series', '/api/mail-send', '/api/mail-cancel', '/api/sepa-hinweis-test', '/api/dues', '/api/dues-ausnahme', '/api/invoice',
+        '/api/bill-writeoff', '/api/series-preview', '/api/series', '/api/mail-send', '/api/mail-cancel', '/api/sepa-hinweis-test', '/api/dues', '/api/dues-ausnahme', '/api/invoice', '/api/rechnung-korrigieren',
         '/api/cancel-invoice', '/api/preview-bank', '/api/preview-master', '/api/import-master', '/api/import-bank', '/api/book',
         '/api/park', '/api/forget', '/api/reverse-bank', '/api/umsatz-ungueltig', '/api/umsatz-gueltig',
         '/api/umsatz-notiz', '/api/umsatz-beleg', '/api/umsatz-beleg-entfernen')},   # Notiz und Belege am Kontoumsatz (0.58)

@@ -45,7 +45,7 @@ import geheimnis
 import zugang
 import keycloak
 
-VERSION='0.78'
+VERSION='0.79'
 APP_NAME='JU Hamburg Finanzen'
 ROOT=Path(__file__).resolve().parent
 # Datenordner: --data, Umgebungsvariable JU_FINANZEN_DATEN oder (Altbestand) Daten neben dem Programm.
@@ -950,6 +950,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/donations':
                     year=int(query['year'][0])
                     return self.send(200,{'donations':kvbudget.donations(store,year),'cash':kvbudget.cash_list(store),'closings':kvbudget.closings(store),'closing_due':kvbudget.closing_due(store)})
+                if path=='/api/rechnung-korrektur': return self.send(200,store.korrektur(int(query['id'][0])))   # 0.79: Angaben zum Korrigieren
                 if path=='/api/sepa-hinweis': return self.send(200,{'items':sepahinweis.empfaenger(store)})   # ab 0.77: Hinweis an Lastschriftzahler
                 if path=='/api/sepa-hinweis-vorschau':   # die E-Mail in Briefform als Seite (Logo als data:, wie /api/mail-preview)
                     return self.send(200,sepahinweis.vorschau(store,int(query['member'][0])),'text/html; charset=utf-8',frame=True)
@@ -1393,6 +1394,7 @@ class Handler(BaseHTTPRequestHandler):
                 else: mitgliederkonto.aufnehmen(store,int(data['member']),actor)
             elif path=='/api/invoice': result={'id':store.issue_normal(data,actor)}
             elif path=='/api/cancel-invoice': store.reverse_invoice(int(data['id']),actor)
+            elif path=='/api/rechnung-korrigieren': result={'id':store.correct_invoice(int(data['id']),data,actor)}   # 0.79: stornieren + neu
             elif path=='/api/preview-bank':
                 raw=base64.b64decode(data['content'],validate=True)
                 if len(raw)>10_000_000: raise ValueError('Datei zu groß.')
