@@ -31,10 +31,18 @@ def init(db):
     db.commit()
 
 
+KONTO_FEHLT = 'keine Kontoverbindung'
+# {kontohinweis}: mit Konto prüfen lassen; ohne Konto an den Wunsch erinnern, am Lastschriftverfahren teilzunehmen (Wunsch Lennert Gust 11.12.2026)
+KONTOHINWEIS = ('Bitte prüfe deine Kontoverbindung: Bei uns ist {konto} hinterlegt. Ist sie nicht (mehr) richtig, antworte bitte auf diese '
+                'E-Mail und teile uns deine korrekte IBAN und den Namen des Kontoinhabers mit.')
+KONTOHINWEIS_FEHLT = ('Bei uns ist noch keine Kontoverbindung hinterlegt, du hattest aber den Wunsch angegeben, am SEPA-Lastschriftverfahren '
+                      'teilzunehmen. Bitte antworte auf diese E-Mail und teile uns deine IBAN und den Namen des Kontoinhabers mit.')
+
+
 def _konto(store, m):
     mandat = lastschrift.active_mandate(store, m['id'])
     iban = (mandat['iban'] if mandat else None) or m['iban']
-    return lastschrift.masked(iban) if iban else 'keine Kontoverbindung'
+    return lastschrift.masked(iban) if iban else KONTO_FEHLT
 
 
 def empfaenger(store, ids=None, resend=False, today=None):
@@ -64,7 +72,8 @@ def empfaenger(store, ids=None, resend=False, today=None):
 def texts(cfg, item, test=False):
     """Betreff und Text für ein Mitglied aus den Vorlagen."""
     values = {'vorname': item.get('first_name') or (item['name'] or '').split(' ')[0], 'name': item['name'],
-              'mitgliedsnummer': item['number'], 'konto': item['konto'], 'absender': cfg.get('mail_from_name') or cfg.get('issuer', '')}
+              'mitgliedsnummer': item['number'], 'konto': item['konto'], 'absender': cfg.get('mail_from_name') or cfg.get('issuer', ''),
+              'kontohinweis': KONTOHINWEIS_FEHLT if item['konto'] == KONTO_FEHLT else KONTOHINWEIS.replace('{konto}', item['konto'])}
     subject = ' '.join(stammdaten.fill(cfg['tpl_sepa_hinweis_subject'], values).split())
     body = stammdaten.fill(cfg['tpl_sepa_hinweis_body'], values).replace('\r\n', '\n').strip()
     if test:

@@ -66,8 +66,12 @@ class HinweisTests(unittest.TestCase):
         self.assertEqual((liste[0]['konto'], liste[1]['konto']), ('DE02 •••• 2051', 'keine Kontoverbindung'))
         betreff, text = sepahinweis.texts(self.s.config(), liste[0])
         self.assertIn('SEPA-Lastschrift', betreff)
-        for teil in ('Hallo Anna,', 'DE02 •••• 2051', 'neues SEPA-Lastschriftmandat', 'Gültigkeit', 'reguläre Rechnung', 'JU Test'):
+        for teil in ('Hallo Anna,', 'Bei uns ist DE02 •••• 2051 hinterlegt', 'neues SEPA-Lastschriftmandat', 'verliert somit seine Wirkung',
+                     'Mandatsreferenznummer', 'bleibt aber gleich', 'reguläre Rechnung', 'JU Test'):
             self.assertIn(teil, text)
+        ohne = sepahinweis.texts(self.s.config(), liste[1])[1]                                                  # Bernd: kein Konto hinterlegt
+        self.assertIn('noch keine Kontoverbindung hinterlegt, du hattest aber den Wunsch angegeben, am SEPA-Lastschriftverfahren', ohne)
+        self.assertNotIn('{', ohne)
         versand.start(self.db, [r['id'] for r in liste] + [self.ids['Clara Rechnung']], 'Test', kind=sepahinweis.KIND)
         job = self.wait()
         self.assertEqual((job['state'], job['sent'], job['failed'], len(job['skipped'])), ('done', 2, 0, 1))   # Dora: keine E-Mail; Clara zahlt per Rechnung: gar nicht dabei

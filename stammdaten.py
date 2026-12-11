@@ -28,6 +28,7 @@ PLACEHOLDERS = {
     'stufe': 'Nummer der Erinnerung (1, 2, …)',
     'einzug': 'Einzugsdatum (Lastschrift)',
     'konto': 'Konto des Mitglieds, gekürzt (Lastschrift)',
+    'kontohinweis': 'Satz zur hinterlegten Kontoverbindung (Hinweis an Lastschriftzahler)',
     'mandat': 'Mandatsreferenz (Lastschrift)',
     'glaeubiger': 'Gläubiger-ID (Lastschrift)',
 }
@@ -115,10 +116,10 @@ DEFAULTS = {
         'Hallo {vorname},\n\n'
         'laut unseren Unterlagen zahlst du deinen Mitgliedsbeitrag per SEPA-Lastschrift. Künftig ziehen wir als Junge Union Hamburg '
         'den Beitrag selbst ein. Vor jedem Einzug bekommst du von uns eine Beitragsrechnung, die Betrag und Einzugsdatum nennt.\n\n'
-        'In Kürze stellen wir dir dafür ein neues SEPA-Lastschriftmandat zur Verfügung. Die bisherigen Mandate verlieren damit ihre '
-        'Gültigkeit und werden von uns nicht mehr genutzt.\n\n'
-        'Bitte prüfe deine Kontoverbindung: Bei uns ist {konto} hinterlegt. Ist sie nicht (mehr) richtig, antworte bitte auf diese '
-        'E-Mail und teile uns deine korrekte IBAN und den Namen des Kontoinhabers mit.\n\n'
+        'In Kürze stellen wir dir dafür ein neues SEPA-Lastschriftmandat zur Verfügung. Das bisher bestehende SEPA-Mandat verliert '
+        'somit seine Wirkung und wird durch das neue ersetzt. Dadurch kann sich die Mandatsreferenznummer ändern, die Kontoverbindung, '
+        'von der eingezogen wird, bleibt aber gleich.\n\n'
+        '{kontohinweis}\n\n'
         'Ist bei dir eine Lastschrift fälschlicherweise hinterlegt und möchtest du lieber überweisen, gib uns bitte ebenfalls kurz '
         'Bescheid. Du erhältst dann eine reguläre Rechnung.\n\n'
         'Viele Grüße\n{absender}'),
