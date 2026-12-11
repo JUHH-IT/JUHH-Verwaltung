@@ -15,9 +15,9 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 
 **Benutzer und Rollen ändern:** `POST /api/benutzer-abgleichen` ⚠, `POST /api/benutzer-app-zuruecksetzen` ⚠, `POST /api/benutzer-startpasswort` ⚠, `POST /api/benutzer` ⚠, `POST /api/rolle-loeschen` ⚠, `POST /api/rolle` ⚠
 
-**Buchhaltung lesen:** `GET /api/abgleich`, `GET /api/beitraege-offen`, `GET /api/bill-file`, `GET /api/bill-qr.svg`, `GET /api/bill-transfers`, `GET /api/donations`, `GET /api/dues-preview`, `GET /api/invoice.pdf`, `GET /api/invoices.pdf`, `GET /api/journal.csv`, `GET /api/kasse-datei`, `GET /api/kasse.csv`, `GET /api/kasse.pdf`, `GET /api/kasse`, `GET /api/konten`, `GET /api/konto.csv`, `GET /api/konto`, `GET /api/kontoumsaetze.zip` ⚠, `GET /api/mail-preview`, `GET /api/mail-status`, `GET /api/mandate.pdf`, `GET /api/matches`, `GET /api/member-account.pdf`, `GET /api/member-dues`, `GET /api/mitgliederkonten.csv`, `GET /api/monatsbericht.pdf`, `GET /api/op-liste.csv`, `GET /api/op-liste.pdf`, `GET /api/op-liste`, `GET /api/op-listen.zip` ⚠, `GET /api/preview.pdf`, `GET /api/pruefpaket.zip` ⚠, `GET /api/quarter-review.pdf`, `GET /api/quarter-review`, `GET /api/refund-form.pdf`, `GET /api/reminders`, `GET /api/sepa-hinweis-vorschau`, `GET /api/sepa-hinweis`, `GET /api/sepa`, `GET /api/suggestions`, `GET /api/umsatz-akte`, `GET /api/umsatz-beleg`
+**Buchhaltung lesen:** `GET /api/abgleich`, `GET /api/beitraege-offen`, `GET /api/bill-file`, `GET /api/bill-qr.svg`, `GET /api/bill-transfers`, `GET /api/donations`, `GET /api/dues-preview`, `GET /api/invoice.pdf`, `GET /api/invoices.pdf`, `GET /api/journal.csv`, `GET /api/kasse-datei`, `GET /api/kasse.csv`, `GET /api/kasse.pdf`, `GET /api/kasse`, `GET /api/konten`, `GET /api/konto.csv`, `GET /api/konto`, `GET /api/kontoumsaetze.zip` ⚠, `GET /api/mail-preview`, `GET /api/mail-status`, `GET /api/mandate.pdf`, `GET /api/matches`, `GET /api/member-account.pdf`, `GET /api/member-dues`, `GET /api/mitgliederkonten.csv`, `GET /api/monatsbericht.pdf`, `GET /api/op-liste.csv`, `GET /api/op-liste.pdf`, `GET /api/op-liste`, `GET /api/op-listen.zip` ⚠, `GET /api/preview.pdf`, `GET /api/pruefpaket.zip` ⚠, `GET /api/quarter-review.pdf`, `GET /api/quarter-review`, `GET /api/rechnung-korrektur`, `GET /api/refund-form.pdf`, `GET /api/reminders`, `GET /api/sepa-hinweis-vorschau`, `GET /api/sepa-hinweis`, `GET /api/sepa`, `GET /api/suggestions`, `GET /api/umsatz-akte`, `GET /api/umsatz-beleg`
 
-**Buchhaltung ändern:** `GET /api/sepa.xml` ⚠, `POST /api/abgleich`, `POST /api/beitraege-vorschlaege`, `POST /api/beitrag-zuordnen`, `POST /api/bill-approval-revoke`, `POST /api/bill-approve`, `POST /api/bill-cancel`, `POST /api/bill-release`, `POST /api/bill-transferred`, `POST /api/bill-writeoff`, `POST /api/bill`, `POST /api/book`, `POST /api/cancel-invoice`, `POST /api/debit-notice`, `POST /api/dues-ausnahme`, `POST /api/dues`, `POST /api/einvoice`, `POST /api/forget`, `POST /api/import-bank`, `POST /api/import-master`, `POST /api/invoice`, `POST /api/kasse-aktiv`, `POST /api/kasse-anfang`, `POST /api/kasse-beleg`, `POST /api/kasse-loeschen` ⚠, `POST /api/kasse-neu`, `POST /api/kasse-umbenennen`, `POST /api/kasse-ungueltig`, `POST /api/klaerfall-melden`, `POST /api/mail-cancel`, `POST /api/mail-send`, `POST /api/mandate-revoke`, `POST /api/mandate`, `POST /api/member-target`, `POST /api/park`, `POST /api/preview-bank`, `POST /api/preview-master`, `POST /api/quarter-review`, `POST /api/reverse-bank`, `POST /api/sepa-aufteilen`, `POST /api/sepa-batch-status`, `POST /api/sepa-batch`, `POST /api/sepa-begleitzettel`, `POST /api/sepa-debit-reject`, `POST /api/sepa-debit-remove`, `POST /api/sepa-hinweis-test`, `POST /api/sepa-mandat-vergessen` ⚠, `POST /api/sepa-vorschau`, `POST /api/series-preview`, `POST /api/series`, `POST /api/umsatz-beleg-entfernen`, `POST /api/umsatz-beleg`, `POST /api/umsatz-gueltig`, `POST /api/umsatz-notiz`, `POST /api/umsatz-ungueltig`
+**Buchhaltung ändern:** `GET /api/sepa.xml` ⚠, `POST /api/abgleich`, `POST /api/beitraege-vorschlaege`, `POST /api/beitrag-zuordnen`, `POST /api/bill-approval-revoke`, `POST /api/bill-approve`, `POST /api/bill-cancel`, `POST /api/bill-release`, `POST /api/bill-transferred`, `POST /api/bill-writeoff`, `POST /api/bill`, `POST /api/book`, `POST /api/cancel-invoice`, `POST /api/debit-notice`, `POST /api/dues-ausnahme`, `POST /api/dues`, `POST /api/einvoice`, `POST /api/forget`, `POST /api/import-bank`, `POST /api/import-master`, `POST /api/invoice`, `POST /api/kasse-aktiv`, `POST /api/kasse-anfang`, `POST /api/kasse-beleg`, `POST /api/kasse-loeschen` ⚠, `POST /api/kasse-neu`, `POST /api/kasse-umbenennen`, `POST /api/kasse-ungueltig`, `POST /api/klaerfall-melden`, `POST /api/mail-cancel`, `POST /api/mail-send`, `POST /api/mandate-revoke`, `POST /api/mandate`, `POST /api/member-target`, `POST /api/park`, `POST /api/preview-bank`, `POST /api/preview-master`, `POST /api/quarter-review`, `POST /api/rechnung-korrigieren`, `POST /api/reverse-bank`, `POST /api/sepa-aufteilen`, `POST /api/sepa-batch-status`, `POST /api/sepa-batch`, `POST /api/sepa-begleitzettel`, `POST /api/sepa-debit-reject`, `POST /api/sepa-debit-remove`, `POST /api/sepa-hinweis-test`, `POST /api/sepa-mandat-vergessen` ⚠, `POST /api/sepa-vorschau`, `POST /api/series-preview`, `POST /api/series`, `POST /api/umsatz-beleg-entfernen`, `POST /api/umsatz-beleg`, `POST /api/umsatz-gueltig`, `POST /api/umsatz-notiz`, `POST /api/umsatz-ungueltig`
 
 **Einstellungen ändern:** `POST /api/amt-loeschen`, `POST /api/amt`, `POST /api/mail-check`, `POST /api/mail-forget`, `POST /api/mail-password` ⚠, `POST /api/mail-test`, `POST /api/settings` ⚠
 
@@ -79,7 +79,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 - `static/js/views/dues.js`: dues → /api/beitraege-offen, /api/beitraege-vorschlaege, /api/beitrag-zuordnen, /api/klaerfall-melden
 - `static/js/views/imports.js`: importDialog, learningDialog, masterDialog → /api/forget, /api/import-bank, /api/import-master, /api/preview-bank, /api/preview-master
 - `static/js/views/invoice-create.js`: createDialog → /api/preview.pdf, /api/series, /api/series-preview
-- `static/js/views/invoices.js`: invoiceBadge, invoices → /api/cancel-invoice, /api/dues, /api/dues-ausnahme, /api/dues-preview, /api/invoice.pdf, /api/preview.pdf
+- `static/js/views/invoices.js`: invoiceBadge, invoices → /api/cancel-invoice, /api/dues, /api/dues-ausnahme, /api/dues-preview, /api/invoice.pdf, /api/preview.pdf, /api/rechnung-korrektur, /api/rechnung-korrigieren
 - `static/js/views/journal.js`: journal → /api/journal.csv
 - `static/js/views/karte.js`: karte, leaveMap → /api/karte, /api/karte-gebiete, /api/strassen-suche
 - `static/js/views/kenntnis.js`: kenntnis, wann, wasGeaendert → /api/kenntnis, /api/kenntnis-abhaken, /api/member-account
@@ -206,7 +206,7 @@ Local JU Hamburg finance pilot. All currency values are integer cents.
 
 Tabellen: `accounts`, `audit`, `bank`, `budgets`, `entries`, `imports`, `invoices`, `journals`, `kv`, `lines`, `mailings`, `members`, `payments`, `reversed_allocations`, `settings`, `users`
 
-Tests: test_aemter.py, test_austritte.py, test_auswertung.py, test_beitraege.py, test_beitragsjahre.py, test_bereinigung.py, test_berichte.py, test_core.py, test_doppelte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_gliederung.py, test_haushaltsposten.py, test_http.py, test_import.py, test_karte.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_konten.py, test_kvabgleich.py, test_kvbudget.py, test_lastschrift.py, test_mahnung.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_opliste.py, test_ovabgleich.py, test_pdfschrift.py, test_pruefung.py, test_rechnungen.py, test_regelwerk.py, test_rollen.py, test_rpj.py, test_schutz.py, test_sepadatei.py, test_sepahinweis.py, test_server.py, test_sicherheit.py, test_storno.py, test_uebernahme.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_verbindlichkeiten.py, test_wahlrecht.py, test_zugferd.py
+Tests: test_aemter.py, test_austritte.py, test_auswertung.py, test_beitraege.py, test_beitragsjahre.py, test_bereinigung.py, test_berichte.py, test_core.py, test_doppelte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_gliederung.py, test_haushaltsposten.py, test_http.py, test_import.py, test_karte.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_konten.py, test_korrektur.py, test_kvabgleich.py, test_kvbudget.py, test_lastschrift.py, test_mahnung.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_opliste.py, test_ovabgleich.py, test_pdfschrift.py, test_pruefung.py, test_rechnungen.py, test_regelwerk.py, test_rollen.py, test_rpj.py, test_schutz.py, test_sepadatei.py, test_sepahinweis.py, test_server.py, test_sicherheit.py, test_storno.py, test_uebernahme.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_verbindlichkeiten.py, test_wahlrecht.py, test_zugferd.py
 
 - `bank_source(kind, b)` – Journal-Quelle eines Bankumsatzes je Zuordnungsrunde: bank:7, nach dem ersten Storno bank:7/1 usw.
 - `ensure_rows(db, table, rows)` – Grunddaten (Bereiche, Konten) anlegen, falls sie fehlen. Erst lesen: Store() entsteht je Anfrage, ein INSERT OR IGNORE
@@ -241,6 +241,8 @@ Tests: test_aemter.py, test_austritte.py, test_auswertung.py, test_beitraege.py,
   - `Store.issue_normal(data, actor)` – Einzelne Rechnung an einen frei eingegebenen Empfänger (ältere Schnittstelle).
   - `Store.invoices()`
   - `Store.reverse_invoice(iid, actor)`
+  - `Store.korrektur(iid)` – Angaben einer Rechnung für „Korrigieren“ (0.79): Empfänger, Anschrift, E-Mail, Fälligkeit, Positionen; `grund` = warum es nicht geht.
+  - `Store.correct_invoice(iid, data, actor)` – Rechnung korrigieren (Wunsch Lennert Gust 11.12.2026: „es geht darum, dass sich was an der Rechnung geändert hat und das soll
   - `Store.preview_bank(raw, filename)`
   - `Store.import_bank(preview, selected, actor)`
   - `Store.book(bid, parts, actor, learn=…, confirm_no_bill=…)`
@@ -622,7 +624,7 @@ Beitragsrechnungen über mehrere Jahre, gebucht bei Zahlung und je Jahr abgegren
 
 Tabellen: `payment_years`
 
-Tests: test_beitragsjahre.py
+Tests: test_beitragsjahre.py, test_korrektur.py
 
 - `init(db)`
 - `bei_zahlung(inv)` – Beitragsrechnung, die das Hauptbuch erst bei Zahlung bucht (ab 0.73).
@@ -993,7 +995,7 @@ Tests: test_beitraege.py, test_berichte.py, test_erechnung.py, test_http.py, tes
 
 Rechnungs-PDF (A4, Briefaufbau nach DIN 5008 Form B) – einzeln, als Sammel-PDF oder als Vorschau.
 
-Tests: test_beitragsjahre.py, test_core.py, test_lastschrift.py, test_mahnung.py, test_pdfschrift.py, test_pruefung.py, test_rechnungen.py, test_sepahinweis.py, test_zugferd.py
+Tests: test_beitragsjahre.py, test_core.py, test_korrektur.py, test_lastschrift.py, test_mahnung.py, test_pdfschrift.py, test_pruefung.py, test_rechnungen.py, test_sepahinweis.py, test_zugferd.py
 
 - `invoice_data(store, iid)` – Festgeschriebene Rechnung aus der Datenbank.
 - `debit_of(inv)` – Vorabankündigung der Lastschrift, solange sie gilt (lastschrift.info: nicht zurückgegeben, Mandat gültig, Datum nicht
@@ -1045,7 +1047,7 @@ Tests: test_http.py, test_pdfschrift.py, test_zugferd.py
 
 E-Mail-Versand von Rechnungen über SMTP (z. B. Strato) – Nachricht, Verbindung, Versandauftrag.
 
-Tests: test_lastschrift.py, test_mahnung.py, test_rechnungen.py, test_sepahinweis.py, test_sicherheit.py, test_zugferd.py
+Tests: test_korrektur.py, test_lastschrift.py, test_mahnung.py, test_rechnungen.py, test_sepahinweis.py, test_sicherheit.py, test_zugferd.py
 
 - `texts(cfg, inv, test=…)` – Betreff und Text aus der Vorlage für die Rechnungsart (oder die Zahlungserinnerung, wenn inv['reminder']).
 - `html_body(cfg, inv, body, logo=…)` – Schlichte HTML-Fassung (Inline-Stile, ohne externe Bilder oder Skripte). Ab 0.67 feiner gesetzt, Aufbau wie bisher (Wunsch Lennert

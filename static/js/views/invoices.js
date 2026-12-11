@@ -3,7 +3,7 @@ import { api } from '../api.js';
 import { html, mount } from '../html.js';
 import { eur, date } from '../format.js';
 import { store, refresh } from '../store.js';
-import { pageHead, icon, table, empty, badge, dialog, confirmAction, safe, mailPreview } from '../ui.js';
+import { pageHead, icon, table, empty, badge, dialog, confirmAction, safe, mailPreview, toast } from '../ui.js';
 import { createDialog } from './invoice-create.js';
 import { sendDialog, mailBadge, printLink, afterIssue, erechnungHinweis } from './mailing.js';
 import { sepaDialog } from './sepa.js';
@@ -150,6 +150,68 @@ function suchtext(i, nummer) {
     eur(i.total), (i.total / 100).toFixed(2).replace('.', ','), date(i.due), date(i.issued)].filter(Boolean).join(' '));
 }
 
+const betrag = (cent) => (cent / 100).toFixed(2).replace('.', ',');
+
+/** Rechnung korrigieren (0.79, Wunsch Lennert Gust 11.12.2026): alte stornieren, neue mit neuer Nummer festschreiben. PDF und E-Mail der
+ *  neuen nennen die ersetzte Rechnung und was sich geändert hat; danach direkt senden. Positionen der alten: Text und Betrag änderbar,
+ *  einzelne entfernbar (Konto und Beitragsjahr bleiben). Verbindlich prüft der Server (Store.correct_invoice). */
+async function korrekturDialog(id) {
+  const r = await api(`/api/rechnung-korrektur?id=${id}`);
+  if (r.grund) return toast(r.grund, true);
+  const weg = new Set();
+  const el = dialog(`Rechnung ${r.number} korrigieren`, html`<form class="form" data-korrektur style="display:flex;flex-direction:column;gap:14px">
+    <p class="small muted">${r.number} wird storniert und durch eine neue Rechnung mit neuer Nummer ersetzt. PDF und E-Mail der neuen nennen die alte Nummer
+      und was sich geändert hat. Danach kannst du sie gleich senden.</p>
+    <label class="field">Was hat sich geändert?<input name="grund" required maxlength="200" autocomplete="off" placeholder="z. B. Betrag angepasst, Anschrift korrigiert">
+      <span class="small muted">Steht so in der E-Mail an den Empfänger.</span></label>
+    <h3>Positionen</h3>
+    <div style="display:flex;flex-direction:column;gap:8px">${r.lines.map((l, k) => html`<div class="line-row" data-zeile="${k}" style="grid-template-columns:minmax(0,1fr) 130px auto">
+      <input data-text value="${l.description}" aria-label="Beschreibung Position ${k + 1}${l.year ? ` (Beitragsjahr ${l.year})` : ''}">
+      <input data-betrag value="${betrag(l.amount)}" inputmode="decimal" aria-label="Betrag Position ${k + 1}">
+      ${r.lines.length > 1 ? html`<button type="button" class="btn small ghost" data-weg="${k}">Entfernen</button>` : ''}</div>`)}</div>
+    <div class="formgrid">
+      <label class="field">Empfänger<input name="recipient" value="${r.recipient}" required></label>
+      <label class="field">Fällig am<input name="due" type="date" value="${r.due}" required></label>
+      <label class="field">Anschrift<textarea name="address" rows="3" required>${r.address}</textarea></label>
+      <label class="field">E-Mail<input name="email" type="email" value="${r.email}" autocomplete="off" autocapitalize="off" spellcheck="false"
+        placeholder="${r.member_id ? 'leer = E-Mail des Mitglieds' : ''}"></label>
+    </div>
+    <div class="form-actions"><button type="button" class="btn ghost" data-abbrechen>Abbrechen</button>
+      <button type="submit" class="btn primary">Alte stornieren und neue erstellen</button></div></form>`, { wide: true });
+  el.querySelector('[data-abbrechen]').onclick = () => el.close();
+  el.querySelectorAll('[data-weg]').forEach((b) => (b.onclick = () => {
+    const k = Number(b.dataset.weg);
+    if (weg.size + 1 >= r.lines.length && !weg.has(k)) return toast('Mindestens eine Position bleibt.', true);
+    weg.has(k) ? weg.delete(k) : weg.add(k);
+    const zeile = el.querySelector(`[data-zeile="${k}"]`);
+    zeile.style.opacity = weg.has(k) ? '0.45' : '';
+    zeile.querySelectorAll('input').forEach((x) => (x.disabled = weg.has(k)));
+    b.textContent = weg.has(k) ? 'Wieder aufnehmen' : 'Entfernen';
+  }));
+  el.querySelector('[data-korrektur]').onsubmit = (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const lines = r.lines.map((_, k) => k).filter((k) => !weg.has(k)).map((k) => {
+      const zeile = el.querySelector(`[data-zeile="${k}"]`);
+      return { index: k, description: zeile.querySelector('[data-text]').value, amount: zeile.querySelector('[data-betrag]').value };
+    });
+    safe(async () => {
+      const neu = await api('/api/rechnung-korrigieren', { id, lines, grund: f.get('grund'), recipient: f.get('recipient'), address: f.get('address'),
+        email: f.get('email'), due: f.get('due') });
+      await refresh();
+      const nummer = store.data.invoices.find((i) => i.id === neu.id)?.number || 'Die neue Rechnung';
+      const ok = dialog('Rechnung korrigiert', html`<p>${r.number} ist storniert, <strong>${nummer}</strong> ersetzt sie.</p>
+        <p class="small muted">PDF und E-Mail nennen die alte Nummer und was sich geändert hat.</p>
+        <div class="form-actions"><a class="btn" href="/api/invoice.pdf?id=${neu.id}" target="_blank" rel="noopener">PDF</a>
+          <button type="button" class="btn ghost" data-spaeter>Später senden</button>
+          <button type="button" class="btn primary" data-jetzt>${icon('mail', 16)} Jetzt per E-Mail senden …</button></div>`);
+      ok.querySelector('[data-spaeter]').onclick = () => ok.close();
+      ok.querySelector('[data-jetzt]').onclick = () => safe(() => sendDialog([neu.id]));
+      toast(`${r.number} storniert, ${nummer} erstellt.`);
+    });
+  };
+}
+
 export function invoices(main) {
   const nummer = new Map((store.data.members || []).map((m) => [m.id, m.number]));
   const teile = fold(suche).split(/\s+/).filter(Boolean);
@@ -178,6 +240,7 @@ export function invoices(main) {
         <td class="num">${i.status === 'cancelled' ? '—' : eur(i.total - i.paid)}</td><td>${invoiceBadge(i)}</td><td>${mailBadge(i)}</td>
         <td style="white-space:nowrap"><a class="btn small" href="/api/invoice.pdf?id=${i.id}" target="_blank" rel="noopener">PDF</a>
           <button type="button" class="btn small ghost" data-look="${i.id}" aria-label="E-Mail-Vorschau ${i.number}">${icon('eye', 14)}</button>
+          ${i.status === 'issued' && i.paid === 0 && !i.pilot ? html` <button type="button" class="btn small ghost" data-korrigieren="${i.id}">Korrigieren</button>` : ''}
           ${i.status === 'issued' && i.paid === 0 ? html` <button type="button" class="btn small ghost danger" data-cancel="${i.id}">Stornieren</button>` : ''}</td></tr>`))
       : teile.length ? empty('Keine Treffer', 'Suchbegriff ändern oder Filter „Alle“ wählen.') : empty('Keine Rechnungen', 'Beitragslauf starten oder eine Rechnung erstellen.')}</section>
     <p class="small muted">Rechnungsnummern werden automatisch fortlaufend vergeben (B = Beitrag, R = Rechnung). Jede versendete E-Mail wird protokolliert; versendete Rechnungen werden nicht versehentlich doppelt verschickt.</p>
@@ -201,6 +264,7 @@ export function invoices(main) {
   const allBox = main.querySelector('[data-all]');
   if (allBox) allBox.onchange = () => { shown.forEach((i) => (allBox.checked ? selected.add(i.id) : selected.delete(i.id))); again(); };
   main.querySelectorAll('[data-look]').forEach((b) => (b.onclick = () => mailPreview('id=' + b.dataset.look, 'Vorschau ' + all.find((i) => i.id === Number(b.dataset.look)).number)));
+  main.querySelectorAll('[data-korrigieren]').forEach((b) => (b.onclick = () => safe(() => korrekturDialog(Number(b.dataset.korrigieren)))));
   main.querySelectorAll('[data-cancel]').forEach((b) => (b.onclick = () => confirmAction('Rechnung stornieren',
     'Der Beleg bleibt erhalten, eine Gegenbuchung hebt die Forderung auf. Eine stornierte Beitragsrechnung lässt sich im Beitragslauf neu abrechnen (neue Nummer).',
     () => api('/api/cancel-invoice', { id: Number(b.dataset.cancel) }), { label: 'Stornieren', done: 'Rechnung storniert.' })));

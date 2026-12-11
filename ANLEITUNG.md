@@ -459,6 +459,8 @@ Kleine Gruppen: Durchschnitts- und Medianalter je Geschlecht gibt es erst ab 3 P
 
 ## Rechnungen
 
+**Korrigieren (ab 0.79):** Hat sich an einer verschickten, noch nicht bezahlten Rechnung etwas geändert (Betrag, Anschrift, Position …), in der Liste **Korrigieren** wählen: Angaben und Positionen anpassen, eintragen, was sich geändert hat, und bestätigen. Die alte Rechnung wird storniert, eine neue mit neuer Nummer ersetzt sie. PDF und E-Mail der neuen nennen die alte Nummer und was sich geändert hat (die E-Mail sagt dazu: die bisherige muss nicht mehr bezahlt werden). Danach gleich **Jetzt per E-Mail senden** oder später über den E-Mail-Versand.
+
 **Suchen (ab 0.78):** Das Feld über der Liste sucht in Rechnungsnummer, Empfänger, Anschrift, E-Mail, Mitgliedsnummer, Beitragsjahr, Betrag und Datum – z. B. `B-2026-00012`, `Musterfrau`, `30,00` oder `2027`. Mehrere Wörter grenzen weiter ein. Die Reiter (Alle, Offen, Nicht versendet …) zählen innerhalb der Treffer; „alle auswählen“ wählt nur die Treffer.
 
 Es gibt zwei Arten, beide mit **automatisch fortlaufenden Nummern** je Kalenderjahr:

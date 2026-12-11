@@ -470,6 +470,20 @@ try {
   await page.click('[data-filter=all]');
   check((await page.locator('main tbody tr:has-text("ohne E-Rechnung")').first().textContent()).includes('ohne E-Rechnung: Bei der Ausstellung fehlte: Umsatzsteuer'), 'E-Rechnung: die Liste nennt, warum eine Rechnung als normale PDF versendet wurde');
   check(mails().length === 3, 'Zweite Rechnung versendet, keine Doppelversendung');
+  // 0.79: Rechnung korrigieren – alte storniert, neue mit neuer Nummer und Hinweis; verschickt wird erst auf Wunsch
+  const ohneMail = page.locator('main tbody tr:has-text("keine E-Mail")').first();
+  const altNummer = (await ohneMail.locator('td:nth-child(2) strong').textContent()).trim();
+  await ohneMail.locator('[data-korrigieren]').click();
+  await page.waitForSelector('#modal [data-korrektur]');
+  await page.fill('#modal [name=grund]', 'Anschrift korrigiert');
+  await page.fill('#modal [name=address]', 'Neue Straße 2\n20000 Hamburg');
+  await page.click('#modal [data-korrektur] button[type=submit]');
+  await page.waitForSelector('#modal [data-jetzt]');
+  check((await page.locator('#modal').textContent()).includes(`${altNummer} ist storniert`), 'Rechnung korrigiert: alte storniert, neue erstellt');
+  await shot('18c-rechnung-korrigiert');
+  await page.click('#modal [data-spaeter]');
+  check((await page.locator(`main tbody tr:has-text("${altNummer}")`).textContent()).includes('Storniert') && mails().length === 3,
+    'Korrigierte Rechnung steht als storniert in der Liste, nichts von selbst versendet');
 
   // Zahlungserinnerung für eine überfällige Rechnung (Fälligkeit und Rechnungsversand in der Testdatenbank zurückdatiert)
   execFileSync('python3', ['-c', `import sqlite3, datetime; c = sqlite3.connect(${JSON.stringify(join(base, 'Daten', 'finanzen.sqlite3'))}); c.execute('UPDATE invoices SET due=? WHERE number=?', ((datetime.date.today() - datetime.timedelta(days=30)).isoformat(), ${JSON.stringify(dueNumber)})); c.execute("UPDATE mailings SET time=? WHERE invoice_id=(SELECT id FROM invoices WHERE number=?)", ((datetime.date.today() - datetime.timedelta(days=45)).isoformat() + 'T10:00:00', ${JSON.stringify(dueNumber)})); c.commit()`]);
