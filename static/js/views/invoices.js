@@ -31,10 +31,11 @@ async function duesDialog(years = [store.year]) {
   // ab 0.73: mehrere Beitragsjahre auf einer Rechnung je Mitglied (z. B. 2026 und 2027); gebucht wird erst die Zahlung, je Jahr
   const label = years.join('/');
   const rows = await api('/api/dues-preview?years=' + years.join(','));
-  const ready = (r) => !r.error && !r.existing && r.amount !== null && r.zahlweg === 'rechnung';   // ab 0.70: nur Rechnungszahler
+  // ab 0.70 Rechnungszahler; ab 0.75 auch Lastschriftzahler mit gültigem Mandat (die JU zieht selbst ein, die Rechnung kündigt den Einzug an)
+  const ready = (r) => !r.error && !r.existing && r.amount !== null && (r.zahlweg === 'rechnung' || (r.zahlweg === 'sepa' && r.debit));
   const cfg = store.data.settings;
   const anzahl = (f) => rows.filter(f).length;
-  const sepa = anzahl((r) => !r.existing && r.amount !== null && !r.error && r.zahlweg === 'sepa');
+  const ohneMandat = anzahl((r) => (r.error || '').startsWith('Lastschrift'));
   const klaeren = anzahl((r) => (r.error || '').startsWith('Zahlungsart'));
   const ab35 = anzahl((r) => r.basis === 'am 1. Januar 35 oder älter');
   const chosen = new Set(rows.filter(ready).map((r) => r.id));
@@ -47,8 +48,9 @@ async function duesDialog(years = [store.year]) {
         autocapitalize="off" autocorrect="off" spellcheck="false"></label></div>
     <p class="small muted">Staffel und Zahlungsziel aus den Stammdaten; individuelle Beiträge am Mitglied haben Vorrang. Das Kästchen im Tabellenkopf
       wählt alle gerade angezeigten an oder ab – mit der Suche also auch einzelne Personen.${years.length > 1 ? ' Mehrere Jahre: eine Rechnung je Mitglied mit einer Zeile je Jahr, das noch keine Rechnung hat; die Zahlung wird je Jahr gebucht, Vorauszahlungen zählen im Beitragsjahr.' : ''}</p>
-    <p class="small">Beitragsrechnungen bekommen nur Rechnungszahler (Zahlungsart ${cfg.zahlart_rechnung}), die am 1. Januar des Beitragsjahres unter 35 sind.
-      ${sepa ? `${sepa} mit SEPA-Lastschrift (${cfg.zahlart_sepa}) zieht die Mitgliederverwaltung ein. ` : ''}${ab35 ? `${ab35} sind am 1. Januar 35 oder älter. ` : ''}${klaeren
+    <p class="small">Beitragsrechnungen bekommen Mitglieder, die am 1. Januar des Beitragsjahres unter 35 sind: Rechnungszahler (Zahlungsart ${cfg.zahlart_rechnung})
+      und Lastschriftzahler (${cfg.zahlart_sepa}) mit gültigem Mandat – ihre Rechnung kündigt den Einzug an, die Datei entsteht unter Lastschriften.
+      ${ohneMandat ? html`<strong>${ohneMandat} mit Lastschrift ohne gültiges Mandat</strong> – Mandat am Mitglied erfassen. ` : ''}${ab35 ? `${ab35} sind am 1. Januar 35 oder älter. ` : ''}${klaeren
         ? html`<strong>${klaeren} ohne passende Zahlungsart</strong> – im Mitglied eintragen oder unter Einstellungen → Beiträge zuordnen.` : ''}</p>
     ${erechnungHinweis('dues')}
     ${rows.length ? table([{ label: html`<input type="checkbox" data-dues-alle aria-label="Alle angezeigten an- oder abwählen">` }, 'Mitglied',
@@ -59,7 +61,7 @@ async function duesDialog(years = [store.year]) {
       <td class="num">${r.amount === null ? '—' : eur(r.amount)}${r.basis ? html`<span class="sub">${years.length > 1 && r.years?.length ? `${r.years.join(', ')} · ` : ''}${r.basis}</span>` : ''}</td>
       <td>${r.due ? date(r.due) : '—'}${r.debit && ready(r) ? html`<span class="sub">per Lastschrift</span>` : ''}</td>
       <td>${r.error ? badge(r.error, 'danger') : r.existing ? badge(r.existing) : r.amount === null ? badge('kein Beitrag')
-        : r.zahlweg === 'sepa' ? badge('SEPA – keine Rechnung') : badge('Bereit', 'ok')}${!r.existing && schon(r) ? html`<span class="sub">schon berechnet: ${schon(r)}</span>` : ''}</td>
+        : r.zahlweg === 'sepa' && !r.debit ? badge('0 € – keine Rechnung') : badge(r.zahlweg === 'sepa' ? 'Bereit (Lastschrift)' : 'Bereit', 'ok')}${!r.existing && schon(r) ? html`<span class="sub">schon berechnet: ${schon(r)}</span>` : ''}</td>
       <td style="white-space:nowrap">${ready(r) ? html`<a class="btn small" href="/api/preview.pdf?dues=${r.id}&years=${years.join(',')}" target="_blank" rel="noopener">PDF</a>
         <button type="button" class="btn small ghost" data-mail="${r.id}">E-Mail</button>` : ''}</td></tr>`))
       : empty('Keine Mitglieder', 'Zuerst Mitglieder anlegen.')}

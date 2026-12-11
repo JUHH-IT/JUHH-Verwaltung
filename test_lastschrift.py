@@ -477,3 +477,23 @@ class ReviewTests(Base):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LastschriftzahlerTests(Base):
+    """Ab 0.75 zieht die JU bei SEPA-Lastschrift selbst ein (Entscheidung Lennert Gust 11.12.2026): Rechnung mit Vorabankündigung,
+    nur mit gültigem Mandat – ohne Mandat keine Rechnung (auch keine auf Überweisung), der Beitragslauf zeigt „klären“."""
+
+    def test_rechnung_mit_einzug_nur_mit_mandat(self):
+        mit, ohne = self.member('L1'), self.member('L2', name='Max Muster')
+        with self.s.db:
+            self.s.db.execute("UPDATE members SET payment_method='C' WHERE id IN (?,?)", (mit, ohne))
+        self.s.save_settings({'zahlart_rechnung': 'R, U, B', 'zahlart_sepa': 'L, C'}, 'Test')
+        self.mandate(mit)
+        vorschau = {r['number']: r for r in self.s.dues_preview(2027)}
+        self.assertEqual((vorschau['L1']['zahlweg'], vorschau['L1']['debit'], vorschau['L1']['error']), ('sepa', True, None))
+        self.assertEqual((vorschau['L2']['debit'], vorschau['L2']['error']), (False, 'Lastschrift: kein gültiges Mandat – am Mitglied erfassen'))
+        erstellt = self.s.issue_dues(2027, [mit, ohne], 'Test')
+        self.assertEqual([r[0] for r in self.s.db.execute('SELECT member_id FROM invoices')], [mit])
+        snap = json.loads(self.s.db.execute('SELECT snapshot FROM invoices WHERE id=?', (erstellt[0],)).fetchone()[0])
+        self.assertEqual(snap['debit']['mandate'], l.active_mandate(self.s, mit)['reference'])
+

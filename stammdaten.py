@@ -62,8 +62,9 @@ DEFAULTS = {
     'dues_young_max': '18', 'dues_young': '1000',
     'dues_mid_max': '21', 'dues_mid': '2000',
     'dues_old': '3000', 'dues_prorate': 'yes',
-    # Zahlungsart der Mitgliederverwaltung (Spalte Zahler_Zahlungsart, ab 0.70): Beitragsrechnungen nur an Rechnungszahler; SEPA-Lastschrift
-    # zieht die Mitgliederverwaltung ein, fehlt die Angabe oder ist sie unbekannt: keine Rechnung, klären (Entscheidung Lennert Gust 10.12.2026)
+    # Zahlungsart der Mitgliederverwaltung (Spalte Zahler_Zahlungsart, ab 0.70): Rechnungszahler bekommen eine Beitragsrechnung; fehlt die Angabe
+    # oder ist sie unbekannt: keine Rechnung, klären (Entscheidung Lennert Gust 10.12.2026). Ab 0.75 zieht die JU bei SEPA-Lastschrift selbst ein:
+    # Rechnung mit Vorabankündigung, nur mit gültigem Mandat (Entscheidung Lennert Gust 11.12.2026)
     'zahlart_rechnung': 'R', 'zahlart_sepa': 'L', 'beitrag_ausfall': '0',
     # Zahlungsziele in Tagen ab Rechnungsdatum
     'dues_terms': '14', 'normal_terms': '14',

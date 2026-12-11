@@ -130,7 +130,8 @@ class WerBekommtRechnungTests(Base):
                'amt': self.person('A2', birth='1985-05-05')}   # Amtsträger über 35: keine Rechnung (Entscheidung 10.12.2026)
         vorschau = {r['number']: r for r in self.s.dues_preview(2026)}
         self.assertEqual((vorschau['R1']['zahlweg'], vorschau['R1']['error'], vorschau['R1']['amount']), ('rechnung', None, 3000))
-        self.assertEqual((vorschau['S1']['zahlweg'], vorschau['S1']['error']), ('sepa', None))           # SEPA zieht die Mitgliederverwaltung ein
+        self.assertEqual((vorschau['S1']['zahlweg'], vorschau['S1']['error']),                          # ab 0.75 zieht die JU selbst ein
+                         ('sepa', 'Lastschrift: Gläubiger-ID fehlt – unter Einstellungen eintragen'))
         self.assertEqual(vorschau['O1']['error'], 'Zahlungsart fehlt – im Mitglied eintragen')
         self.assertEqual(vorschau['F1']['error'], 'Zahlungsart „X“ unbekannt – in den Stammdaten zuordnen')
         self.assertEqual(vorschau['W1']['amount'], 3000)                                                   # wird im Beitragsjahr 35: noch eine Rechnung

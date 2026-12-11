@@ -402,7 +402,7 @@ class Store:
         today=date.today().isoformat();taken=beitragsjahre.vergeben(self)
         for m in self.rows('SELECT * FROM members ORDER BY name'):
             item={k:v for k,v in dict(m).items() if k not in mitglieder.PRIVATE}   # wie die Gesamtliste: keine privaten Angaben und keine Notiz
-            item['zahlweg']=stammdaten.zahlweg(cfg,m['payment_method'])   # Beitragsrechnung nur für 'rechnung' (0.70)
+            item['zahlweg']=stammdaten.zahlweg(cfg,m['payment_method'])   # 'rechnung' (0.70) oder 'sepa' mit gültigem Mandat (0.75)
             mine=taken.get(m['id'],{})
             item['existing']=', '.join(dict.fromkeys(mine[y] for y in years if y in mine)) if all(y in mine for y in years) else None
             item['taken']={str(y):mine[y] for y in years if y in mine}   # Jahre mit Rechnung (bei mehreren Jahren auch einzeln)
@@ -417,12 +417,15 @@ class Store:
                                    else 'Zahlungsart fehlt – im Mitglied eintragen')
             except ValueError as e: item.update(amount=None,basis=None,due=None,error=str(e),years=[])
             item['debit']=bool(item.get('due') and item.get('amount') and lastschrift.debit_snapshot(self,cfg,m,item['due'],today))  # wie beim Erstellen
+            if item['zahlweg']=='sepa' and item.get('amount') and not item['error'] and not item['debit']:   # ab 0.75 zieht die JU selbst ein
+                item['error']=('Lastschrift: kein gültiges Mandat – am Mitglied erfassen' if lastschrift.enabled(cfg)
+                               else 'Lastschrift: Gläubiger-ID fehlt – unter Einstellungen eintragen')
             result.append(item)
         return result
 
     def issue_dues(self,years,ids,actor):
         """Beitragsrechnungen festschreiben – je Mitglied eine Rechnung über alle gewählten Jahre, die noch keine haben (ab 0.73)."""
-        import beitragsjahre
+        import beitragsjahre, lastschrift
         years=self.dues_years(years)
         created=[];cfg=self.config()
         with self.db:
@@ -431,9 +434,12 @@ class Store:
             for mid in set(ids):
                 m=self.db.execute('SELECT * FROM members WHERE id=?',(int(mid),)).fetchone()
                 if not m: raise ValueError('Mitglied fehlt.')
-                if stammdaten.zahlweg(cfg,m['payment_method'])!='rechnung': continue   # SEPA zieht die Mitgliederverwaltung ein
+                zahlweg=stammdaten.zahlweg(cfg,m['payment_method'])
+                if zahlweg is None: continue
                 d=self.dues_draft(m,years,cfg,today,beitragsjahre.vergeben(self,m['id']).get(m['id'],{}))
                 if d['year'] is None: continue
+                # ab 0.75 zieht die JU selbst ein (Entscheidung Lennert Gust 11.12.2026): Lastschriftzahler nur mit Einzug, nie auf Überweisung
+                if zahlweg=='sepa' and not (d['lines'] and lastschrift.debit_snapshot(self,cfg,m,d['due'],today)): continue
                 beitragsjahre.freigeben(self,m['id'],d['year'],actor)   # stornierte Rechnung dieses Jahres (ab 0.74)
                 created.append(self._issue('dues',m,d['year'],m['name'],m['address'],m['kv'],today,d['due'],d['lines'],actor,basis=d['basis']))
         return created
