@@ -11,7 +11,7 @@ import test_rollen   # Anmeldung und Personen am Testserver (nicht als Name impo
 import test_server
 from core import Store
 
-BASE = dict(street='Musterweg 1', zip='20095', city='Hamburg', birth='2000-05-01', joined='2020-01-01', kv='5100')
+BASE = dict(payment_method='R', street='Musterweg 1', zip='20095', city='Hamburg', birth='2000-05-01', joined='2020-01-01', kv='5100')
 
 
 class DoppelteTests(unittest.TestCase):
@@ -305,7 +305,7 @@ class DoppelteHttpTests(unittest.TestCase):
         officer = self.person('Mitglieder-Person', 'Landesmitgliederbeauftragter')
         member = self.get(officer, '/api/data?year=2026')[1]['members'][0]
         self.assertEqual(self.post(officer, '/api/member', {**BASE, 'number': 'M-2', 'first_name': 'Erika', 'last_name': 'Muster',
-                                                            'birth': member['birth']})[0], 200)
+                                                            'payment_method':'R','birth': member['birth']})[0], 200)
         status, r = self.get(officer, '/api/doppelte')
         self.assertEqual((status, len(r['gruppen'])), (200, 1))
         self.assertIn('gleicher Name und Geburtsdatum', r['gruppen'][0]['gruende'])

@@ -62,6 +62,14 @@ def next_id(db):
     return db.execute('SELECT MAX(x)+1 FROM (SELECT COALESCE(MAX(id),0) x FROM members UNION ALL SELECT COALESCE(MAX(id),0) FROM deleted_members)').fetchone()[0]
 
 
+def stand(row):
+    """Stand eines Mitglieds für die Prüfung beim Speichern (ab 0.69): Prüfsumme über alle gespeicherten Angaben – ändert sie sich zwischen
+    Öffnen und Speichern des Dialogs, hat jemand anderes das Mitglied geändert (core.Store.update_member)."""
+    import hashlib
+    import json
+    return hashlib.sha256(json.dumps([row[k] for k in STORED], default=str).encode()).hexdigest()[:20]
+
+
 def insert(db, v):
     """Mitglied mit geprüften Werten (values) anlegen; liefert die id."""
     mid = next_id(db)

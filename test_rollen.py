@@ -170,8 +170,12 @@ class RollenTests(unittest.TestCase):
         self.db.execute("INSERT INTO users(name,password,gueltig_bis) VALUES('Dritte','','2020-01-31')")
         self.db.commit()
         data = str(Path(self.tmp.name))
-        import shutil
-        shutil.copy(Path(self.tmp.name) / 't.db', Path(self.tmp.name) / 'finanzen.sqlite3')
+        import sqlite3
+        ziel = sqlite3.connect(Path(self.tmp.name) / 'finanzen.sqlite3')   # WAL (0.69): nie die Datei kopieren – Neues steht noch in t.db-wal
+        try:
+            self.db.backup(ziel)
+        finally:
+            ziel.close()
         run = lambda *args: verwaltung.main(['--data', data, '--backups', data, *args])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -290,7 +294,7 @@ class RollenHttpTests(unittest.TestCase):
         try:
             zugang.set_password(store.db, 'Chefin', PASSWORT, create=True)
             kv = store.db.execute('SELECT code FROM kv ORDER BY code LIMIT 1').fetchone()[0]
-            store.db.execute("INSERT INTO members(number,name,address,email,birth,joined,kv) VALUES('M-1','Erika Muster','Musterweg 1, 20095 Hamburg','erika@example.org','2000-01-01','2020-01-01',?)", (kv,))
+            store.db.execute("INSERT INTO members(number,name,address,email,birth,joined,kv,payment_method) VALUES('M-1','Erika Muster','Musterweg 1, 20095 Hamburg','erika@example.org','2000-01-01','2020-01-01',?,'R')", (kv,))
             store.db.execute("INSERT INTO bank(booked,amount,name,reference,fingerprint) VALUES('2026-03-01',4800,'Erika Muster','Beitrag','f1')")
             store.db.commit()
             self.roles = {r[1]: r[0] for r in store.db.execute('SELECT id,name FROM roles')}

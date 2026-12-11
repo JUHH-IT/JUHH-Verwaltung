@@ -45,7 +45,7 @@ class Base(unittest.TestCase):
 
     def member(self, number='M1', name='Erika Musterfrau', email='erika@example.org', dues='', joined='2024-01-01', kv='5100'):
         return self.s.member(dict(number=number, name=name, address='Musterweg 1\n20000 Hamburg', email=email,
-                                  birth='2000-02-01', joined=joined, kv=kv, dues=dues), 'Test')
+                                  payment_method='R', birth='2000-02-01', joined=joined, kv=kv, dues=dues), 'Test')
 
     def series(self, member_ids=(), recipients=(), lines=None, due=''):
         return dict(kv='LV', due=due, member_ids=list(member_ids), recipients=list(recipients),
@@ -116,6 +116,38 @@ class MemberAndDuesTests(Base):
         iid = self.s.issue_dues(2026, [mid], 'Test')[0]
         inv = [i for i in self.s.invoices() if i['id'] == iid][0]
         self.assertEqual(inv['due'], (date.today() + timedelta(days=14)).isoformat())
+
+
+class WerBekommtRechnungTests(Base):
+    """Ab 0.70 (Entscheidungen Lennert Gust 10.12.2026): Beitragsrechnung nur an Rechnungszahler, die am 1. Januar unter 35 sind."""
+    def person(self, number, birth='2000-02-01', zahlart='R'):
+        return self.s.member(dict(number=number, name=f'Person {number}', address='Musterweg 1\n20000 Hamburg', email='p@example.org',
+                                  payment_method=zahlart, birth=birth, joined='2020-01-01', kv='5100'), 'Test')
+
+    def test_nur_rechnungszahler_unter_35(self):
+        ids = {'rechnung': self.person('R1'), 'sepa': self.person('S1', zahlart='l'), 'ohne': self.person('O1', zahlart=''),
+               'fremd': self.person('F1', zahlart='X'), 'wird35': self.person('W1', birth='1991-01-02'), 'ist35': self.person('A1', birth='1991-01-01'),
+               'amt': self.person('A2', birth='1985-05-05')}   # Amtsträger über 35: keine Rechnung (Entscheidung 10.12.2026)
+        vorschau = {r['number']: r for r in self.s.dues_preview(2026)}
+        self.assertEqual((vorschau['R1']['zahlweg'], vorschau['R1']['error'], vorschau['R1']['amount']), ('rechnung', None, 3000))
+        self.assertEqual((vorschau['S1']['zahlweg'], vorschau['S1']['error']), ('sepa', None))           # SEPA zieht die Mitgliederverwaltung ein
+        self.assertEqual(vorschau['O1']['error'], 'Zahlungsart fehlt – im Mitglied eintragen')
+        self.assertEqual(vorschau['F1']['error'], 'Zahlungsart „X“ unbekannt – in den Stammdaten zuordnen')
+        self.assertEqual(vorschau['W1']['amount'], 3000)                                                   # wird im Beitragsjahr 35: noch eine Rechnung
+        self.assertEqual((vorschau['A1']['amount'], vorschau['A1']['basis'], vorschau['A1']['error']), (None, 'am 1. Januar 35 oder älter', None))
+        erstellt = self.s.issue_dues(2026, list(ids.values()), 'Test')                                     # auch direkt übergeben: nur die zwei
+        nummern = sorted(r[0] for r in self.s.db.execute("SELECT m.number FROM invoices i JOIN members m ON m.id=i.member_id WHERE i.kind='dues'"))
+        self.assertEqual((len(erstellt), nummern), (2, ['R1', 'W1']))
+        self.assertEqual(self.s.dues_amount(self.s.db.execute('SELECT * FROM members WHERE id=?', (ids['ist35'],)).fetchone(), 2026), None)
+
+    def test_zuordnung_in_den_stammdaten(self):
+        self.s.save_settings({'zahlart_rechnung': 'r, ü ; R', 'zahlart_sepa': 'L,B'}, 'Test')
+        cfg = self.s.config()
+        self.assertEqual((cfg['zahlart_rechnung'], cfg['zahlart_sepa']), ('R, Ü', 'L, B'))
+        self.assertEqual([stammdaten.zahlweg(cfg, w) for w in ('r', ' Ü ', 'b', '', None, 'X')], ['rechnung', 'rechnung', 'sepa', None, None, None])
+        for falsch in ({'zahlart_rechnung': ''}, {'zahlart_sepa': 'R'}):
+            with self.assertRaises(ValueError):
+                self.s.save_settings(falsch, 'Test')
 
 
 class SeriesTests(Base):

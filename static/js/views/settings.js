@@ -195,6 +195,12 @@ function beitraege(s) {
     <p class="small muted">Beträge in Euro pro Jahr. Ein individueller Jahresbeitrag am Mitglied (Mitglieder → Bearbeiten) hat Vorrang vor der Staffel.</p>
     <label class="check"><input type="checkbox" name="dues_prorate" ${s.dues_prorate === 'yes' ? 'checked' : ''}> Im Eintrittsjahr anteilig nach Quartal (75 / 50 / 25 / 0 %)</label>
     <div class="formgrid">${field('Zahlungsziel Beitragsrechnungen (Tage)', 'dues_terms', s.dues_terms, 'inputmode="numeric"', 'Fällig frühestens zum 1. Januar des Beitragsjahres.')}</div>
+    <h3>Wer eine Beitragsrechnung bekommt</h3>
+    <p class="small muted">Nur Rechnungszahler, die am 1. Januar des Beitragsjahres unter 35 sind. Maßgeblich ist die Zahlungsart der Mitgliederverwaltung
+      (Spalte „Zahler_Zahlungsart“, am Mitglied unter Bearbeiten). Mehrere Werte mit Komma trennen.</p>
+    <div class="formgrid">${field('Zahlungsart Rechnung', 'zahlart_rechnung', s.zahlart_rechnung, 'autocomplete="off"', 'Diese Mitglieder bekommen eine Beitragsrechnung.')}
+      ${field('Zahlungsart SEPA-Lastschrift', 'zahlart_sepa', s.zahlart_sepa, 'autocomplete="off"', 'Keine Rechnung – die Mitgliederverwaltung zieht ein.')}</div>
+    <p class="small muted">Fehlt die Zahlungsart oder passt sie zu keinem Wert, gibt es keine Rechnung; der Beitragslauf zeigt „klären“.</p>
     ${save}</form>`;
 }
 

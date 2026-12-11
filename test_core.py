@@ -9,7 +9,7 @@ class FinanceTests(unittest.TestCase):
         self.s.save_settings({'issuer':'JU Test','issuer_address':'Teststraße 1\n20000 Hamburg','iban':'DE89 3704 0044 0532 0130 00','age_basis':'jan1','invoice_ready':'yes','tax_note':'Nur fiktive Testrechnung'},'Test')
     def tearDown(self): self.s.db.close();self.tmp.cleanup()
     def member(self,birth='2000-02-01',joined='2024-01-01',number='M1'):
-        return self.s.member(dict(number=number,name='Testmitglied',address='Teststraße 1',email='',birth=birth,joined=joined,kv='5100'),'Test')
+        return self.s.member(dict(number=number,name='Testmitglied',address='Teststraße 1',email='',payment_method='R', birth=birth,joined=joined,kv='5100'),'Test')
     def dues(self): return self.s.issue_dues(2026,[self.member()],'Test')[0]
     def bank(self,amount,day='2026-06-01',ref='x'):
         raw=f'Datum;Betrag;Name;Verwendungszweck;Bankreferenz\n{day};{amount};Test;Beitrag;{ref}\n'.encode()

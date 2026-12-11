@@ -4,13 +4,18 @@ Liste der Mitgliederverwaltung (Mitgliedsnummer, Vorname, Nachname, Austrittsdat
 Vorschau zum An- und Abwählen, erst dann eintragen. Ändert das Austrittsdatum (`mitglieder.austritt_schreiben`), den Kontostand der
 Mitgliederverwaltung (Spalte „Kontostand“, falls vorhanden) und setzt auf Wunsch einen Austrittsgrund, wo noch keiner steht
 (Entscheidungen Lennert Gust 02.12.2026). Alle anderen Spalten (Anrede, Titel, Inaktiv_Ab …) bleiben unbeachtet; eine Zeile ohne
-Austrittsdatum ist kein Austritt. Vorausgewählt ist nur, was sicher ist: Nummer und Name stimmen, im Programm steht noch kein Austritt."""
+Austrittsdatum ist kein Austritt. Vorausgewählt ist nur, was sicher ist: Nummer und Name stimmen, im Programm steht noch kein Austritt.
+Ab 0.68 (Wunsch Lennert Gust 10.12.2026) legt der Abgleich Ausgetretene an, die das Programm gar nicht kennt (`anlegen`): mit allen
+Angaben der Datei, umgewandelt und geprüft vom Mitgliederimport (`mitglieder.preview`/`values`, keine zweite Fassung) – nur wenn weder
+Nummer noch Name irgendein Mitglied treffen und die Datei die Pflichtangaben eines Mitglieds enthält (`PFLICHT`)."""
 import mitglieder
 from formate import german_date, money
 
 GRUND = 'Abgleich der Austritte'            # Herkunft im Protokoll; kenntnis.GRUND macht daraus einen Sammelpunkt
-WAEHLBAR = ('eintragen', 'aendern', 'pruefen')
+WAEHLBAR = ('eintragen', 'aendern', 'pruefen', 'anlegen')   # anlegen ab 0.68: nicht im Programm, Datei vollständig
 STATES = WAEHLBAR + ('gleich', 'fehlt', 'ohne', 'fehler')   # ohne = kein Austrittsdatum in der Zeile: kein Austritt
+PFLICHT = (('Straße', ('street',)), ('PLZ', ('zip', 'zip_city')), ('Ort', ('city', 'zip_city')), ('Geburtsdatum', ('birth', 'birth_day')),
+           ('Eintrittsdatum', ('joined',)), ('Kreisverband', ('kv', 'kv_number')))   # Spalten, ohne die mitglieder.values kein Mitglied annimmt
 
 
 def _kopf(cells):
@@ -67,6 +72,8 @@ def vorschau(store, raw, filename, password=None):
             if len(same) == 1:
                 m = same[0]
                 hints.append(f"Mitgliedsnummer im Programm: {m['number']} (führende Nullen).")
+            elif same:
+                hints.append(f'Mitgliedsnummer passt ohne führende Nullen zu {len(same)} Mitgliedern – bitte im Mitglied selbst eintragen.')
         if m:
             if not last:
                 hints.append('Kein Name in der Datei – nur über die Mitgliedsnummer gefunden.')
@@ -108,8 +115,37 @@ def vorschau(store, raw, filename, password=None):
             hints.insert(0, str(e))
         item['hinweis'] = ' '.join(hints)
         out.append(item)
+    fehlende = [name for name, felder in PFLICHT if not any(f in mapping for f in felder)]
+    neu = [r for r in out if r['state'] == 'fehlt' and r['left'] and not r['hinweis']]   # ohne Hinweis: nichts trifft Nummer oder Name
+    if neu and not fehlende:
+        _anlegen(store, raw, filename, password, neu)
     return {'filename': filename, 'rows': out, 'counts': {s: sum(1 for r in out if r['state'] == s) for s in STATES},
-            'kontostand': 'external_balance' in mapping}
+            'kontostand': 'external_balance' in mapping, 'anlegen_fehlt': fehlende}
+
+
+def _anlegen(store, raw, filename, password, neu):
+    """Zeilen ohne jeden Treffer: dieselbe Zeile so lesen, wie der Mitgliederimport sie anlegen würde (`mitglieder.preview`) – passt sie,
+    wird sie zu `anlegen` mit den geprüften Werten (`neu`, bleibt auf dem Server); sonst bleibt sie `fehlt` mit dem Grund."""
+    import gliederung
+    try:
+        zeilen = {r['row_no']: r for r in mitglieder.preview(store, raw, filename, password)['rows']}
+    except ValueError as e:
+        for item in neu:
+            item['hinweis'] = f'Anlegen nicht möglich: {e}'
+        return
+    for item in neu:
+        z = zeilen.get(item['row_no'])
+        if not z or z['action'] != 'new':
+            item['hinweis'] = 'Anlegen nicht möglich: ' + ((z or {}).get('error') or 'Zeile passt nicht zum Import der Mitgliederliste.')
+            continue
+        v, hints = dict(z['values']), [z['warning']] if z['warning'] else []
+        if z['new_ov']:                                            # unbekannten Ortsverband legt der Abgleich nicht an
+            v['ov_id'] = None
+            hints.append(f"Ortsverband „{gliederung.label(z['new_ov'])}“ nicht im Programm – ohne Ortsverband angelegt.")
+        if v['left_on'] != item['left']:
+            item['hinweis'] = 'Anlegen nicht möglich: Austrittsdatum laut Import abweichend.'
+            continue
+        item.update(state='anlegen', neu=v, kv=v['kv'], hinweis=' '.join(hints))
 
 
 def uebernehmen(store, prev, selected, actor, grund=None):
@@ -128,10 +164,21 @@ def uebernehmen(store, prev, selected, actor, grund=None):
         raise ValueError('Keine Zeilen ausgewählt.')
     if len(rows) != len(chosen) or any(r['state'] not in WAEHLBAR for r in rows):
         raise ValueError('Nur gefundene Mitglieder mit gültigem Austrittsdatum können übernommen werden.')
-    neu = geaendert = konto = 0
+    neu = geaendert = konto = angelegt = 0
     with store.db:
         store.db.execute('BEGIN IMMEDIATE')
         for r in rows:
+            if r['state'] == 'anlegen':                            # ab 0.68: Ausgetretene, die das Programm nicht kennt
+                v = dict(r['neu'], left_reason=r['neu'].get('left_reason') or grund)
+                if store.db.execute('SELECT 1 FROM members WHERE number=?', (v['number'],)).fetchone():
+                    raise ValueError(f"Mitgliedsnummer {v['number']} wurde inzwischen angelegt – Datei bitte erneut einlesen.")
+                if v.get('ov_id') and not store.db.execute('SELECT 1 FROM ortsverbaende WHERE id=? AND kv=?', (v['ov_id'], v['kv'])).fetchone():
+                    raise ValueError('Ein Ortsverband wurde inzwischen geändert oder gelöscht – Datei bitte erneut einlesen.')
+                mid = mitglieder.insert(store.db, v)
+                mitglieder.record_dues(store.db, mid, None, v['dues'])
+                store.audit(actor, 'Mitglied angelegt', {'id': mid, 'number': v['number'], 'grund': GRUND})
+                angelegt += 1
+                continue
             m = store.db.execute('SELECT id,number,joined,left_on,left_reason FROM members WHERE id=? AND number=?',
                                  (r['member_id'], r['member']['number'])).fetchone()
             if not m or m['left_on'] != r['vorher']:
@@ -142,6 +189,6 @@ def uebernehmen(store, prev, selected, actor, grund=None):
                 konto += store.db.execute('UPDATE members SET external_balance=? WHERE id=? AND external_balance IS NOT ?',
                                           (r['kontostand'], m['id'], r['kontostand'])).rowcount
         store.audit(actor, 'Austritte abgeglichen', {'datei': prev['filename'], 'eingetragen': neu, 'geaendert': geaendert,
-                                                     'kontostand': konto, 'grund': bool(grund)})
+                                                     'kontostand': konto, 'angelegt': angelegt, 'grund': bool(grund)})
     mitglieder.notizen_bereinigen(store)   # Austritt heute oder früher: die Notiz entfällt
-    return {'eingetragen': neu, 'geaendert': geaendert, 'kontostand': konto}
+    return {'eingetragen': neu, 'geaendert': geaendert, 'kontostand': konto, 'angelegt': angelegt}

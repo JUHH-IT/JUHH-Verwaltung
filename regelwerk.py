@@ -76,9 +76,15 @@ REGELN = (
     ('sepa', 'mitglieder', 'Satzung § 49 Abs. 5', 'SEPA-Mandat', 'Ein gültiges Mandat gilt als gezahlt.',
      'teilweise', lambda cfg, t: (f"Vorabankündigung {cfg['sepa_prenotice']} Tage; Mandat verfällt nach 36 Monaten ohne Einzug. "
                                   'Für die Wahlberechtigung zählt nur der Zahlungseingang (Entscheidung 19.11.2026).'), True),
+    ('beitragsrechnung', 'mitglieder', 'Entscheidung 10.12.2026', 'Wer eine Beitragsrechnung bekommt',
+     'Nur Rechnungszahler, die am 1. Januar des Beitragsjahres unter 35 sind. Bei SEPA-Lastschrift zieht die Mitgliederverwaltung ein. '
+     'Ab 35 gibt es keinen Beitrag mehr, auch nicht für Amtsträger.',
+     'umgesetzt', lambda cfg, t: (f"Rechnung: Zahlungsart {cfg['zahlart_rechnung']} · SEPA-Lastschrift: {cfg['zahlart_sepa']} · "
+                                  'ohne passende Zahlungsart keine Rechnung (klären) · ab Beitragsjahr 2026'), True),
     ('altersgrenze', 'mitglieder', 'Satzung § 2 Abs. 1 Nr. 4', 'Altersgrenze',
      'Die Mitgliedschaft endet mit Vollendung des 35. Lebensjahres; Ausnahme für Amtsträger nach Abs. 2.',
      'umgesetzt', 'Liste „Werden 35“ und Auswertung rechnen Ämter ein: Wer am 35. Geburtstag ein Amt hat, bleibt bis zum Amtsende. '
+     'Ab 35 am 1. Januar gibt es keinen Beitrag, auch mit Amt. '
      'Ist eine Amtszeit abgelaufen, fragt der Start „Wiedergewählt“ oder „Amt beendet“; den Austritt trägt das Programm nur per Klick ein '
      '(Entscheidung 10.12.2026).', False),
     ('notiz-austritt', 'mitglieder', 'DSGVO Art. 5 Abs. 1 lit. e, Art. 17', 'Notizen nach dem Austritt',

@@ -297,6 +297,7 @@ try {
     && await page.inputValue('#member-form select[name=ov_id]') === '', 'Kreisverband gewechselt: Ortsverbände neu, alte Auswahl entfällt');
   await page.selectOption('#member-form select[name=ov_id]', { label: '12 Testdorf' });
   await page.fill('#member-form input[name=phone_work]', '040 000');
+  await page.fill('#member-form input[name=payment_method]', 'R');   // 0.70: Beitragsrechnung nur für Rechnungszahler
   await page.check('#member-form input[name=no_mail]');
   await page.click('#member-form button[type=submit]');
   check((await toast()).includes('angelegt'), 'Mitglied anlegen');
@@ -358,6 +359,8 @@ try {
   await page.selectOption('#dues-year', '2026');
   await page.waitForSelector('#modal [data-mail]');
   check((await page.locator('#modal tbody').textContent()).includes('individueller Jahresbeitrag'), 'Beitragslauf zeigt Berechnungsgrundlage');
+  check((await page.locator('#modal').textContent()).includes('Beitragsrechnungen bekommen nur Rechnungszahler (Zahlungsart R)'),
+    'Beitragslauf nennt die Regel: nur Rechnungszahler unter 35');
   await page.click('#modal [data-mail]');
   check(await page.frameLocator('#preview iframe.mail-frame').locator('text=erika@example.org').first().waitFor({ timeout: 8000 }).then(() => true, () => false), 'E-Mail-Vorschau vor dem Festschreiben');
   await page.locator('#preview [data-close]').first().click();
@@ -471,6 +474,7 @@ try {
   await page.fill('input[name=zip]', '20000');
   await page.fill('input[name=city]', 'Hamburg');
   await page.selectOption('#member-form select[name=kv]', '5300');
+  await page.fill('#member-form input[name=payment_method]', 'R');   // Rechnungszahler mit Mandat im Programm: Rechnung mit Einzug
   await page.click('#member-form button[type=submit]');
   check((await toast()).includes('angelegt'), 'Zweites Mitglied anlegen');
   await page.click('[data-member]:has-text("Lena")');
@@ -486,10 +490,20 @@ try {
   await page.click('[data-dues]');
   await page.selectOption('#dues-year', '2027');
   await page.waitForSelector('#modal tr:has-text("Lena")');
-  await page.locator('#modal tr:has-text("Erika") .dues-check').uncheck();
+  // 0.70: alle abwählen, dann über die Suche genau eine Person anwählen
+  await page.locator('#modal [data-dues-alle]').uncheck();
+  const keiner = (await page.locator('#modal [data-dues-summe]').textContent()).trim();
+  await page.fill('#dues-suche', 'lena');
+  const sichtbar = await page.locator('#modal [data-dues-zeile]:visible').count();
+  await page.locator('#modal [data-dues-alle]').check();
+  await page.fill('#dues-suche', '');
+  check(keiner.startsWith('0 ausgewählt') && sichtbar === 1 && (await page.locator('#modal [data-dues-summe]').textContent()).startsWith('1 ausgewählt')
+    && await page.locator('#modal tr:has-text("Lena") .dues-check').isChecked() && !(await page.locator('#modal tr:has-text("Erika") .dues-check').isChecked())
+    && await page.locator('#modal [data-dues-zeile]:visible').count() > 1, 'Beitragslauf: alle abwählen, eine Person über die Suche anwählen');
   check((await page.locator('#modal tr:has-text("Lena")').textContent()).includes('per Lastschrift'), 'Beitragslauf zeigt Lastschrift');
   await page.click('#issue-dues');
   await page.waitForFunction(() => (document.querySelector('#modal h2')?.textContent || '').includes('erstellt'), null, { timeout: 8000 });
+  check(await page.locator('#toast.error').count() === 0, 'Beitragslauf: nach dem Festschreiben keine Fehlermeldung');
   await page.click('#modal [data-close-result]');
   await page.click('[data-sepa]');
   await page.waitForSelector('#modal [data-create]');
@@ -1348,6 +1362,31 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
     return { left, weg };
   }, auIds);
   check(auDanach.left[0] === '2025-12-31' && auDanach.left[1] === null && auDanach.weg.every((x) => x === 200), 'Austritte abgleichen: nur das gewählte Mitglied ist ausgetreten');
+  await page.reload();
+  await page.waitForSelector('.sidebar');
+  // 0.68: wer gar nicht im Programm steht, wird mit allen Angaben der Datei als ausgetretenes Mitglied angelegt
+  writeFileSync(join(base, 'austritte-voll.csv'), 'Mitgliedsnummer;Anrede;Vorname;Nachname;Straße;PLZ;Ort;Geburtsdatum;Eintrittsdatum;Kreisverband;Austrittsdatum;E-Mail\n'
+    + 'AU-NEU;Frau;Ella;Ehemalig;Altweg 3;20095;Hamburg;05.06.1998;01.03.2019;5100;31.12.2025;ella@example.org\n');
+  await page.click('[data-page=members]');
+  await page.waitForSelector('main [data-austritte]');
+  await page.click('main [data-austritte]');
+  await page.setInputFiles('#austritte-file', join(base, 'austritte-voll.csv'));
+  await page.waitForSelector('#austritte-confirm');
+  const neuZeile = page.locator('#modal tr[data-state=anlegen]');
+  check(await neuZeile.count() === 1 && await neuZeile.locator('.austritte-check').isChecked() && (await neuZeile.textContent()).includes('wird angelegt')
+    && (await page.locator('#modal [data-austritte-zahlen]').textContent()).includes('1 neu anzulegen'), 'Austritte abgleichen: Unbekannte werden zum Anlegen angeboten');
+  await shot('54b-austritte-neu-anlegen');
+  await clearToast();
+  await page.click('#austritte-confirm');
+  check((await toast()).includes('1 Ausgetretener neu angelegt'), 'Austritte abgleichen: Ausgetretene neu angelegt');
+  const neuDanach = await page.evaluate(async () => {
+    const { csrf } = await (await fetch('/api/status')).json();
+    const m = (await (await fetch(`/api/data?year=${new Date().getFullYear()}`)).json()).members.find((x) => x.number === 'AU-NEU');
+    const weg = m && (await fetch('/api/member-delete', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: JSON.stringify({ id: m.id, arrears_ok: true }) })).status;
+    return m && { left: m.left_on, kv: m.kv, name: m.name, weg };
+  });
+  check(neuDanach && neuDanach.left === '2025-12-31' && neuDanach.kv === '5100' && neuDanach.name === 'Ella Ehemalig' && neuDanach.weg === 200,
+    'Austritte abgleichen: angelegtes Mitglied mit Austritt und Kreisverband (danach wieder gelöscht)');
   await page.reload();
   await page.waitForSelector('.sidebar');
 

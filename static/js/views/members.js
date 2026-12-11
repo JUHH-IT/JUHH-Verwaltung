@@ -238,7 +238,7 @@ export function memberDialog(m = null, { preset = null, onSaved = null } = {}) {
         <label class="check"><input type="radio" name="dues_mode" value="fixed" ${fixed ? 'checked' : ''}> fester Betrag in Euro
           <input name="dues" inputmode="decimal" autocomplete="off" aria-label="Fester Jahresbeitrag in Euro" value="${toInput(v.dues)}" class="${fixed ? '' : 'is-off'}"></label>
         <span class="small muted">Ein fester Betrag hat Vorrang vor der Staffel. Eine Änderung gilt ab dem laufenden Jahr – frühere Jahre behalten ihren Beitrag.</span></fieldset>
-      ${text('payment_method', 'Zahlungsart (Mitgliederverwaltung)', v, { hint: 'z. B. R, L' })}
+      ${text('payment_method', 'Zahlungsart (Mitgliederverwaltung)', v, { hint: `${store.data.settings.zahlart_rechnung} = Rechnung, ${store.data.settings.zahlart_sepa} = SEPA-Lastschrift (Einstellungen → Beiträge)` })}
       <label class="field">Kontostand laut Mitgliederverwaltung<input name="external_balance" inputmode="decimal" value="${toInput(v.external_balance)}"
         placeholder="nur zur Information"></label>
       <label class="check"><input type="checkbox" name="dues_free" value="1" ${v.dues_free ? 'checked' : ''}> beitragsfrei</label>
@@ -268,7 +268,7 @@ export function memberDialog(m = null, { preset = null, onSaved = null } = {}) {
       const { dues_mode: mode, ...fields } = Object.fromEntries(new FormData(form));
       const data = { ...fields, ...flags, dues: mode === 'fixed' ? form.dues.value : '' };   // automatisch = kein fester Betrag
       if (mode === 'fixed' && !data.dues.trim()) throw new Error('Bitte den festen Jahresbeitrag eintragen oder „automatisch nach Alter“ wählen.');
-      const saved = m ? await api('/api/member-update', { ...data, id: m.id }) : await api('/api/member', data);
+      const saved = m ? await api('/api/member-update', { ...data, id: m.id, stand: m.stand }) : await api('/api/member', data);
       el.close();
       if (onSaved) { await refresh(); return onSaved(saved.id); }   // z. B. Klärfall: Mitglied ist angelegt, jetzt gleich zuordnen
       await refresh();
