@@ -10,6 +10,7 @@ import { sepaDialog } from './sepa.js';
 import { fold } from '../member-picker.js';
 
 let filter = 'all';
+let suche = '';   // Suche in der Rechnungsliste (ab 0.78): Nummer, Empfänger, Anschrift, E-Mail, Mitgliedsnummer, Beitragsjahr, Betrag
 const selected = new Set();
 
 export function invoiceBadge(i) {
@@ -143,12 +144,20 @@ async function duesDialog(years = [store.year], { suche = '', gewaehlt = null } 
   zaehlen();
 }
 
+/** Suchtext einer Rechnung (gefaltet wie die Mitgliedersuche: Groß/klein, Umlaute egal). */
+function suchtext(i, nummer) {
+  return fold([i.number, i.recipient, i.address, i.mail_to, nummer.get(i.member_id), i.kind === 'dues' ? `Beitrag ${i.jahre || i.year}` : 'Rechnung',
+    eur(i.total), (i.total / 100).toFixed(2).replace('.', ','), date(i.due), date(i.issued)].filter(Boolean).join(' '));
+}
+
 export function invoices(main) {
-  const all = store.data.invoices;
+  const nummer = new Map((store.data.members || []).map((m) => [m.id, m.number]));
+  const teile = fold(suche).split(/\s+/).filter(Boolean);
+  const all = store.data.invoices.filter((i) => !teile.length || teile.every((t) => suchtext(i, nummer).includes(t)));
   const test = FILTERS.find((f) => f[0] === filter)[2];
   const shown = all.filter(test);
-  for (const id of [...selected]) if (!all.some((i) => i.id === id)) selected.delete(id);
-  const picked = all.filter((i) => selected.has(i.id));
+  for (const id of [...selected]) if (!store.data.invoices.some((i) => i.id === id)) selected.delete(id);
+  const picked = store.data.invoices.filter((i) => selected.has(i.id));
   mount(main, html`<div class="page">
     ${pageHead('Alle Jahre · offene Rechnungen bleiben sichtbar', 'Rechnungen', html`<button type="button" class="btn" data-dues>Beitragslauf</button>
       <button type="button" class="btn" data-send>${icon('mail', 16)} E-Mail-Versand</button>
@@ -156,6 +165,9 @@ export function invoices(main) {
       <button type="button" class="btn primary" data-normal>${icon('plus', 16)} Rechnung erstellen</button>`)}
     <div class="tabs" role="tablist" aria-label="Rechnungen filtern">${FILTERS.map(([id, label, f]) => html`
       <button type="button" role="tab" data-filter="${id}" aria-selected="${filter === id}">${label}<span class="n">${all.filter(f).length}</span></button>`)}</div>
+    <div class="toolbar"><label class="search grow">${icon('search', 16)}<span class="sr-only">Rechnungen durchsuchen</span><input id="rechnung-suche" type="search" autocomplete="off"
+      placeholder="Nummer, Name, E-Mail, Mitgliedsnummer, Beitragsjahr oder Betrag" value="${suche}"></label>
+      ${teile.length ? html`<span class="small muted">${all.length} von ${store.data.invoices.length} Rechnungen</span>` : ''}</div>
     ${picked.length ? html`<div class="bulkbar"><strong>${picked.length} ausgewählt</strong>
       <button type="button" class="link" data-clear>Auswahl aufheben</button>${printLink(picked.map((i) => i.id), 'Drucken')}
       <button type="button" class="btn primary" data-send-picked>${icon('mail', 16)} Per E-Mail senden …</button></div>` : ''}
@@ -167,7 +179,7 @@ export function invoices(main) {
         <td style="white-space:nowrap"><a class="btn small" href="/api/invoice.pdf?id=${i.id}" target="_blank" rel="noopener">PDF</a>
           <button type="button" class="btn small ghost" data-look="${i.id}" aria-label="E-Mail-Vorschau ${i.number}">${icon('eye', 14)}</button>
           ${i.status === 'issued' && i.paid === 0 ? html` <button type="button" class="btn small ghost danger" data-cancel="${i.id}">Stornieren</button>` : ''}</td></tr>`))
-      : empty('Keine Rechnungen', 'Beitragslauf starten oder eine Rechnung erstellen.')}</section>
+      : teile.length ? empty('Keine Treffer', 'Suchbegriff ändern oder Filter „Alle“ wählen.') : empty('Keine Rechnungen', 'Beitragslauf starten oder eine Rechnung erstellen.')}</section>
     <p class="small muted">Rechnungsnummern werden automatisch fortlaufend vergeben (B = Beitrag, R = Rechnung). Jede versendete E-Mail wird protokolliert; versendete Rechnungen werden nicht versehentlich doppelt verschickt.</p>
   </div>`);
   const again = () => invoices(main);
@@ -180,11 +192,16 @@ export function invoices(main) {
   const clear = main.querySelector('[data-clear]');
   if (clear) clear.onclick = () => { selected.clear(); again(); };
   main.querySelectorAll('[data-filter]').forEach((b) => (b.onclick = () => { filter = b.dataset.filter; again(); }));
+  const feld = main.querySelector('#rechnung-suche');
+  feld.oninput = () => {   // Liste neu aufbauen, Feld behält Fokus und Cursor
+    suche = feld.value; const pos = feld.selectionStart; again();
+    const neu = main.querySelector('#rechnung-suche'); neu.focus(); neu.setSelectionRange(pos, pos);
+  };
   main.querySelectorAll('[data-pick]').forEach((c) => (c.onchange = () => { c.checked ? selected.add(Number(c.dataset.pick)) : selected.delete(Number(c.dataset.pick)); again(); }));
   const allBox = main.querySelector('[data-all]');
   if (allBox) allBox.onchange = () => { shown.forEach((i) => (allBox.checked ? selected.add(i.id) : selected.delete(i.id))); again(); };
   main.querySelectorAll('[data-look]').forEach((b) => (b.onclick = () => mailPreview('id=' + b.dataset.look, 'Vorschau ' + all.find((i) => i.id === Number(b.dataset.look)).number)));
   main.querySelectorAll('[data-cancel]').forEach((b) => (b.onclick = () => confirmAction('Rechnung stornieren',
-    'Der Beleg bleibt erhalten, eine Gegenbuchung hebt die Forderung auf. Ein erneuter Beitragslauf für denselben Zeitraum bleibt zum Schutz vor Doppelrechnungen gesperrt.',
+    'Der Beleg bleibt erhalten, eine Gegenbuchung hebt die Forderung auf. Eine stornierte Beitragsrechnung lässt sich im Beitragslauf neu abrechnen (neue Nummer).',
     () => api('/api/cancel-invoice', { id: Number(b.dataset.cancel) }), { label: 'Stornieren', done: 'Rechnung storniert.' })));
 }
