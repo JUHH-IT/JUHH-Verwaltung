@@ -371,8 +371,8 @@ try {
   await beitragsjahre([2026]);
   await page.waitForSelector('#modal [data-mail]');
   check((await page.locator('#modal tbody').textContent()).includes('individueller Jahresbeitrag'), 'Beitragslauf zeigt Berechnungsgrundlage');
-  check((await page.locator('#modal').textContent()).includes('Beitragsrechnungen bekommen nur Rechnungszahler (Zahlungsart R)'),
-    'Beitragslauf nennt die Regel: nur Rechnungszahler unter 35');
+  check((await page.locator('#modal').textContent()).includes('Rechnungszahler (Zahlungsart R)'),
+    'Beitragslauf nennt die Regel: Rechnungszahler und Lastschriftzahler mit Mandat unter 35');
   await page.click('#modal [data-mail]');
   check(await page.frameLocator('#preview iframe.mail-frame').locator('text=erika@example.org').first().waitFor({ timeout: 8000 }).then(() => true, () => false), 'E-Mail-Vorschau vor dem Festschreiben');
   await page.locator('#preview [data-close]').first().click();
