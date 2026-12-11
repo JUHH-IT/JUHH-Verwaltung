@@ -42,7 +42,7 @@ import geheimnis
 import zugang
 import keycloak
 
-VERSION='0.68'
+VERSION='0.69'
 APP_NAME='JU Hamburg Finanzen'
 ROOT=Path(__file__).resolve().parent
 # Datenordner: --data, Umgebungsvariable JU_FINANZEN_DATEN oder (Altbestand) Daten neben dem Programm.
@@ -204,6 +204,35 @@ def user_fingerprint(name):
         return None
     return zugang.fingerprint(row[0],row[1]) if row else None   # deaktiviert oder abgelaufen: keine gültige Sitzung mehr
 
+_STAND={'schloss':threading.Lock(),'con':None,'datei':None,'start':secrets.token_hex(4)}
+def datenstand():
+    """Stand der Datenbank (ab 0.69): ändert sich mit jeder Änderung durch irgendeine Verbindung – auch verwaltung.py oder ein anderer
+    Thread. Eine eigene, nie schreibende Verbindung liest PRAGMA data_version (zählt nur fremde Änderungen, also alle); neu verbunden wird,
+    wenn die Datei eine andere ist. Der Startwert je Prozess macht Stände über einen Neustart hinweg verschieden."""
+    st=os.stat(DB);datei=(str(DB),st.st_dev,st.st_ino)
+    with _STAND['schloss']:
+        if _STAND['datei']!=datei:
+            if _STAND['con']: _STAND['con'].close()
+            _STAND['con']=sqlite3.connect(f'file:{DB}?mode=ro',uri=True,timeout=Store.WARTEN_MS/1000,check_same_thread=False)
+            _STAND['datei']=datei;_STAND['start']=secrets.token_hex(4)
+        return f"{_STAND['start']}.{_STAND['con'].execute('PRAGMA data_version').fetchall()[0][0]}"
+
+class Zwischenspeicher:
+    """Fertige (gzip-)Antworten der Gesamtdaten je Schlüssel – der Schlüssel enthält den Datenstand, jede Änderung macht alte Einträge
+    damit unerreichbar. Wenige Einträge (Jahre × Rollen), die ältesten fallen heraus."""
+    def __init__(self,groesse=8): self.groesse,self.eintraege,self.schloss=groesse,{},threading.Lock()
+    def get(self,key):
+        with self.schloss:
+            wert=self.eintraege.pop(key,None)
+            if wert is not None: self.eintraege[key]=wert   # zuletzt benutzt ans Ende
+            return wert
+    def put(self,key,wert):
+        with self.schloss:
+            self.eintraege.pop(key,None);self.eintraege[key]=wert
+            while len(self.eintraege)>self.groesse: self.eintraege.pop(next(iter(self.eintraege)))
+GESAMTDATEN=Zwischenspeicher()
+GESAMT_HOECHSTENS=600   # shortcut: Abschnitte, die außer Datenbank und Tag noch etwas lesen (Dateien, Uhrzeit), sind höchstens 10 Minuten alt
+
 def anmeldung_festhalten(db,art,person,geraet,detail=None):
     """Sicherheitsereignis einer erfolgreichen Anmeldung. Ist die Datenbank belegt, gilt die Anmeldung trotzdem – das Serverprotokoll
     nennt sie ohnehin; sonst scheiterte jede Anmeldung, solange eine andere Verbindung lange schreibt."""
@@ -275,6 +304,8 @@ class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     MAX_CONNECTIONS = 48   # gleichzeitige Verbindungen; weitere werden sofort geschlossen (Schutz vor Überlastung)
     JE_ADRESSE = 8         # davon je Gegenstelle – außer lokal: hinter Tailscale Serve kommen alle von 127.0.0.1 (dort hilft die Frist in Handler)
+    request_queue_size = 64   # noch nicht angenommene Verbindungen (Python: 5). Gemessen 0.69: bei 16 gleichzeitigen Abrufen verwarf das System
+                              # sonst bis zu jede sechste, der Browser wartete 1 s auf den nächsten Versuch; die Grenze oben bleibt MAX_CONNECTIONS
     def __init__(self,*args,**kwargs):
         self.slots=threading.BoundedSemaphore(self.MAX_CONNECTIONS)
         self.je_adresse={};self.zaehler=threading.Lock()
@@ -543,7 +574,7 @@ class Handler(BaseHTTPRequestHandler):
         sid=self.session_id();s=SESSIONS.get(sid) if sid else None;now=time.time()
         if s and (s['expires']<=now or now-s['seen']>IDLE_MINUTES*60 or s.get('fp') is None or s.get('fp')!=user_fingerprint(s['actor'])):
             SESSIONS.pop(sid,None);s=None   # abgelaufen, untätig oder Passwort inzwischen neu gesetzt
-        if s: s['seen']=now
+        if s and self.path.partition('?')[0]!='/api/stand': s['seen']=now   # die Änderungsabfrage im Hintergrund hält keine Sitzung wach
         self._session=s
         return s
     def new_session(self,actor,fp):
@@ -619,6 +650,19 @@ class Handler(BaseHTTPRequestHandler):
         if sp['art']=='wartung': info['text']=sp.get('text','')
         if rollen.can(r,'sicherheit'): info.update(grund=sp.get('grund',''),von=sp.get('von',''))
         return info
+    def gesamtdaten(self,store,year,rights):
+        """/api/data: Store.snapshot kostet bei großem Bestand über eine halbe Sekunde – gleicher Datenstand, Tag, Jahr und gleiche Rechte
+        bekommen dieselbe fertige Antwort (ab 0.69). Gespeichert nur, wenn sich der Stand während der Berechnung nicht geändert hat."""
+        extra={'last_backup':sicherung.last_daily(backups_dir()/'Automatisch'),'address_data':__import__('adressen').status(DATA)['available']}
+        stand=datenstand()
+        key=(str(DB),year,date.today().isoformat(),int(time.time()//GESAMT_HOECHSTENS),stand,tuple(sorted(rights.items())),tuple(extra.values()))
+        data=GESAMTDATEN.get(key)
+        if data is None:
+            data=gzip.compress(json.dumps(rollen.filter_snapshot({**store.snapshot(year),**extra,'stand':stand},rights),ensure_ascii=False).encode(),5)
+            if datenstand()==stand: GESAMTDATEN.put(key,data)
+        if 'gzip' not in self.headers.get('Accept-Encoding',''): return self.send(200,gzip.decompress(data))
+        self.head(200,'application/json; charset=utf-8',len(data),encoding='gzip')
+        if self.command!='HEAD': self.wfile.write(data)
     def rights(self,store):
         """Rechte der angemeldeten Person (rollen.py)."""
         s=self.session()
@@ -716,7 +760,8 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/sicherheit-verwaltung':
                     return self.send(200,{'sitzungen':self.sitzungen(),'sperren':self.sperren(store),'system':self.system_info(),
                                           'konten':[{k:v for k,v in x.items() if k!='rechte'} for x in sicherheit.konten(store.db)]})
-                if path=='/api/data': return self.send(200,rollen.filter_snapshot({**store.snapshot(int(query.get('year',[time.localtime().tm_year])[0])),'last_backup':sicherung.last_daily(backups_dir()/'Automatisch'),'address_data':__import__('adressen').status(DATA)['available']},rights))
+                if path=='/api/data': return self.gesamtdaten(store,int(query.get('year',[time.localtime().tm_year])[0]),rights)
+                if path=='/api/stand': return self.send(200,{'stand':datenstand()})   # Oberfläche: hat sich seit dem Laden etwas geändert?
                 if path=='/api/benutzer': return self.send(200,rollen.overview(store.db))   # Personen und Rollen (ohne Passwörter)
                 if path=='/api/workflow':
                     # die Oberfläche lädt das immer: ohne Recht gleiche Form ohne Inhalt (Parkkonto/Lernbeispiele: Buchhaltung; KV-Budgets: Verband)
@@ -856,6 +901,7 @@ class Handler(BaseHTTPRequestHandler):
                     # Akte (0.43): Stand je Jahr ohne Betrag, Verlauf aus dem Protokoll (nur Feldnamen), alle Angaben – auch ohne Buchhaltung
                     account.update(jahre=[{'year':y['year'],'stand':mitgliederkonto.jahr_stand(y)} for y in account['years']],
                                    verlauf=mitglieder.verlauf(store,account['member']['id']),angaben=mitglieder.angaben(store,account['member']))
+                    account['member']['stand']=mitglieder.stand(account['member'])   # Speichern prüft, ob inzwischen jemand anderes geändert hat (0.69)
                     if not rollen.can(rights,'buchhaltung'):   # Mitgliederverwaltung ohne Buchhaltung: Stammdaten ja, Beitragskonto und Beträge nein
                         account={k:(v if k in ('member','first','today','austritt','jahre','verlauf','angaben') else rollen.blank(v)) for k,v in account.items()}
                     return self.send(200,account)

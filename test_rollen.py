@@ -170,8 +170,12 @@ class RollenTests(unittest.TestCase):
         self.db.execute("INSERT INTO users(name,password,gueltig_bis) VALUES('Dritte','','2020-01-31')")
         self.db.commit()
         data = str(Path(self.tmp.name))
-        import shutil
-        shutil.copy(Path(self.tmp.name) / 't.db', Path(self.tmp.name) / 'finanzen.sqlite3')
+        import sqlite3
+        ziel = sqlite3.connect(Path(self.tmp.name) / 'finanzen.sqlite3')   # WAL (0.69): nie die Datei kopieren – Neues steht noch in t.db-wal
+        try:
+            self.db.backup(ziel)
+        finally:
+            ziel.close()
         run = lambda *args: verwaltung.main(['--data', data, '--backups', data, *args])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

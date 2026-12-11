@@ -85,6 +85,31 @@ class StoreTests(unittest.TestCase):
         detail = self.s.rows("SELECT detail FROM audit WHERE action='Mitglied geändert'")[0]['detail']
         self.assertIn('city', detail)
 
+    def test_speichern_ueberschreibt_keine_fremde_aenderung(self):
+        # zwei Personen öffnen dasselbe Mitglied (0.69): wer zuerst speichert, gewinnt; die zweite bekommt eine Meldung, nichts wird überschrieben
+        mid = self.s.member(BASE, 'Test')
+        geoeffnet = mg.stand(self.s.rows('SELECT * FROM members WHERE id=?', (mid,))[0])
+        self.s.update_member(mid, {**BASE, 'city': 'Norderstedt', 'zip': '22846', 'stand': geoeffnet}, 'Anna')
+        with self.assertRaisesRegex(ValueError, 'Inzwischen hat jemand anderes'):
+            self.s.update_member(mid, {**BASE, 'email': 'erika@example.org', 'stand': geoeffnet}, 'Ben')
+        m = self.s.rows('SELECT * FROM members WHERE id=?', (mid,))[0]
+        self.assertEqual((m['city'], m['email']), ('Norderstedt', None))                            # Annas Änderung steht, Bens nicht
+        self.assertEqual(len(self.s.rows("SELECT 1 FROM audit WHERE action='Mitglied geändert'")), 1)
+        self.s.update_member(mid, {**BASE, 'city': 'Norderstedt', 'zip': '22846', 'email': 'erika@example.org', 'stand': mg.stand(m)}, 'Ben')
+        self.s.update_member(mid, {**BASE, 'city': 'Hamburg'}, 'Skript')                              # ohne Stand (ältere Aufrufer): wie bisher
+        self.assertEqual(self.s.rows('SELECT city FROM members WHERE id=?', (mid,))[0]['city'], 'Hamburg')
+
+    def test_wal(self):
+        # Lesen und Schreiben blockieren sich nicht (0.69): eine offene Lesetransaktion hält kein Speichern auf
+        self.assertEqual(self.s.db.execute('PRAGMA journal_mode').fetchone()[0], 'wal')
+        leser = sqlite3.connect(f'file:{self.path}?mode=ro', uri=True)
+        try:
+            leser.execute('BEGIN'); leser.execute('SELECT COUNT(*) FROM members').fetchone()
+            self.s.member(BASE, 'Test')                                                              # Schreiben während des Lesens
+            self.assertEqual(leser.execute('SELECT COUNT(*) FROM members').fetchone()[0], 0)        # der Leser sieht seinen Stand
+        finally:
+            leser.close()
+
 
 def csv_bytes(text, encoding='utf-8'):
     return text.encode(encoding)

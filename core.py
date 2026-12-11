@@ -42,6 +42,8 @@ class Store:
         self.db.row_factory=sqlite3.Row
         self.db.execute('PRAGMA foreign_keys=ON')
         self.db.execute(f'PRAGMA busy_timeout={self.WARTEN_MS}')
+        try: self.db.execute('PRAGMA journal_mode=WAL')   # ab 0.69: Lesen und Schreiben blockieren sich nicht (mehrere Personen gleichzeitig); bleibt in der Datei
+        except sqlite3.OperationalError: pass              # gerade belegt: die nächste Verbindung stellt um (beim Start immer frei)
         self.db.executescript('''
         CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,password TEXT NOT NULL);
@@ -198,13 +200,19 @@ class Store:
         return mid
 
     def update_member(self,mid,data,actor):
-        old=self.db.execute('SELECT * FROM members WHERE id=?',(mid,)).fetchone()
-        if not old: raise ValueError('Mitglied nicht gefunden.')
-        from mitglieder import STORED,EXTRA
-        v=self._member_values({**{k:old[k] for k in EXTRA if k not in data},**data},old['ov_id'],mid)   # nicht mitgeschickte Zusatzangaben bleiben
-        changed={k:[old[k],v[k]] for k in STORED if old[k]!=v[k]}
-        if not changed: return mid
+        """Mitglied ändern. `data['stand']` (ab 0.69, mitglieder.stand beim Öffnen des Dialogs): hat inzwischen jemand anderes das Mitglied
+        geändert, wird nichts überschrieben – Lesen, Prüfen und Schreiben in einer Schreibtransaktion."""
+        from mitglieder import STORED,EXTRA,stand
         with self.db:
+            self.db.execute('BEGIN IMMEDIATE')
+            old=self.db.execute('SELECT * FROM members WHERE id=?',(mid,)).fetchone()
+            if not old: raise ValueError('Mitglied nicht gefunden.')
+            if data.get('stand') is not None and data['stand']!=stand(old):
+                raise ValueError('Inzwischen hat jemand anderes dieses Mitglied geändert – nichts wurde überschrieben. Bitte den Dialog schließen, '
+                                 'das Mitglied neu öffnen und die Änderung noch einmal eintragen.')
+            v=self._member_values({**{k:old[k] for k in EXTRA if k not in data},**data},old['ov_id'],mid)   # nicht mitgeschickte Zusatzangaben bleiben
+            changed={k:[old[k],v[k]] for k in STORED if old[k]!=v[k]}
+            if not changed: return mid
             self.db.execute(f'UPDATE members SET {",".join(k+"=?" for k in STORED)} WHERE id=?',[v[k] for k in STORED]+[mid])
             __import__('mitglieder').record_dues(self.db,mid,old['dues'],v['dues'])
             self.audit(actor,'Mitglied geändert',{'id':mid,'number':v['number'],'fields':sorted(changed)})

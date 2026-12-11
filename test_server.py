@@ -608,7 +608,7 @@ class ServerHttpTests(unittest.TestCase):
 
     def test_belegte_datenbank_beendet_keine_sitzung(self):
         self.user()
-        _, _, sid, _ = self.login()
+        _, body, sid, _ = self.login()
         sperre, out = sqlite3.connect(app.DB, isolation_level=None), io.StringIO()
         self.addCleanup(sperre.close)
         with unittest.mock.patch.object(Store, 'WARTEN_MS', 200), redirect_stdout(out):
@@ -618,15 +618,26 @@ class ServerHttpTests(unittest.TestCase):
                 anmeldung, _, zweite, _ = self.login()                                         # Sicherheitsereignis wartet vergeblich
             finally:
                 sperre.execute('ROLLBACK')
-            sperre.execute('BEGIN EXCLUSIVE')                                                  # länger als busy_timeout, auch lesen wartet
+            sperre.execute('BEGIN IMMEDIATE')                                                  # länger als busy_timeout:
+            sperre.execute("INSERT INTO settings VALUES('test-sperre','1')")
             try:
-                mit = self.call('/api/status', cookie=sid)
-                ohne = self.call('/api/status')                                                # Store(DB) im try: Antwort statt keiner
+                lesen = self.call('/api/status', cookie=sid)                                   # lesen geht weiter (WAL, 0.69) …
+                schreiben = self.call('/api/member', {'number': 'B1', 'first_name': 'Erika', 'last_name': 'Belegt', 'street': 'Weg 1',
+                                                      'zip': '20095', 'city': 'Hamburg', 'birth': '2000-01-01', 'joined': '2024-01-01',
+                                                      'kv': '5100'}, cookie=sid, csrf=body['csrf'])   # … schreiben wartet vergeblich
             finally:
                 sperre.execute('ROLLBACK')
+        # Meldet schon die Sitzungsprüfung „belegt“ (im WAL nur noch in Randfällen, etwa bei der Wiederherstellung nach einem Absturz):
+        # 503, die Sitzung bleibt
+        busy = sqlite3.OperationalError('database is locked')
+        busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        with unittest.mock.patch.object(app, 'user_fingerprint', side_effect=busy):
+            mit = self.call('/api/status', cookie=sid)
         self.assertEqual(anmeldung, 200)
         self.assertIn('Sicherheitsereignis „anmeldung“ nicht gespeichert', out.getvalue())
-        self.assertEqual((mit[0], ohne[0]), (503, 503))
+        self.assertEqual((lesen[0], lesen[1]['user']), (200, 'Lennert-Gust'))
+        self.assertEqual((schreiben[0], mit[0]), (503, 503))
+        self.assertIn('belegt', schreiben[1]['error'])
         self.assertIn('belegt', mit[1]['error'])
         for s in (sid, zweite):
             status, antwort, _ = self.call('/api/status', cookie=s)
@@ -634,6 +645,11 @@ class ServerHttpTests(unittest.TestCase):
 
 
 class StartTests(unittest.TestCase):
+    def test_warteschlange_fuer_mehrere_personen(self):
+        # 0.69: Python nimmt sonst nur 5 Verbindungen vorab an – ein Seitenaufbau mehrerer Personen wartete dann 1 s auf Wiederholung
+        self.assertGreaterEqual(app.LocalServer.request_queue_size, 64)
+        self.assertLess(app.LocalServer.request_queue_size, 4096)   # Obergrenze des Systems (somaxconn)
+
     def test_addresses_and_bind_rules(self):
         self.assertEqual(app.clean_address(' HTTPS://Ju.Beispiel.ts.net/ '), 'https://ju.beispiel.ts.net')
         self.assertEqual(app.clean_address('http://100.64.0.7:8769'), 'http://100.64.0.7:8769')

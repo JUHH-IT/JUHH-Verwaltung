@@ -149,6 +149,26 @@ try {
   await second.fill('input[name=password]', PASSWORT);
   await second.click('#login-form button[type=submit]');
   await second.waitForSelector('.sidebar');
+  // Änderung durch eine andere Person (0.69): die zweite Sitzung zeigt beim nächsten Abfragen einen Hinweis, Aktualisieren lädt neu
+  check(await second.locator('#stand-hinweis').isHidden(), 'Datenstand: ohne fremde Änderung kein Hinweis');
+  {
+    const login = await fetch(`${url}/api/login`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: url },
+      body: JSON.stringify({ name: 'Test Schatzmeisterin', password: PASSWORT }) });
+    const headers = { 'Content-Type': 'application/json', Origin: url, Cookie: login.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': (await login.json()).csrf };
+    const neu = await fetch(`${url}/api/member`, { method: 'POST', headers, body: JSON.stringify({ number: 'T2', first_name: 'Paula', last_name: 'Zweitsitzung',
+      street: 'Testweg 2', zip: '20095', city: 'Hamburg', birth: '2001-01-01', joined: '2024-01-01', kv: '5100' }) });
+    check(neu.ok, 'Datenstand: Mitglied über eine andere Sitzung angelegt');
+    await fetch(`${url}/api/logout`, { method: 'POST', headers, body: '{}' });
+  }
+  await second.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));   // wie Zurückkehren zum Tab, statt 30 s zu warten
+  await second.waitForSelector('#stand-hinweis:not([hidden])', { timeout: 5000 });
+  check((await second.locator('#stand-hinweis').textContent()).includes('inzwischen geändert'), 'Datenstand: Hinweis auf fremde Änderung');
+  await second.screenshot({ path: join(shots, 's04b-datenstand.png') });
+  await second.click('#stand-hinweis button');
+  await second.waitForSelector('#stand-hinweis', { state: 'hidden' });
+  await second.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await second.waitForTimeout(500);
+  check(await second.locator('#stand-hinweis').isHidden(), 'Datenstand: nach Aktualisieren ist der geladene Stand aktuell, kein Hinweis mehr');
   await page.click('[data-page=settings]');
   await page.click('[data-tab=zugang]');
   await page.screenshot({ path: join(shots, 's05-passwort.png') });
