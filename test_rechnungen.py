@@ -132,20 +132,43 @@ class WerBekommtRechnungTests(Base):
         self.assertEqual((vorschau['R1']['zahlweg'], vorschau['R1']['error'], vorschau['R1']['amount']), ('rechnung', None, 3000))
         self.assertEqual((vorschau['S1']['zahlweg'], vorschau['S1']['error']),                          # ab 0.75 zieht die JU selbst ein
                          ('sepa', 'Lastschrift: Gläubiger-ID fehlt – unter Einstellungen eintragen'))
-        self.assertEqual(vorschau['O1']['error'], 'Zahlungsart fehlt – im Mitglied eintragen')
+        self.assertEqual((vorschau['O1']['zahlweg'], vorschau['O1']['error'], vorschau['O1']['amount']), ('rechnung', None, 3000))   # ohne Zahlungsart: Rechnung (0.76)
         self.assertEqual(vorschau['F1']['error'], 'Zahlungsart „X“ unbekannt – in den Stammdaten zuordnen')
         self.assertEqual(vorschau['W1']['amount'], 3000)                                                   # wird im Beitragsjahr 35: noch eine Rechnung
         self.assertEqual((vorschau['A1']['amount'], vorschau['A1']['basis'], vorschau['A1']['error']), (None, 'am 1. Januar 35 oder älter', None))
-        erstellt = self.s.issue_dues(2026, list(ids.values()), 'Test')                                     # auch direkt übergeben: nur die zwei
+        erstellt = self.s.issue_dues(2026, list(ids.values()), 'Test')                                     # auch direkt übergeben: nur diese drei
         nummern = sorted(r[0] for r in self.s.db.execute("SELECT m.number FROM invoices i JOIN members m ON m.id=i.member_id WHERE i.kind='dues'"))
-        self.assertEqual((len(erstellt), nummern), (2, ['R1', 'W1']))
+        self.assertEqual((len(erstellt), nummern), (3, ['O1', 'R1', 'W1']))
         self.assertEqual(self.s.dues_amount(self.s.db.execute('SELECT * FROM members WHERE id=?', (ids['ist35'],)).fetchone(), 2026), None)
+
+    def test_ausgetretene_und_ausnahmen(self):
+        """0.76 (Wünsche Lennert Gust 11.12.2026): Ausgetretene stehen nicht im Beitragslauf; einzelne Mitglieder lassen sich mit Grund
+        herausnehmen und wieder aufnehmen."""
+        import mitgliederkonto as mk
+        bleibt, raus, geht = self.person('B1'), self.person('X1'), self.person('G1')
+        heute = date.today()
+        with self.s.db:
+            self.s.db.execute('UPDATE members SET left_on=? WHERE id=?', ((heute - timedelta(days=1)).isoformat(), raus))
+            self.s.db.execute('UPDATE members SET left_on=? WHERE id=?', ((heute + timedelta(days=30)).isoformat(), geht))   # Austritt erst künftig
+        jahr = heute.year
+        self.assertEqual(sorted(r['number'] for r in self.s.dues_preview(jahr)), ['B1', 'G1'])
+        with self.assertRaises(ValueError):
+            mk.ausnehmen(self.s, bleibt, '  ', 'Test')                                                     # Grund nötig
+        mk.ausnehmen(self.s, bleibt, 'Zahlungsart klären', 'Test')
+        vorschau = {r['number']: r for r in self.s.dues_preview(jahr)}
+        self.assertEqual((vorschau['B1']['ausnahme']['reason'], vorschau['G1']['ausnahme']), ('Zahlungsart klären', None))
+        self.assertEqual(self.s.issue_dues(jahr, [bleibt, raus], 'Test'), [])                              # auch direkt übergeben: keine
+        mk.aufnehmen(self.s, bleibt, 'Test')
+        self.assertIsNone({r['number']: r for r in self.s.dues_preview(jahr)}['B1']['ausnahme'])
+        self.assertEqual(len(self.s.issue_dues(jahr, [bleibt], 'Test')), 1)
+        self.assertEqual([r[0] for r in self.s.db.execute("SELECT action FROM audit WHERE action LIKE '%Beitragslauf%' ORDER BY id")],
+                         ['Aus dem Beitragslauf genommen', 'Wieder im Beitragslauf'])
 
     def test_zuordnung_in_den_stammdaten(self):
         self.s.save_settings({'zahlart_rechnung': 'r, ü ; R', 'zahlart_sepa': 'L,B'}, 'Test')
         cfg = self.s.config()
         self.assertEqual((cfg['zahlart_rechnung'], cfg['zahlart_sepa']), ('R, Ü', 'L, B'))
-        self.assertEqual([stammdaten.zahlweg(cfg, w) for w in ('r', ' Ü ', 'b', '', None, 'X')], ['rechnung', 'rechnung', 'sepa', None, None, None])
+        self.assertEqual([stammdaten.zahlweg(cfg, w) for w in ('r', ' Ü ', 'b', '', None, 'X')], ['rechnung', 'rechnung', 'sepa', 'rechnung', 'rechnung', None])
         for falsch in ({'zahlart_rechnung': ''}, {'zahlart_sepa': 'R'}):
             with self.assertRaises(ValueError):
                 self.s.save_settings(falsch, 'Test')

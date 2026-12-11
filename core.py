@@ -394,18 +394,20 @@ class Store:
                 'taken':{y:taken[y] for y in years if y in taken}}
 
     def dues_preview(self,years):
-        import mitglieder, beitragsjahre, lastschrift
+        import mitglieder, beitragsjahre, lastschrift, mitgliederkonto
         years=self.dues_years(years)
         result=[];cfg=self.config()
         try: self.check_issuer('dues',cfg); blocked=None
         except ValueError as e: blocked=str(e)
-        today=date.today().isoformat();taken=beitragsjahre.vergeben(self)
+        today=date.today().isoformat();taken=beitragsjahre.vergeben(self);holds=mitgliederkonto.ausnahmen(self)
         for m in self.rows('SELECT * FROM members ORDER BY name'):
+            if m['left_on'] and m['left_on']<=today: continue   # ausgetreten: nicht im Beitragslauf (ab 0.76)
             item={k:v for k,v in dict(m).items() if k not in mitglieder.PRIVATE}   # wie die Gesamtliste: keine privaten Angaben und keine Notiz
             item['zahlweg']=stammdaten.zahlweg(cfg,m['payment_method'])   # 'rechnung' (0.70) oder 'sepa' mit gültigem Mandat (0.75)
             mine=taken.get(m['id'],{})
             item['existing']=', '.join(dict.fromkeys(mine[y] for y in years if y in mine)) if all(y in mine for y in years) else None
             item['taken']={str(y):mine[y] for y in years if y in mine}   # Jahre mit Rechnung (bei mehreren Jahren auch einzeln)
+            item['ausnahme']=holds.get(m['id'])   # aus dem Beitragslauf genommen (0.76)
             try:
                 d=self.dues_draft(m,years,cfg,today,mine)
                 item.update(amount=sum(l['amount'] for l in d['lines']) if d['year'] else None,basis=d['basis'],due=d['due'],error=blocked,
@@ -413,8 +415,7 @@ class Store:
                 if d['year'] is None and not item['existing'] and not (m['left_on'] and m['left_on']<f'{years[0]}-01-01') and all(self.ab_altersgrenze(m,y) for y in years):
                     item['basis']='am 1. Januar 35 oder älter'
                 if d['year'] and not item['error'] and item['zahlweg'] is None:   # nur wer sonst eine Rechnung bekäme, ist zu klären
-                    item['error']=(f"Zahlungsart „{m['payment_method']}“ unbekannt – in den Stammdaten zuordnen" if (m['payment_method'] or '').strip()
-                                   else 'Zahlungsart fehlt – im Mitglied eintragen')
+                    item['error']=f"Zahlungsart „{m['payment_method']}“ unbekannt – in den Stammdaten zuordnen"   # ohne Zahlungsart: Rechnung (0.76)
             except ValueError as e: item.update(amount=None,basis=None,due=None,error=str(e),years=[])
             item['debit']=bool(item.get('due') and item.get('amount') and lastschrift.debit_snapshot(self,cfg,m,item['due'],today))  # wie beim Erstellen
             if item['zahlweg']=='sepa' and item.get('amount') and not item['error'] and not item['debit']:   # ab 0.75 zieht die JU selbst ein
@@ -425,15 +426,16 @@ class Store:
 
     def issue_dues(self,years,ids,actor):
         """Beitragsrechnungen festschreiben – je Mitglied eine Rechnung über alle gewählten Jahre, die noch keine haben (ab 0.73)."""
-        import beitragsjahre, lastschrift
+        import beitragsjahre, lastschrift, mitgliederkonto
         years=self.dues_years(years)
         created=[];cfg=self.config()
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            today=date.today().isoformat()
+            today=date.today().isoformat();holds=mitgliederkonto.ausnahmen(self)
             for mid in set(ids):
                 m=self.db.execute('SELECT * FROM members WHERE id=?',(int(mid),)).fetchone()
                 if not m: raise ValueError('Mitglied fehlt.')
+                if (m['left_on'] and m['left_on']<=today) or m['id'] in holds: continue   # ausgetreten oder ausgenommen (0.76)
                 zahlweg=stammdaten.zahlweg(cfg,m['payment_method'])
                 if zahlweg is None: continue
                 d=self.dues_draft(m,years,cfg,today,beitragsjahre.vergeben(self,m['id']).get(m['id'],{}))

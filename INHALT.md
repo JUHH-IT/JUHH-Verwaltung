@@ -17,7 +17,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 
 **Buchhaltung lesen:** `GET /api/abgleich`, `GET /api/beitraege-offen`, `GET /api/bill-file`, `GET /api/bill-qr.svg`, `GET /api/bill-transfers`, `GET /api/donations`, `GET /api/dues-preview`, `GET /api/invoice.pdf`, `GET /api/invoices.pdf`, `GET /api/journal.csv`, `GET /api/kasse-datei`, `GET /api/kasse.csv`, `GET /api/kasse.pdf`, `GET /api/kasse`, `GET /api/konten`, `GET /api/konto.csv`, `GET /api/konto`, `GET /api/kontoumsaetze.zip` ⚠, `GET /api/mail-preview`, `GET /api/mail-status`, `GET /api/mandate.pdf`, `GET /api/matches`, `GET /api/member-account.pdf`, `GET /api/member-dues`, `GET /api/mitgliederkonten.csv`, `GET /api/monatsbericht.pdf`, `GET /api/op-liste.csv`, `GET /api/op-liste.pdf`, `GET /api/op-liste`, `GET /api/op-listen.zip` ⚠, `GET /api/preview.pdf`, `GET /api/pruefpaket.zip` ⚠, `GET /api/quarter-review.pdf`, `GET /api/quarter-review`, `GET /api/refund-form.pdf`, `GET /api/reminders`, `GET /api/sepa`, `GET /api/suggestions`, `GET /api/umsatz-akte`, `GET /api/umsatz-beleg`
 
-**Buchhaltung ändern:** `GET /api/sepa.xml` ⚠, `POST /api/abgleich`, `POST /api/beitraege-vorschlaege`, `POST /api/beitrag-zuordnen`, `POST /api/bill-approval-revoke`, `POST /api/bill-approve`, `POST /api/bill-cancel`, `POST /api/bill-release`, `POST /api/bill-transferred`, `POST /api/bill-writeoff`, `POST /api/bill`, `POST /api/book`, `POST /api/cancel-invoice`, `POST /api/debit-notice`, `POST /api/dues`, `POST /api/einvoice`, `POST /api/forget`, `POST /api/import-bank`, `POST /api/import-master`, `POST /api/invoice`, `POST /api/kasse-aktiv`, `POST /api/kasse-anfang`, `POST /api/kasse-beleg`, `POST /api/kasse-loeschen` ⚠, `POST /api/kasse-neu`, `POST /api/kasse-umbenennen`, `POST /api/kasse-ungueltig`, `POST /api/klaerfall-melden`, `POST /api/mail-cancel`, `POST /api/mail-send`, `POST /api/mandate-revoke`, `POST /api/mandate`, `POST /api/member-target`, `POST /api/park`, `POST /api/preview-bank`, `POST /api/preview-master`, `POST /api/quarter-review`, `POST /api/reverse-bank`, `POST /api/sepa-aufteilen`, `POST /api/sepa-batch-status`, `POST /api/sepa-batch`, `POST /api/sepa-begleitzettel`, `POST /api/sepa-debit-reject`, `POST /api/sepa-debit-remove`, `POST /api/sepa-mandat-vergessen` ⚠, `POST /api/sepa-vorschau`, `POST /api/series-preview`, `POST /api/series`, `POST /api/umsatz-beleg-entfernen`, `POST /api/umsatz-beleg`, `POST /api/umsatz-gueltig`, `POST /api/umsatz-notiz`, `POST /api/umsatz-ungueltig`
+**Buchhaltung ändern:** `GET /api/sepa.xml` ⚠, `POST /api/abgleich`, `POST /api/beitraege-vorschlaege`, `POST /api/beitrag-zuordnen`, `POST /api/bill-approval-revoke`, `POST /api/bill-approve`, `POST /api/bill-cancel`, `POST /api/bill-release`, `POST /api/bill-transferred`, `POST /api/bill-writeoff`, `POST /api/bill`, `POST /api/book`, `POST /api/cancel-invoice`, `POST /api/debit-notice`, `POST /api/dues-ausnahme`, `POST /api/dues`, `POST /api/einvoice`, `POST /api/forget`, `POST /api/import-bank`, `POST /api/import-master`, `POST /api/invoice`, `POST /api/kasse-aktiv`, `POST /api/kasse-anfang`, `POST /api/kasse-beleg`, `POST /api/kasse-loeschen` ⚠, `POST /api/kasse-neu`, `POST /api/kasse-umbenennen`, `POST /api/kasse-ungueltig`, `POST /api/klaerfall-melden`, `POST /api/mail-cancel`, `POST /api/mail-send`, `POST /api/mandate-revoke`, `POST /api/mandate`, `POST /api/member-target`, `POST /api/park`, `POST /api/preview-bank`, `POST /api/preview-master`, `POST /api/quarter-review`, `POST /api/reverse-bank`, `POST /api/sepa-aufteilen`, `POST /api/sepa-batch-status`, `POST /api/sepa-batch`, `POST /api/sepa-begleitzettel`, `POST /api/sepa-debit-reject`, `POST /api/sepa-debit-remove`, `POST /api/sepa-mandat-vergessen` ⚠, `POST /api/sepa-vorschau`, `POST /api/series-preview`, `POST /api/series`, `POST /api/umsatz-beleg-entfernen`, `POST /api/umsatz-beleg`, `POST /api/umsatz-gueltig`, `POST /api/umsatz-notiz`, `POST /api/umsatz-ungueltig`
 
 **Einstellungen ändern:** `POST /api/amt-loeschen`, `POST /api/amt`, `POST /api/mail-check`, `POST /api/mail-forget`, `POST /api/mail-password` ⚠, `POST /api/mail-test`, `POST /api/settings` ⚠
 
@@ -79,7 +79,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 - `static/js/views/dues.js`: dues → /api/beitraege-offen, /api/beitraege-vorschlaege, /api/beitrag-zuordnen, /api/klaerfall-melden
 - `static/js/views/imports.js`: importDialog, learningDialog, masterDialog → /api/forget, /api/import-bank, /api/import-master, /api/preview-bank, /api/preview-master
 - `static/js/views/invoice-create.js`: createDialog → /api/preview.pdf, /api/series, /api/series-preview
-- `static/js/views/invoices.js`: invoiceBadge, invoices → /api/cancel-invoice, /api/dues, /api/dues-preview, /api/invoice.pdf, /api/preview.pdf
+- `static/js/views/invoices.js`: invoiceBadge, invoices → /api/cancel-invoice, /api/dues, /api/dues-ausnahme, /api/dues-preview, /api/invoice.pdf, /api/preview.pdf
 - `static/js/views/journal.js`: journal → /api/journal.csv
 - `static/js/views/karte.js`: karte, leaveMap → /api/karte, /api/karte-gebiete, /api/strassen-suche
 - `static/js/views/kenntnis.js`: kenntnis, wann, wasGeaendert → /api/kenntnis, /api/kenntnis-abhaken, /api/member-account
@@ -275,7 +275,7 @@ Tests: test_kenntnis.py, test_mahnung.py, test_rechnungen.py, test_regelwerk.py,
 - `unknown_placeholders(text)`
 - `clean(data, current)` – Prüft geänderte Felder; liefert {Schlüssel: Text}. current = bisherige Stammdaten (mit Standards).
 - `zahlarten(text)` – „R, l“ → ['R', 'L']: Werte der Spalte Zahler_Zahlungsart, groß geschrieben, ohne Doppelte.
-- `zahlweg(cfg, wert)` – Zahlungsart eines Mitglieds → 'rechnung', 'sepa' oder None (fehlt oder unbekannt).
+- `zahlweg(cfg, wert)` – Zahlungsart eines Mitglieds → 'rechnung', 'sepa' oder None (unbekannt). Ohne Zahlungsart: Rechnung (ab 0.76, Entscheidung
 - `dues_scale(cfg)` – [(bis Alter, Cent), …, (None, Cent)] – letzte Stufe ohne Obergrenze.
 - `first_name(inv)` – Anrede: bei Mitgliedern der Vorname, sonst der vollständige Empfängername.
 - `invoice_values(inv, sender=…)` – Werte für die Platzhalter aus einer Rechnung (siehe rechnung_pdf.invoice_data).
@@ -640,9 +640,9 @@ Tests: test_beitragsjahre.py
 
 Mitgliederbuchhaltung: Beitragskonto je Mitglied (Nebenbuch zu den Mitgliedsbeiträgen).
 
-Tabellen: `dues_targets`
+Tabellen: `dues_holds`, `dues_targets`
 
-Tests: test_beitraege.py, test_beitragsjahre.py, test_bereinigung.py, test_doppelte.py, test_kasse.py, test_klaerfaelle.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py
+Tests: test_beitraege.py, test_beitragsjahre.py, test_bereinigung.py, test_doppelte.py, test_kasse.py, test_klaerfaelle.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_rechnungen.py
 
 - `init(db)`
 - `first_year(store)` – Erstes Jahr der Mitgliederkonten: Datenbeginn (ältere Daten sind gelöscht), sonst KV-Finanzrahmen-Beginn.
@@ -657,6 +657,9 @@ Tests: test_beitraege.py, test_beitragsjahre.py, test_bereinigung.py, test_doppe
 - `summary(store, year=…, today=…, rows=…)` – Kennzahlen der Mitgliederbuchhaltung für ein Jahr.
 - `arrears(store, kv=…, today=…)` – Rückstandsliste (Stand heute): Mitglieder mit negativem Saldo, nach Kreisverband und Name.
 - `issues(store, kv=…, today=…)` – Mitglieder, deren Soll sich nicht berechnen lässt (z. B. Austrittsjahr, fehlende Beitragsregel) – Soll festlegen.
+- `ausnahmen(store)` – Mitglieder, die aus dem Beitragslauf genommen sind: {Mitglied: {'reason', 'created', 'actor'}} (ab 0.76).
+- `ausnehmen(store, member_id, reason, actor)` – Mitglied aus dem Beitragslauf nehmen, bis es wieder aufgenommen wird – mit Grund (Wunsch Lennert Gust 11.12.2026: „weil dort
+- `aufnehmen(store, member_id, actor)` – Mitglied wieder in den Beitragslauf aufnehmen.
 - `set_target(store, member_id, year, amount, reason, actor)` – Soll eines Jahres von Hand festlegen (Betrag ≥ 0 mit Grund) – geht Beitragsrechnung und Staffel vor.
 - `remove_target(store, member_id, year, actor)` – Festgelegtes Soll entfernen: es gilt wieder Beitragsrechnung bzw. Staffel.
 - `overview_csv(store, year, kv=…, today=…)` – Mitgliederkonten eines Jahres als CSV (für Kassenprüfung und Kreisverbände).

@@ -44,7 +44,7 @@ import geheimnis
 import zugang
 import keycloak
 
-VERSION='0.75'
+VERSION='0.76'
 APP_NAME='JU Hamburg Finanzen'
 ROOT=Path(__file__).resolve().parent
 # Datenordner: --data, Umgebungsvariable JU_FINANZEN_DATEN oder (Altbestand) Daten neben dem Programm.
@@ -1383,6 +1383,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/mail-send': result=versand.start(DB,data['ids'],actor,data.get('resend') is True,data.get('kind','invoice'))
             elif path=='/api/mail-cancel': versand.cancel();result=versand.status()
             elif path=='/api/dues': result={'ids':store.issue_dues(data.get('years',data.get('year')),data['ids'],actor)}
+            elif path=='/api/dues-ausnahme':   # ab 0.76: Mitglied aus dem Beitragslauf nehmen (mit Grund) bzw. wieder aufnehmen
+                if data.get('aus') is True: mitgliederkonto.ausnehmen(store,int(data['member']),data.get('reason',''),actor)
+                else: mitgliederkonto.aufnehmen(store,int(data['member']),actor)
             elif path=='/api/invoice': result={'id':store.issue_normal(data,actor)}
             elif path=='/api/cancel-invoice': store.reverse_invoice(int(data['id']),actor)
             elif path=='/api/preview-bank':

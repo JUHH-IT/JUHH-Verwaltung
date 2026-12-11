@@ -197,11 +197,11 @@ function beitraege(s) {
     <div class="formgrid">${field('Zahlungsziel Beitragsrechnungen (Tage)', 'dues_terms', s.dues_terms, 'inputmode="numeric"', 'Fällig frühestens zum 1. Januar des Beitragsjahres.')}
       ${field('Ausfallquote Mitgliedsbeiträge (%)', 'beitrag_ausfall', s.beitrag_ausfall, 'inputmode="numeric"', 'Haushalt: Plan „Mitgliedsbeiträge“ = Beitragssoll des Jahres abzüglich dieser Quote, weil nicht alle zahlen.')}</div>
     <h3>Wer eine Beitragsrechnung bekommt</h3>
-    <p class="small muted">Nur Rechnungszahler, die am 1. Januar des Beitragsjahres unter 35 sind. Maßgeblich ist die Zahlungsart der Mitgliederverwaltung
+    <p class="small muted">Mitglieder, die am 1. Januar des Beitragsjahres unter 35 sind: Rechnungszahler und Lastschriftzahler mit gültigem Mandat. Maßgeblich ist die Zahlungsart der Mitgliederverwaltung
       (Spalte „Zahler_Zahlungsart“, am Mitglied unter Bearbeiten). Mehrere Werte mit Komma trennen.</p>
-    <div class="formgrid">${field('Zahlungsart Rechnung', 'zahlart_rechnung', s.zahlart_rechnung, 'autocomplete="off"', 'Diese Mitglieder bekommen eine Beitragsrechnung.')}
+    <div class="formgrid">${field('Zahlungsart Rechnung', 'zahlart_rechnung', s.zahlart_rechnung, 'autocomplete="off"', 'Diese Mitglieder bekommen eine Beitragsrechnung – ebenso alle ohne Zahlungsart.')}
       ${field('Zahlungsart SEPA-Lastschrift', 'zahlart_sepa', s.zahlart_sepa, 'autocomplete="off"', 'Rechnung mit Ankündigung des Einzugs, die JU zieht selbst ein – nur mit gültigem Mandat am Mitglied, sonst „klären“.')}</div>
-    <p class="small muted">Fehlt die Zahlungsart oder passt sie zu keinem Wert, gibt es keine Rechnung; der Beitragslauf zeigt „klären“.</p>
+    <p class="small muted">Ohne Zahlungsart gilt Rechnung. Passt sie zu keinem Wert, gibt es keine Rechnung; der Beitragslauf zeigt „klären“.</p>
     ${save}</form>`;
 }
 
