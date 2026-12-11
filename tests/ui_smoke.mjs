@@ -465,6 +465,7 @@ try {
   check((await page.locator('#modal tr:has-text("Lena")').textContent()).includes('per Lastschrift'), 'Beitragslauf zeigt Lastschrift');
   await page.click('#issue-dues');
   await page.waitForFunction(() => (document.querySelector('#modal h2')?.textContent || '').includes('erstellt'), null, { timeout: 8000 });
+  check(await page.locator('#toast.error').count() === 0, 'Beitragslauf: nach dem Festschreiben keine Fehlermeldung');
   await page.click('#modal [data-close-result]');
   await page.click('[data-sepa]');
   await page.waitForSelector('#modal [data-create]');

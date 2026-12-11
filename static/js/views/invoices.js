@@ -99,11 +99,12 @@ async function duesDialog(year = store.year) {
   el.querySelectorAll('[data-mail]').forEach((b) => (b.onclick = () => mailPreview(`dues=${b.dataset.mail}&year=${year}`, 'Vorschau Beitragsrechnung')));
   el.querySelector('#issue-dues').onclick = (e) => safe(async () => {
     e.target.disabled = true;
+    let result;
     try {
-      const result = await api('/api/dues', { year, ids: [...chosen].filter((id) => ready(byId.get(id))) });
-      await refresh();
-      afterIssue(result.ids, result.ids.length === 1 ? 'Beitragsrechnung' : 'Beitragsrechnungen');
-    } finally { zaehlen(); }
+      result = await api('/api/dues', { year, ids: [...chosen].filter((id) => ready(byId.get(id))) });
+    } catch (err) { zaehlen(); throw err; }   // nur bei Fehler: danach zeigt dasselbe Dialogfenster das Ergebnis
+    await refresh();
+    afterIssue(result.ids, result.ids.length === 1 ? 'Beitragsrechnung' : 'Beitragsrechnungen');
   });
   zaehlen();
 }
