@@ -403,6 +403,8 @@ function vorlagen(s) {
     ${template('dues', s)}${template('normal', s)}${template('reminder', s)}
     <section class="panel" style="display:flex;flex-direction:column;gap:12px"><h2>Hinweis an Lastschriftzahler</h2>
       <label class="field">Betreff<input name="tpl_sepa_hinweis_subject" value="${s.tpl_sepa_hinweis_subject}"></label>
+      ${area('Satz zur Kontoverbindung – Konto hinterlegt ({kontohinweis})', 'tpl_sepa_hinweis_konto', s.tpl_sepa_hinweis_konto, 4)}
+      ${area('Satz zur Kontoverbindung – keine hinterlegt ({kontohinweis})', 'tpl_sepa_hinweis_ohne_konto', s.tpl_sepa_hinweis_ohne_konto, 4)}
       ${area('E-Mail-Text', 'tpl_sepa_hinweis_body', s.tpl_sepa_hinweis_body, 14, 'Versand unter Rechnungen → Lastschriften → Hinweis an Lastschriftzahler, ohne Anhang. Die E-Mail kommt in Briefform mit Logo. Sinnvolle Platzhalter: {angaben} (Mitglied, Mitgliedsnummer, Zahlungsart, Kontoverbindung gekürzt und Jahresbeitrag als eigener Absatz bzw. Kasten), {kontohinweis} (Satz zur Kontoverbindung – ohne hinterlegtes Konto: Hinweis auf den Wunsch, am Lastschriftverfahren teilzunehmen), {vorname}, {name}, {mitgliedsnummer}, {konto}, {absender}.')}
     </section>
     ${save}</form>`;

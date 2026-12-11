@@ -71,11 +71,14 @@ class HinweisTests(unittest.TestCase):
         for teil in ('Mitglied: Anna Lastschrift\nMitgliedsnummer: M-Anna\nZahlungsart: SEPA-Lastschrift\nKontoverbindung: DE02 •••• 2051\n'
                      'Mitgliedsbeitrag: 30,00 € im Jahr\n\n',                                                # Angaben als eigener Absatz
                      'neues SEPA-Lastschriftmandat', 'verliert somit seine Wirkung', 'Mandatsreferenznummer', 'bleibt aber gleich',
-                     'Bitte prüfe die oben genannte Kontoverbindung', 'reguläre Rechnung', 'Herzliche Grüße\nJU Test'):
+                     'Bitte prüfe die oben genannte Kontoverbindung. Sollte diese nicht korrekt sein, gib uns bitte kurzfristig eine Rückmeldung.',
+                     'Anfang der dritten Januarwoche', 'abweichender Kontoinhaber', 'vollständigen Namen', 'reguläre Rechnung', 'Herzliche Grüße\nJU Test'):
             self.assertIn(teil, text)
         ohne = sepahinweis.texts(self.s.config(), liste[1])[1]                                                  # Bernd: kein Konto hinterlegt
         self.assertIn('Kontoverbindung: noch keine hinterlegt', ohne)
         self.assertIn('noch keine Kontoverbindung hinterlegt, du hattest aber den Wunsch angegeben, am SEPA-Lastschriftverfahren', ohne)
+        self.assertIn('Anfang der dritten Januarwoche', ohne)
+        self.assertNotIn('oben genannte Kontoverbindung', ohne)
         self.assertNotIn('{', ohne)
         brief = sepahinweis.html(self.s.config(), liste[0], 'cid:logo')                                        # Briefform: Logo, Ort/Datum, Kasten
         for teil in ('src="cid:logo"', 'Hamburg, ', 'Kontoverbindung</td>', 'DE02\xa0••••\xa02051', '>' + liste[0]['beitrag'] + '<', 'Teststraße 1'):

@@ -36,11 +36,6 @@ def init(db):
 
 
 KONTO_FEHLT = 'noch keine hinterlegt'
-# {kontohinweis}: mit Konto prüfen lassen; ohne Konto an den Wunsch erinnern, am Lastschriftverfahren teilzunehmen (Wunsch Lennert Gust 11.12.2026)
-KONTOHINWEIS = ('Bitte prüfe die oben genannte Kontoverbindung. Ist sie nicht (mehr) richtig, antworte bitte auf diese E-Mail und teile '
-                'uns deine korrekte IBAN und den Namen des Kontoinhabers mit.')
-KONTOHINWEIS_FEHLT = ('Bei uns ist noch keine Kontoverbindung hinterlegt, du hattest aber den Wunsch angegeben, am SEPA-Lastschriftverfahren '
-                      'teilzunehmen. Bitte antworte auf diese E-Mail und teile uns deine IBAN und den Namen des Kontoinhabers mit.')
 ANGABEN = '{angaben}'   # Stelle der Angaben (Mitglied, Konto, Beitrag) im Text; als eigener Absatz bzw. Kasten
 
 
@@ -97,8 +92,8 @@ def angaben(item):
 def _vorlage(cfg, item, test=False):
     """Betreff und Text mit der Marke ANGABEN (noch nicht ersetzt)."""
     values = {'vorname': item.get('first_name') or (item['name'] or '').split(' ')[0], 'name': item['name'],
-              'mitgliedsnummer': item['number'], 'konto': item['konto'], 'absender': cfg.get('mail_from_name') or cfg.get('issuer', ''),
-              'kontohinweis': KONTOHINWEIS_FEHLT if item['konto'] == KONTO_FEHLT else KONTOHINWEIS}
+              'mitgliedsnummer': item['number'], 'konto': item['konto'], 'absender': cfg.get('mail_from_name') or cfg.get('issuer', '')}
+    values['kontohinweis'] = stammdaten.fill(cfg['tpl_sepa_hinweis_ohne_konto' if item['konto'] == KONTO_FEHLT else 'tpl_sepa_hinweis_konto'], values)
     subject = ' '.join(stammdaten.fill(cfg['tpl_sepa_hinweis_subject'], values).split())
     body = stammdaten.fill(cfg['tpl_sepa_hinweis_body'], values).replace('\r\n', '\n').strip()
     if test:
