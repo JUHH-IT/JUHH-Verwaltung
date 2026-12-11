@@ -91,6 +91,7 @@ class Store:
         beitraege.init(self.db)    # Zuordnung von 8100-Zahlungen zu Mitgliedern
         import mitgliederkonto
         mitgliederkonto.init(self.db)   # Mitgliederbuchhaltung: von Hand festgelegtes Beitrags-Soll je Mitglied und Jahr
+        __import__('beitragsjahre').init(self.db)   # Beitragsrechnungen über mehrere Jahre, Aufteilung der Zahlungen je Jahr (0.73)
         if 'email' not in cols('invoices'):
             # Versandadresse der Rechnung; leer = E-Mail des Mitglieds
             self.db.execute('ALTER TABLE invoices ADD COLUMN email TEXT');self.db.commit()
@@ -348,6 +349,7 @@ class Store:
         total=sum(l['amount'] for l in lines)
         snapshot=self.snapshot_for(kind,cfg,m['number'] if m else None)
         if basis: snapshot['dues_basis']=basis
+        if kind=='dues': snapshot['buchung']=__import__('beitragsjahre').ZAHLUNG   # ab 0.73: im Hauptbuch erst bei Zahlung (je Beitragsjahr)
         if kind=='dues' and total:
             import lastschrift
             debit=lastschrift.debit_snapshot(self,cfg,m,due,issued)  # Mandat vorhanden → Vorabankündigung mit der Rechnung
@@ -355,54 +357,84 @@ class Store:
         c=self.db.execute('INSERT INTO invoices(number,kind,member_id,year,recipient,address,issued,due,total,kv,snapshot,email) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',(number,kind,m['id'] if m else None,year,recipient,address,issued,due,total,kv,json.dumps(snapshot,ensure_ascii=False),email or None))
         iid=c.lastrowid
         for l in lines:
-            self.db.execute('INSERT INTO lines(invoice_id,description,amount,account) VALUES(?,?,?,?)',(iid,l['description'],l['amount'],l['account']))
-        if total:
-            # Haushaltsjahr: Beitragsrechnungen im Beitragsjahr (Versand im Dezember für das Folgejahr), sonst Rechnungsdatum;
-            # Haushaltstitel ergibt sich aus dem Konto (z. B. 8504 → Titel der Veranstaltung), damit die Einnahme zugeordnet ist
+            self.db.execute('INSERT INTO lines(invoice_id,description,amount,account,year) VALUES(?,?,?,?,?)',(iid,l['description'],l['amount'],l['account'],l.get('year')))
+        if total and kind!='dues':
+            # Haushaltstitel ergibt sich aus dem Konto (z. B. 8504 → Titel der Veranstaltung), damit die Einnahme zugeordnet ist.
+            # Beitragsrechnungen bucht ab 0.73 erst die Zahlung (beitragsjahre.zeilen) – je Beitragsjahr, Vorauszahlungen über 2325.
             import haushalt
-            self.journal(issued,number,'invoice:'+str(iid),[{'account':'1500','kv':kv,'debit':total,'credit':0,'title':number}]+[{'account':l['account'],'kv':kv,'debit':0,'credit':l['amount'],'title':haushalt.default_title(l['account'],kv) or ''} for l in lines],
-                         year=year if kind=='dues' else None)
+            self.journal(issued,number,'invoice:'+str(iid),[{'account':'1500','kv':kv,'debit':total,'credit':0,'title':number}]+[{'account':l['account'],'kv':kv,'debit':0,'credit':l['amount'],'title':haushalt.default_title(l['account'],kv) or ''} for l in lines])
         self.audit(actor,'Rechnung festgeschrieben',{'id':iid,'number':number,'cents':total})
         return iid
 
-    def dues_preview(self,year):
-        import mitglieder
+    @staticmethod
+    def dues_years(years):
+        """Beitragsjahre eines Beitragslaufs: eine Zahl oder Liste, ab 2026, höchstens beitragsjahre.MAX_JAHRE, aufsteigend."""
+        import beitragsjahre
+        years=sorted({int(y) for y in (years if isinstance(years,(list,tuple,set)) else str(years).split(',')) if str(y).strip()})
+        if not years or len(years)>beitragsjahre.MAX_JAHRE: raise ValueError(f'Bitte ein bis {beitragsjahre.MAX_JAHRE} Beitragsjahre wählen.')
+        if years[0]<2026: raise ValueError('Die vorliegende Satzung wird nicht rückwirkend auf Beitragsjahre vor 2026 angewendet.')
+        return years
+
+    def dues_draft(self,m,years,cfg,today,taken):
+        """Beitragsrechnung eines Mitglieds über ein oder mehrere Jahre (noch nicht festgeschrieben): je Jahr ohne Rechnung eine Zeile
+        (ab 0.73 mit Beitragsjahr); taken = schon berechnete Jahre des Mitglieds {Jahr: Nummer}. ValueError, wenn sich ein Beitrag nicht
+        berechnen lässt. year None = keine Rechnung (alles berechnet oder kein Beitrag)."""
+        lines,bases,zero=[],[],[]
+        for y in years:
+            if y in taken: continue
+            r=self.dues_for_invoice(m,y,cfg)
+            if r is None: continue
+            if r['amount']: lines.append({'description':f'Mitgliedsbeitrag {y}','amount':r['amount'],'account':'8100','year':y})
+            else: zero.append(y)
+            bases.append((y,r['basis']))
+        covered=[l['year'] for l in lines] or zero[:1]   # nur Jahre ohne Betrag: Rechnung über 0 € (wie bisher)
+        if not covered: return {'year':None,'lines':[],'basis':None,'due':None,'taken':{y:taken[y] for y in years if y in taken}}
+        basis=bases[0][1] if len({b for _,b in bases})==1 else '; '.join(f'{y}: {b}' for y,b in bases)
+        return {'year':covered[0],'lines':lines,'basis':basis,'due':max(self.dues_due(m,y,today,cfg) for y in covered),
+                'taken':{y:taken[y] for y in years if y in taken}}
+
+    def dues_preview(self,years):
+        import mitglieder, beitragsjahre, lastschrift
+        years=self.dues_years(years)
         result=[];cfg=self.config()
         try: self.check_issuer('dues',cfg); blocked=None
         except ValueError as e: blocked=str(e)
-        today=date.today().isoformat()
+        today=date.today().isoformat();taken=beitragsjahre.vergeben(self)
         for m in self.rows('SELECT * FROM members ORDER BY name'):
-            existing=self.db.execute('SELECT number FROM invoices WHERE member_id=? AND year=? AND kind=?',(m['id'],year,'dues')).fetchone()
             item={k:v for k,v in dict(m).items() if k not in mitglieder.PRIVATE}   # wie die Gesamtliste: keine privaten Angaben und keine Notiz
             item['zahlweg']=stammdaten.zahlweg(cfg,m['payment_method'])   # Beitragsrechnung nur für 'rechnung' (0.70)
+            mine=taken.get(m['id'],{})
+            item['existing']=', '.join(dict.fromkeys(mine[y] for y in years if y in mine)) if all(y in mine for y in years) else None
+            item['taken']={str(y):mine[y] for y in years if y in mine}   # Jahre mit Rechnung (bei mehreren Jahren auch einzeln)
             try:
-                r=self.dues_for_invoice(m,year,cfg)
-                item.update(amount=r and r['amount'],basis=r and r['basis'],due=r and self.dues_due(m,year,today,cfg),error=blocked)
-                if r is None and not (m['left_on'] and m['left_on']<f'{year}-01-01') and self.ab_altersgrenze(m,year): item['basis']='am 1. Januar 35 oder älter'
-                if r and not existing and not item['error'] and item['zahlweg'] is None:   # nur wer sonst eine Rechnung bekäme, ist zu klären
+                d=self.dues_draft(m,years,cfg,today,mine)
+                item.update(amount=sum(l['amount'] for l in d['lines']) if d['year'] else None,basis=d['basis'],due=d['due'],error=blocked,
+                            years=[l['year'] for l in d['lines']])
+                if d['year'] is None and not item['existing'] and not (m['left_on'] and m['left_on']<f'{years[0]}-01-01') and all(self.ab_altersgrenze(m,y) for y in years):
+                    item['basis']='am 1. Januar 35 oder älter'
+                if d['year'] and not item['error'] and item['zahlweg'] is None:   # nur wer sonst eine Rechnung bekäme, ist zu klären
                     item['error']=(f"Zahlungsart „{m['payment_method']}“ unbekannt – in den Stammdaten zuordnen" if (m['payment_method'] or '').strip()
                                    else 'Zahlungsart fehlt – im Mitglied eintragen')
-            except ValueError as e: item.update(amount=None,basis=None,due=None,error=str(e))
-            item['existing']=existing[0] if existing else None
-            import lastschrift
+            except ValueError as e: item.update(amount=None,basis=None,due=None,error=str(e),years=[])
             item['debit']=bool(item.get('due') and item.get('amount') and lastschrift.debit_snapshot(self,cfg,m,item['due'],today))  # wie beim Erstellen
             result.append(item)
         return result
 
-    def issue_dues(self,year,ids,actor):
-        if year<2026: raise ValueError('Die vorliegende Satzung wird nicht rückwirkend auf Beitragsjahre vor 2026 angewendet.')
+    def issue_dues(self,years,ids,actor):
+        """Beitragsrechnungen festschreiben – je Mitglied eine Rechnung über alle gewählten Jahre, die noch keine haben (ab 0.73)."""
+        import beitragsjahre
+        years=self.dues_years(years)
         created=[];cfg=self.config()
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
+            today=date.today().isoformat()
             for mid in set(ids):
                 m=self.db.execute('SELECT * FROM members WHERE id=?',(int(mid),)).fetchone()
                 if not m: raise ValueError('Mitglied fehlt.')
-                if self.db.execute('SELECT 1 FROM invoices WHERE member_id=? AND year=? AND kind=?',(mid,year,'dues')).fetchone(): continue
-                r=self.dues_for_invoice(m,year)
-                if r is None or stammdaten.zahlweg(cfg,m['payment_method'])!='rechnung': continue   # SEPA zieht die Mitgliederverwaltung ein
-                today=date.today().isoformat();amount=r['amount']
-                lines=[{'description':f'Mitgliedsbeitrag {year}','amount':amount,'account':'8100'}] if amount else []
-                created.append(self._issue('dues',m,year,m['name'],m['address'],m['kv'],today,self.dues_due(m,year,today,self.config()),lines,actor,basis=r['basis']))
+                if stammdaten.zahlweg(cfg,m['payment_method'])!='rechnung': continue   # SEPA zieht die Mitgliederverwaltung ein
+                d=self.dues_draft(m,years,cfg,today,beitragsjahre.vergeben(self,m['id']).get(m['id'],{}))
+                if d['year'] is None: continue
+                created.append(self._issue('dues',m,d['year'],m['name'],m['address'],m['kv'],today,d['due'],d['lines'],actor,basis=d['basis']))
         return created
 
     def invoice_accounts(self):
@@ -479,7 +511,8 @@ class Store:
             (SELECT COUNT(*) FROM mailings WHERE invoice_id=i.id AND kind='reminder' AND status='sent') reminders,
             (SELECT MAX(time) FROM mailings WHERE invoice_id=i.id AND kind='reminder' AND status='sent') reminded_at,
             (SELECT status FROM mailings WHERE invoice_id=i.id AND kind='reminder' ORDER BY id DESC LIMIT 1) reminder_status,
-            COALESCE(json_extract(i.snapshot,'$.pilot'),0) pilot
+            COALESCE(json_extract(i.snapshot,'$.pilot'),0) pilot,
+            (SELECT group_concat(year,'/') FROM (SELECT DISTINCT year FROM lines WHERE invoice_id=i.id AND year IS NOT NULL ORDER BY year)) jahre
             FROM invoices i ORDER BY i.id DESC""")
 
     def reverse_invoice(self,iid,actor):
@@ -609,6 +642,9 @@ class Store:
                 self.db.execute('INSERT INTO payments(bank_id,invoice_id,amount) VALUES(?,?,?)',(bid,inv['id'],a))
                 import lastschrift
                 if b['ledger']!='cash' or a>0: lastschrift.on_invoice_payment(self,inv['id'],a,b['booked'])  # negativ = Rücklastschrift (nie bei Barauszahlung)
+                if inv['kind']=='dues':   # je Beitragsjahr: ältere Rechnungen 1500, ab 0.73 8100 bzw. Vorauszahlung 2325 (beitragsjahre.py)
+                    entries+=__import__('beitragsjahre').zeilen(self,inv,b,a)
+                    continue
                 account='1500'; kv=inv['kv']; title=inv['number']
             else:
                 import haushalt, kontenrahmen
@@ -635,7 +671,9 @@ class Store:
                     entries.append({'account':account,'kv':kv,'debit':max(-a,0),'credit':max(a,0),'title':title,'rpj':link})
                     continue
             entries.append({'account':account,'kv':kv,'debit':max(-a,0),'credit':max(a,0),'title':title})
-        self.journal(b['booked'],b['reference'] or b['name'],bank_source('resolve' if b['state']=='parked' else 'bank',b),entries,year=year)
+        source=bank_source('resolve' if b['state']=='parked' else 'bank',b)
+        self.journal(b['booked'],b['reference'] or b['name'],source,entries,year=year)
+        __import__('beitragsjahre').festhalten(self,entries,source)   # Beitragsrechnungen: Aufteilung je Jahr, Auflösung der Abgrenzung
         dues.attach(self,entries,fiscal,actor)   # Mitgliedsbeiträge: Zuordnung je Mitglied festhalten
         rpj.attach(self,entries,actor)           # RPJ-Schattenhaushalt: Zuordnung je Buchungszeile
         self.db.execute('UPDATE bank SET state=? WHERE id=?',('booked',bid))
@@ -657,6 +695,7 @@ class Store:
             if resolved:
                 entries+=self.rows('SELECT account,kv,credit debit,debit credit,title FROM entries WHERE journal_id=?',(resolved[0],))
             self.journal(b['booked'],'Storno Zuordnung: '+(b['reference'] or b['name'] or f'Umsatz {bid}'),bank_source('reverse-bank',b),entries,j['id'],year=j['year'])
+            __import__('beitragsjahre').stornieren(self,[bank_source('bank',b),bank_source('resolve',b)])   # Auflösungen von Vorauszahlungen gegenbuchen
             import verbindlichkeiten
             verbindlichkeiten.on_bank_reversed(self,bid)  # vor dem Archivieren: betroffene Eingangsrechnungen sperren
             __import__('sepadatei').on_bank_reversed(self,bid)   # dabei gemerkte Mandatsreferenzen (SEPA-Datei) gelten nicht mehr
@@ -674,6 +713,7 @@ class Store:
         """Rechnungs- und Eingangsrechnungs-Zuordnungen eines stornierten Umsatzes ins Archiv verschieben."""
         self.db.execute("INSERT INTO reversed_allocations(bank_id,kind,target_id,amount,reversal,reversed_on) SELECT bank_id,'invoice',invoice_id,amount,?,? FROM payments WHERE bank_id=? ORDER BY id",(reversal,day,bid))
         self.db.execute("INSERT INTO reversed_allocations(bank_id,kind,target_id,amount,reversal,reversed_on) SELECT bank_id,'bill',bill_id,amount,?,? FROM bill_payments WHERE bank_id=? ORDER BY id",(reversal,day,bid))
+        self.db.execute('DELETE FROM payment_years WHERE bank_id=?',(bid,))   # Aufteilung je Beitragsjahr gilt nur für die stornierte Runde
         self.db.execute('DELETE FROM payments WHERE bank_id=?',(bid,))
         self.db.execute('DELETE FROM bill_payments WHERE bank_id=?',(bid,))
 
@@ -723,7 +763,7 @@ class Store:
             wahl=wahlrecht.laufend(self,book)   # Status je Mitglied (ab 0.37); leer vor „Wahlberechtigung auswerten ab“
             mandat=__import__('lastschrift').mandat_gueltig(self,rows=mandate())   # ab 0.53: Liste „IBAN ohne Mandat“ – nur Ja/Nein, keine Bankdaten in der Gesamtliste
             return [{**{k:v for k,v in m.items() if k not in private},'paid':book[m['id']]['paid'],'dues_soll':book[m['id']]['soll'],'dues_basis':book[m['id']]['basis'],'balance':book[m['id']]['balance'],'dues_issues':book[m['id']]['issues'],'dues_state':mitgliederkonto.jahr_stand(book[m['id']]),'dues_open_years':book[m['id']]['arrear_years'],'wahl':wahl.get(m['id']),'hat_iban':bool(m['iban']),'sepa_mandat':m['id'] in mandat,'iban_abweichend':bool(m['iban']) and m['id'] in mandat and mandat[m['id']]!=m['iban']} for m in self.rows("SELECT * FROM members ORDER BY COALESCE(NULLIF(last_name,''),name) COLLATE NOCASE,first_name COLLATE NOCASE")]
-        teile={'wahl':lambda: wahlrecht.stichtage(self.config()),'rpj':lambda: __import__('rpj').summary(self,year),'cash':lambda: __import__('kasse').summary(self),'dues_book':lambda: mitgliederkonto.summary(self,year,rows=konten()),'members':mitglieder_liste,'invoices':self.invoices,'bank':lambda: self.bank_rows(),'bank_stand':lambda: __import__('umsatzakte').stand(self),'kv':lambda: __import__('gliederung').kvs(self),'ovs':lambda: __import__('gliederung').ovs(self),'aemter':lambda: __import__('aemter').liste(self),'amtszeiten':lambda: __import__('aemter').laufend(self),'amtsende':lambda: __import__('aemter').abgelaufen(self),'accounts':lambda: kontenrahmen.catalog(self),'dues_open':lambda: len(beitraege.entries(self,year,only_open=True)),'dues_open_all':lambda: len(beitraege.entries(self,only_open=True)),'cases':lambda: __import__('klaerfaelle').counts(self),'kenntnis':lambda: __import__('kenntnis').kurz(self.db),'kenntnis_felder':lambda: __import__('kenntnis').felder(),'invoice_accounts':lambda: self.invoice_accounts(),'bills':lambda: __import__('verbindlichkeiten').bills(self),'reviews_due':lambda: __import__('freigabe').due(self),'mandates':lambda: [{**m,'iban':__import__('lastschrift').masked(m['iban'])} for m in mandate()],'sepa_ready':lambda: sum(1 for c in __import__('lastschrift').collectable(self) if not c['reason'] and c['soon']),'sepa_check':lambda: sum(1 for b in __import__('lastschrift').batches(self) if b['issues']),'kv_closing_due':lambda: __import__('kvbudget').closing_due(self),'kv_transfers':lambda: __import__('kvbudget').transfers(self,year),'data_start':lambda: self.data_start(),'cash_overdue':lambda: sum(1 for c in __import__('kvbudget').cash_list(self) if c['overdue']),'reminders_ready':lambda: sum(1 for r in __import__('versand').reminders(self) if not r['reason']),'settings':lambda: self.config(),'next_numbers':lambda: {'dues':self.next_numbers('dues',1)[0],'normal':self.next_numbers('normal',1)[0]},'erechnung':lambda: __import__('zugferd').stand(self.config()),'budgets':lambda: self.budget_view(year),'audit':lambda: self.rows('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),'year':lambda: year,'journal':lambda: self.rows('SELECT j.id,j.day,COALESCE(j.year,CAST(substr(j.day,1,4) AS INTEGER)) year,j.source,j.description,e.account,e.kv,e.debit,e.credit,e.title FROM journals j JOIN entries e ON e.journal_id=j.id ORDER BY j.id DESC'),'unallocated_dues':lambda: self.rows("SELECT i.number,b.booked,p.amount FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN bank b ON b.id=p.bank_id WHERE i.kind='dues' AND b.state='booked' AND substr(b.booked,1,4)!=CAST(i.year AS TEXT)")+[{'number':f"Zahlung auf 8100 (Mitglied {r['number']}, Beitragsjahr {r['year']})",'booked':r['booked'],'amount':r['amount']} for r in beitraege.year_mismatch(self)]}
+        teile={'wahl':lambda: wahlrecht.stichtage(self.config()),'rpj':lambda: __import__('rpj').summary(self,year),'cash':lambda: __import__('kasse').summary(self),'dues_book':lambda: mitgliederkonto.summary(self,year,rows=konten()),'members':mitglieder_liste,'invoices':self.invoices,'bank':lambda: self.bank_rows(),'bank_stand':lambda: __import__('umsatzakte').stand(self),'kv':lambda: __import__('gliederung').kvs(self),'ovs':lambda: __import__('gliederung').ovs(self),'aemter':lambda: __import__('aemter').liste(self),'amtszeiten':lambda: __import__('aemter').laufend(self),'amtsende':lambda: __import__('aemter').abgelaufen(self),'accounts':lambda: kontenrahmen.catalog(self),'dues_open':lambda: len(beitraege.entries(self,year,only_open=True)),'dues_open_all':lambda: len(beitraege.entries(self,only_open=True)),'cases':lambda: __import__('klaerfaelle').counts(self),'kenntnis':lambda: __import__('kenntnis').kurz(self.db),'kenntnis_felder':lambda: __import__('kenntnis').felder(),'invoice_accounts':lambda: self.invoice_accounts(),'bills':lambda: __import__('verbindlichkeiten').bills(self),'reviews_due':lambda: __import__('freigabe').due(self),'mandates':lambda: [{**m,'iban':__import__('lastschrift').masked(m['iban'])} for m in mandate()],'sepa_ready':lambda: sum(1 for c in __import__('lastschrift').collectable(self) if not c['reason'] and c['soon']),'sepa_check':lambda: sum(1 for b in __import__('lastschrift').batches(self) if b['issues']),'kv_closing_due':lambda: __import__('kvbudget').closing_due(self),'kv_transfers':lambda: __import__('kvbudget').transfers(self,year),'data_start':lambda: self.data_start(),'cash_overdue':lambda: sum(1 for c in __import__('kvbudget').cash_list(self) if c['overdue']),'reminders_ready':lambda: sum(1 for r in __import__('versand').reminders(self) if not r['reason']),'settings':lambda: self.config(),'next_numbers':lambda: {'dues':self.next_numbers('dues',1)[0],'normal':self.next_numbers('normal',1)[0]},'erechnung':lambda: __import__('zugferd').stand(self.config()),'budgets':lambda: self.budget_view(year),'audit':lambda: self.rows('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),'year':lambda: year,'journal':lambda: self.rows('SELECT j.id,j.day,COALESCE(j.year,CAST(substr(j.day,1,4) AS INTEGER)) year,j.source,j.description,e.account,e.kv,e.debit,e.credit,e.title FROM journals j JOIN entries e ON e.journal_id=j.id ORDER BY j.id DESC'),'unallocated_dues':lambda: self.rows(f"SELECT i.number,b.booked,z.amount FROM {__import__('beitragsjahre').ZAHLUNGEN} z JOIN invoices i ON i.id=z.invoice_id JOIN bank b ON b.id=z.bank_id WHERE b.state='booked' AND substr(b.booked,1,4)>CAST(z.year AS TEXT)")+[{'number':f"Zahlung auf 8100 (Mitglied {r['number']}, Beitragsjahr {r['year']})",'booked':r['booked'],'amount':r['amount']} for r in beitraege.year_mismatch(self)]}
         out,fehler={},[]
         for key,teil in teile.items():
             try: out[key]=teil()

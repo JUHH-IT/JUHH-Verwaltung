@@ -17,6 +17,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import (BaseDocTemplate, Flowable, Frame, KeepTogether, PageBreak, PageTemplate,
                                 Paragraph, Spacer, Table, TableStyle)
 
+import beitragsjahre
 import lastschrift
 import stammdaten
 import zugferd
@@ -53,7 +54,7 @@ def invoice_data(store, iid):
         raise ValueError('Rechnung nicht gefunden.')
     data = dict(inv)
     data['snap'] = json.loads(inv['snapshot'])
-    data['lines'] = store.rows('SELECT description,amount FROM lines WHERE invoice_id=? ORDER BY id', (iid,))
+    data['lines'] = store.rows('SELECT description,amount,year FROM lines WHERE invoice_id=? ORDER BY id', (iid,))   # year: Beitragsjahr (0.73)
     data['preview'] = False
     debit = lastschrift.info(store, data)
     data['debit_active'] = bool(debit and debit['active'])
@@ -80,7 +81,7 @@ def draft(kind, cfg, recipient, address, lines, due, issued, year=None, member_n
         due = debit['date']
     return {'id': None, 'number': number or 'Vorschau', 'kind': kind, 'year': year, 'recipient': recipient,
             'address': address, 'issued': issued, 'due': due, 'total': sum(l['amount'] for l in lines),
-            'status': 'issued', 'snap': snap, 'lines': [{'description': l['description'], 'amount': l['amount']} for l in lines],
+            'status': 'issued', 'snap': snap, 'lines': [{'description': l['description'], 'amount': l['amount'], 'year': l.get('year')} for l in lines],
             'preview': True}
 
 
@@ -122,7 +123,7 @@ def _qr(payload, size=30 * mm):
 
 
 def title_of(inv):
-    title = f"Beitragsrechnung {inv['year']}" if inv['kind'] == 'dues' else 'Rechnung'
+    title = f"Beitragsrechnung {beitragsjahre.text(inv)}" if inv['kind'] == 'dues' else 'Rechnung'
     return ('Storniert: ' + title) if inv['status'] == 'cancelled' else title
 
 
@@ -243,7 +244,7 @@ class Letterhead(Flowable):
         if snap.get('member_number'):
             rows.append(('Mitgliedsnummer', snap['member_number']))
         if inv['kind'] == 'dues':
-            rows.append(('Beitragsjahr', str(inv['year'])))
+            rows.append(('Beitragsjahre' if len(beitragsjahre.jahre(inv)) > 1 else 'Beitragsjahr', beitragsjahre.text(inv)))
         if snap.get('contact_email'):
             rows.append(('Kontakt', snap['contact_email']))
         top = 50

@@ -27,6 +27,7 @@ import kvabgleich
 import kontenrahmen
 import mitglieder
 import aemter
+import beitragsjahre
 import gliederung
 import sepadatei
 import auswertung
@@ -43,7 +44,7 @@ import geheimnis
 import zugang
 import keycloak
 
-VERSION='0.71'
+VERSION='0.73'
 APP_NAME='JU Hamburg Finanzen'
 ROOT=Path(__file__).resolve().parent
 # Datenordner: --data, Umgebungsvariable JU_FINANZEN_DATEN oder (Altbestand) Daten neben dem Programm.
@@ -359,13 +360,14 @@ def preview_invoice(store,query,actor):
         if one('sample') not in ('dues','normal','reminder'): raise ValueError('Unbekannte Vorlage.')
         inv=versand.sample_invoice(cfg,one('sample'));inv['email']=cfg.get('mail_from','');return inv
     if 'dues' in query:
-        year=int(one('year'));m=store.db.execute('SELECT * FROM members WHERE id=?',(int(one('dues')),)).fetchone()
+        years=store.dues_years(one('years') if 'years' in query else one('year'))   # ab 0.73 mehrere Jahre auf einer Rechnung
+        m=store.db.execute('SELECT * FROM members WHERE id=?',(int(one('dues')),)).fetchone()
         if not m: raise ValueError('Mitglied nicht gefunden.')
-        store.check_issuer('dues',cfg);r=store.dues_for_invoice(m,year,cfg)
-        if r is None: raise ValueError('Für dieses Mitglied fällt in diesem Jahr kein Beitrag an.')
-        lines=[{'description':f'Mitgliedsbeitrag {year}','amount':r['amount']}] if r['amount'] else []
-        due=store.dues_due(m,year,today,cfg);debit=lastschrift.debit_snapshot(store,cfg,m,due,today) if r['amount'] else None
-        inv=rechnung_pdf.draft('dues',cfg,m['name'],m['address'],lines,due,today,year,m['number'],basis=r['basis'],debit=debit)
+        store.check_issuer('dues',cfg)
+        d=store.dues_draft(m,years,cfg,today,beitragsjahre.vergeben(store,m['id']).get(m['id'],{}))
+        if d['year'] is None: raise ValueError('Für dieses Mitglied fällt in diesen Jahren kein (weiterer) Beitrag an.')
+        debit=lastschrift.debit_snapshot(store,cfg,m,d['due'],today) if d['lines'] else None
+        inv=rechnung_pdf.draft('dues',cfg,m['name'],m['address'],d['lines'],d['due'],today,d['year'],m['number'],basis=d['basis'],debit=debit)
         inv['email']=m['email'] or '';return inv
     if 'draft' in query:
         p=PREVIEWS.get(one('draft'))
@@ -769,7 +771,7 @@ class Handler(BaseHTTPRequestHandler):
                     details=workflow.details(store,int(query['year'][0]))
                     return self.send(200,{k:(v if rollen.can(rights,'buchhaltung') or (k=='budgets' and rollen.can(rights,'verband')) else rollen.blank(v)) for k,v in details.items()})
                 if path=='/api/suggestions': return self.send(200,workflow.suggest(store,int(query['id'][0])))
-                if path=='/api/dues-preview': return self.send(200,store.dues_preview(int(query['year'][0])))
+                if path=='/api/dues-preview': return self.send(200,store.dues_preview(query.get('years',query.get('year',['']))[0]))   # ab 0.73 mehrere Jahre: years=2026,2027
                 if path=='/api/haushalt':
                     report=haushalt.report(store,int(query['year'][0]))
                     return self.send(200,report if rollen.can(rights,'verband') or rollen.can(rights,'buchhaltung') else rollen.blank(report))
@@ -1380,7 +1382,7 @@ class Handler(BaseHTTPRequestHandler):
                 result={'to':to}
             elif path=='/api/mail-send': result=versand.start(DB,data['ids'],actor,data.get('resend') is True,data.get('kind','invoice'))
             elif path=='/api/mail-cancel': versand.cancel();result=versand.status()
-            elif path=='/api/dues': result={'ids':store.issue_dues(int(data['year']),data['ids'],actor)}
+            elif path=='/api/dues': result={'ids':store.issue_dues(data.get('years',data.get('year')),data['ids'],actor)}
             elif path=='/api/invoice': result={'id':store.issue_normal(data,actor)}
             elif path=='/api/cancel-invoice': store.reverse_invoice(int(data['id']),actor)
             elif path=='/api/preview-bank':

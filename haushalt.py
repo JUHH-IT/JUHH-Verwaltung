@@ -3,7 +3,7 @@ from datetime import date
 from pathlib import Path
 from pdfschrift import SANS,SANS_BOLD,exclusive
 import json, io
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from xml.sax.saxutils import escape
 
 GROUPS=[
@@ -62,9 +62,22 @@ def sync_account_names(db):
 def reference():
     return json.loads((Path(__file__).parent/'haushalt-vorlage.json').read_text(encoding='utf-8'))
 
+BEITRAG_TITEL='H4'   # Mitgliedsbeiträge: Plan automatisch aus dem Beitragssoll (0.73)
+
+def beitrag_plan(store,year):
+    """Plan „Mitgliedsbeiträge“ (0.73, Wunsch Lennert Gust 11.12.2026: „Soll also was theoretisch verfügbar ist“): Beitragssoll des Jahres
+    über alle Mitglieder abzüglich der Ausfallquote aus den Stammdaten (`beitrag_ausfall`); vor dem Datenbeginn None (dann gilt der Planwert)."""
+    import mitgliederkonto
+    soll=mitgliederkonto.beitragssoll(store,year)
+    if soll is None: return None
+    quote=Decimal(store.config().get('beitrag_ausfall') or '0')
+    return int((Decimal(soll)*(100-quote)/100).quantize(Decimal('1'),ROUND_HALF_UP))
+
 def save_plan(store,year,title,amount,actor):
     from core import money
     if not 2000<=year<=2100 or title not in TITLES: raise ValueError('Unbekannter Haushaltstitel oder ungültiges Jahr.')
+    if title==BEITRAG_TITEL and year>=__import__('mitgliederkonto').first_year(store):
+        raise ValueError('Der Plan „Mitgliedsbeiträge“ ergibt sich aus dem Beitragssoll – die Ausfallquote steht unter Einstellungen → Beiträge.')
     value=None if amount is None or str(amount).strip()=='' else money(amount)
     if value is not None and ((TITLES[title]['kind']=='expense' and value>0) or (TITLES[title]['kind']=='income' and value<0)):
         raise ValueError('Einnahmen positiv, Ausgaben negativ eingeben (wie in Excel).')
@@ -79,7 +92,7 @@ def import_reference(store,year,actor):
     count=0
     with store.db:
         for title,value in values.items():
-            if title not in TITLES or value is None: continue
+            if title not in TITLES or value is None or (title==BEITRAG_TITEL and year>=__import__('mitgliederkonto').first_year(store)): continue
             c=store.db.execute('INSERT OR IGNORE INTO household_plan VALUES(?,?,?,?)',(year,title,value,f"Excel-Arbeitsplan · {ref['sheet']} · {ref['columns'][str(year)]}{TITLES[title]['source_row']}"))
             count+=c.rowcount
         store.audit(actor,'Excel-Planvorlage übernommen',{'year':year,'new_values':count,'note':'Nur fehlende Planwerte, keine Buchungen oder Beschlüsse.'})
@@ -102,8 +115,11 @@ def report(store,year,until=None):
     """Haushalt Plan/Ist für year und Vorjahr; until begrenzt das Ist des Jahres auf Buchungen bis zu diesem Tag."""
     if not 2000<=year<=2100: raise ValueError('Ungültiges Haushaltsjahr.')
     years=[year-1,year];plans={};acts={};unknown={};counts={};has={}
+    auto={}
     for y in years:
         plans[y]={r['title']:r['amount'] for r in store.rows('SELECT * FROM household_plan WHERE year=?',(y,))}
+        auto[y]=beitrag_plan(store,y)
+        if auto[y] is not None: plans[y][BEITRAG_TITEL]=auto[y]
         acts[y],unknown[y],counts[y],has[y]=actuals(store,y,until if y==year else None)
     def sum_or_none(vals): return sum(vals) if vals and all(v is not None for v in vals) else None
     rows=[];section=None;totals={}
@@ -120,7 +136,8 @@ def report(store,year,until=None):
         groupvals=[]
         for r,code,label in items:
             tid=f'H{r}';v=[plans[year-1].get(tid),acts[year-1][tid] if has[year-1] else None,plans[year].get(tid),acts[year][tid] if has[year] else None]
-            rows.append({'type':'item','id':tid,'code':code,'label':label,'values':v});groupvals.append(v)
+            rows.append({'type':'item','id':tid,'code':code,'label':label,'values':v,
+                         **({'auto':[auto[year-1] is not None,auto[year] is not None]} if tid==BEITRAG_TITEL else {})});groupvals.append(v)
         rows.append({'type':'subtotal','label':'Summe '+name.split('. ',1)[-1],'values':[sum_or_none([v[i] for v in groupvals]) for i in range(4)]})
     if any(counts[y]['expense'] for y in years): rows.append({'type':'unmapped','label':'Noch nicht zugeordnete Ausgaben','code':'?','values':[0,unknown[year-1]['expense'] if has[year-1] else None,0,unknown[year]['expense'] if has[year] else None]})
     rows.append({'type':'total','label':'9. Ausgaben insgesamt','values':totals_for('expense')})
@@ -132,6 +149,7 @@ def report(store,year,until=None):
         'Arbeitsstand / Pilotversion – kein genehmigter Haushalt. Einnahmen positiv, Ausgaben negativ. Werte in EUR.',
         'Ist = erfasste Ergebnisbuchungen (einschließlich offener Rechnungen) nach Haushaltsjahr (bei Excel-Übernahme laut Blatt, sonst Buchungsdatum), nicht Bankkontostand. Fehlende Jahresdaten erscheinen als —; erfasste Daten sind nicht automatisch vollständig.',
         'KV-Ausgaben werden ausschließlich im jeweiligen KV-Titel gezeigt und nicht nochmals unter Sachausgaben addiert. 25-%-Budgetansprüche sind keine zusätzlichen Ausgaben.',
+        f"Mitgliedsbeiträge: Plan = Beitragssoll des Jahres abzüglich {store.config().get('beitrag_ausfall') or '0'} % Ausfall (Stammdaten); Ist = gezahlte Beiträge, Vorauszahlungen im Beitragsjahr.",
         '¹ Vor CDU-Verrechnung, Rücklagen, Rechnungsabgrenzung und Vermögensfortschreibung. Diese Bereiche sind noch nicht vollständig erfasst; es wird kein endgültiges Jahresergebnis ausgewiesen.',
         '— = Planwert fehlt oder keine Ergebnisbuchungen im Jahr. Summen unvollständiger Pläne bleiben leer. Excel-Planwerte sind ausdrücklich als Arbeitsvorlage zu übernehmen.'
     ]}

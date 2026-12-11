@@ -26,9 +26,11 @@ const FILTERS = [
   ['cancelled', 'Storniert', (i) => i.status === 'cancelled'],
 ];
 
-async function duesDialog(year = store.year) {
+async function duesDialog(years = [store.year]) {
   // ab 0.70: Tabelle einmal aufbauen; Suche blendet nur Zeilen aus, Häkchen ändern nur die Leiste – sonst verlöre die Suche bei jedem Klick ihren Text
-  const rows = await api('/api/dues-preview?year=' + year);
+  // ab 0.73: mehrere Beitragsjahre auf einer Rechnung je Mitglied (z. B. 2026 und 2027); gebucht wird erst die Zahlung, je Jahr
+  const label = years.join('/');
+  const rows = await api('/api/dues-preview?years=' + years.join(','));
   const ready = (r) => !r.error && !r.existing && r.amount !== null && r.zahlweg === 'rechnung';   // ab 0.70: nur Rechnungszahler
   const cfg = store.data.settings;
   const anzahl = (f) => rows.filter(f).length;
@@ -37,14 +39,15 @@ async function duesDialog(year = store.year) {
   const ab35 = anzahl((r) => r.basis === 'am 1. Januar 35 oder älter');
   const chosen = new Set(rows.filter(ready).map((r) => r.id));
   const byId = new Map(rows.map((r) => [r.id, r]));
+  const schon = (r) => Object.entries(r.taken || {}).map(([y, n]) => `${y}: ${n}`).join(' · ');
   const el = dialog('Beitragslauf', html`
-    <div class="toolbar"><label class="field" style="flex-direction:row;align-items:center;gap:10px">Beitragsjahr
-      <select id="dues-year">${[store.year - 1, store.year, store.year + 1].map((y) => html`<option ${y === year ? 'selected' : ''}>${y}</option>`)}</select></label>
+    <div class="toolbar"><fieldset class="field" style="flex-direction:row;align-items:center;gap:12px;border:0;padding:0;margin:0"><legend class="sr-only">Beitragsjahre</legend>Beitragsjahre
+      ${[store.year - 1, store.year, store.year + 1].map((y) => html`<label class="check"><input type="checkbox" class="dues-jahr" value="${y}" ${years.includes(y) ? 'checked' : ''}> ${y}</label>`)}</fieldset>
       <label class="field" style="flex:1 1 240px;min-width:0">Suchen<input id="dues-suche" type="search" placeholder="Name, Mitgliedsnummer oder E-Mail" autocomplete="off"
         autocapitalize="off" autocorrect="off" spellcheck="false"></label></div>
     <p class="small muted">Staffel und Zahlungsziel aus den Stammdaten; individuelle Beiträge am Mitglied haben Vorrang. Das Kästchen im Tabellenkopf
-      wählt alle gerade angezeigten an oder ab – mit der Suche also auch einzelne Personen.</p>
-    <p class="small">Beitragsrechnungen bekommen nur Rechnungszahler (Zahlungsart ${cfg.zahlart_rechnung}), die am 1. Januar ${year} unter 35 sind.
+      wählt alle gerade angezeigten an oder ab – mit der Suche also auch einzelne Personen.${years.length > 1 ? ' Mehrere Jahre: eine Rechnung je Mitglied mit einer Zeile je Jahr, das noch keine Rechnung hat; die Zahlung wird je Jahr gebucht, Vorauszahlungen zählen im Beitragsjahr.' : ''}</p>
+    <p class="small">Beitragsrechnungen bekommen nur Rechnungszahler (Zahlungsart ${cfg.zahlart_rechnung}), die am 1. Januar des Beitragsjahres unter 35 sind.
       ${sepa ? `${sepa} mit SEPA-Lastschrift (${cfg.zahlart_sepa}) zieht die Mitgliederverwaltung ein. ` : ''}${ab35 ? `${ab35} sind am 1. Januar 35 oder älter. ` : ''}${klaeren
         ? html`<strong>${klaeren} ohne passende Zahlungsart</strong> – im Mitglied eintragen oder unter Einstellungen → Beiträge zuordnen.` : ''}</p>
     ${erechnungHinweis('dues')}
@@ -53,16 +56,16 @@ async function duesDialog(year = store.year) {
         data-suche="${fold(`${r.name} ${r.number} ${r.email || ''}`)}">
       <td><input class="dues-check" type="checkbox" value="${r.id}" ${chosen.has(r.id) ? 'checked' : ''} ${ready(r) ? '' : 'disabled'} aria-label="${r.name} auswählen"></td>
       <td>${r.name}<span class="sub">${r.number} · ${r.email || 'keine E-Mail'}</span></td>
-      <td class="num">${r.amount === null ? '—' : eur(r.amount)}${r.basis ? html`<span class="sub">${r.basis}</span>` : ''}</td>
+      <td class="num">${r.amount === null ? '—' : eur(r.amount)}${r.basis ? html`<span class="sub">${years.length > 1 && r.years?.length ? `${r.years.join(', ')} · ` : ''}${r.basis}</span>` : ''}</td>
       <td>${r.due ? date(r.due) : '—'}${r.debit && ready(r) ? html`<span class="sub">per Lastschrift</span>` : ''}</td>
       <td>${r.error ? badge(r.error, 'danger') : r.existing ? badge(r.existing) : r.amount === null ? badge('kein Beitrag')
-        : r.zahlweg === 'sepa' ? badge('SEPA – keine Rechnung') : badge('Bereit', 'ok')}</td>
-      <td style="white-space:nowrap">${ready(r) ? html`<a class="btn small" href="/api/preview.pdf?dues=${r.id}&year=${year}" target="_blank" rel="noopener">PDF</a>
+        : r.zahlweg === 'sepa' ? badge('SEPA – keine Rechnung') : badge('Bereit', 'ok')}${!r.existing && schon(r) ? html`<span class="sub">schon berechnet: ${schon(r)}</span>` : ''}</td>
+      <td style="white-space:nowrap">${ready(r) ? html`<a class="btn small" href="/api/preview.pdf?dues=${r.id}&years=${years.join(',')}" target="_blank" rel="noopener">PDF</a>
         <button type="button" class="btn small ghost" data-mail="${r.id}">E-Mail</button>` : ''}</td></tr>`))
       : empty('Keine Mitglieder', 'Zuerst Mitglieder anlegen.')}
     <p class="small muted" data-dues-keine hidden>Niemand passt zur Suche.</p>
     <div class="bulkbar"><strong data-dues-summe></strong>
-      <button type="button" class="btn primary" id="issue-dues">Beitragsrechnungen ${year} festschreiben</button></div>
+      <button type="button" class="btn primary" id="issue-dues">Beitragsrechnungen ${label} festschreiben</button></div>
     <p class="small muted">Festgeschriebene Rechnungen sind unveränderlich; bereits erstellte werden nicht erneut angelegt. Der Versand folgt im nächsten Schritt.</p>`, { wide: true });
   const checks = [...el.querySelectorAll('.dues-check')];
   const alle = el.querySelector('[data-dues-alle]');
@@ -95,13 +98,17 @@ async function duesDialog(year = store.year) {
     el.querySelector('[data-dues-keine]').hidden = treffer > 0 || !rows.length;
     zaehlen();
   };
-  el.querySelector('#dues-year').onchange = (e) => safe(() => duesDialog(Number(e.target.value)));
-  el.querySelectorAll('[data-mail]').forEach((b) => (b.onclick = () => mailPreview(`dues=${b.dataset.mail}&year=${year}`, 'Vorschau Beitragsrechnung')));
+  el.querySelectorAll('.dues-jahr').forEach((c) => (c.onchange = () => {
+    const neu = [...el.querySelectorAll('.dues-jahr')].filter((x) => x.checked).map((x) => Number(x.value));
+    if (!neu.length) { c.checked = true; return; }   // mindestens ein Jahr
+    safe(() => duesDialog(neu));
+  }));
+  el.querySelectorAll('[data-mail]').forEach((b) => (b.onclick = () => mailPreview(`dues=${b.dataset.mail}&years=${years.join(',')}`, 'Vorschau Beitragsrechnung')));
   el.querySelector('#issue-dues').onclick = (e) => safe(async () => {
     e.target.disabled = true;
     let result;
     try {
-      result = await api('/api/dues', { year, ids: [...chosen].filter((id) => ready(byId.get(id))) });
+      result = await api('/api/dues', { years, ids: [...chosen].filter((id) => ready(byId.get(id))) });
     } catch (err) { zaehlen(); throw err; }   // nur bei Fehler: danach zeigt dasselbe Dialogfenster das Ergebnis
     await refresh();
     afterIssue(result.ids, result.ids.length === 1 ? 'Beitragsrechnung' : 'Beitragsrechnungen');
@@ -127,7 +134,7 @@ export function invoices(main) {
       <button type="button" class="btn primary" data-send-picked>${icon('mail', 16)} Per E-Mail senden …</button></div>` : ''}
     <section class="panel" style="padding:6px 12px">${shown.length ? table([html`<input type="checkbox" data-all aria-label="Alle angezeigten auswählen" ${shown.every((i) => selected.has(i.id)) ? 'checked' : ''}>`, 'Nummer', 'Empfänger', 'Fällig', { label: 'Betrag', className: 'num' }, { label: 'Offen', className: 'num' }, 'Status', 'Versand', ''],
       shown.map((i) => html`<tr><td><input type="checkbox" data-pick="${i.id}" ${selected.has(i.id) ? 'checked' : ''} aria-label="${i.number} auswählen"></td>
-        <td class="nowrap"><strong style="font-weight:600">${i.number}</strong><span class="sub">${i.kind === 'dues' ? 'Beitrag ' + i.year : 'Rechnung'}</span></td>
+        <td class="nowrap"><strong style="font-weight:600">${i.number}</strong><span class="sub">${i.kind === 'dues' ? 'Beitrag ' + (i.jahre || i.year) : 'Rechnung'}</span></td>
         <td>${i.recipient}<span class="sub">${i.mail_to || 'keine E-Mail'}</span></td><td>${date(i.due)}</td><td class="num">${eur(i.total)}</td>
         <td class="num">${i.status === 'cancelled' ? '—' : eur(i.total - i.paid)}</td><td>${invoiceBadge(i)}</td><td>${mailBadge(i)}</td>
         <td style="white-space:nowrap"><a class="btn small" href="/api/invoice.pdf?id=${i.id}" target="_blank" rel="noopener">PDF</a>

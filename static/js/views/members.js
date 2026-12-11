@@ -421,7 +421,7 @@ export function account(id, { back = null, tab = null } = {}) {
       konto: () => html`<div data-account></div>${mandateSection({ ...m, ...f })}
         <h3>Rechnungen</h3>${(() => { const inv = store.data.invoices.filter((i) => i.member_id === id);
           return inv.length ? table(['Jahr', 'Rechnung', { label: 'Forderung', className: 'num' }, { label: 'Bezahlt', className: 'num' }, 'Status'],
-            inv.map((i) => html`<tr><td>${i.year || date(i.issued)}</td><td>${i.number}</td><td class="num">${eur(i.total)}</td><td class="num">${eur(i.paid)}</td><td>${invoiceBadge(i)}</td></tr>`))
+            inv.map((i) => html`<tr><td>${i.jahre || i.year || date(i.issued)}</td><td>${i.number}</td><td class="num">${eur(i.total)}</td><td class="num">${eur(i.paid)}</td><td>${invoiceBadge(i)}</td></tr>`))
             : empty('Keine Rechnungen', 'Beitragslauf unter „Rechnungen“ starten.'); })()}`,
       verlauf: () => history(a.verlauf),
     };
