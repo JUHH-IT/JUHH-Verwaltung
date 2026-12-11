@@ -334,6 +334,51 @@ class HttpTests(unittest.TestCase):
         request('/api/logout',{},csrf)
         with self.assertRaises(urllib.error.HTTPError) as cm:request('/api/data')
         self.assertEqual(cm.exception.code,401)
+    def test_gesamtdaten_zwischengespeichert_und_stand(self):
+        # Mehrere Personen (0.69): gleiche Gesamtdaten werden einmal berechnet, jede Änderung – auch über eine andere Verbindung – ergibt
+        # einen neuen Stand; die Abfrage des Stands im Hintergrund hält die Sitzung nicht wach
+        from unittest import mock
+        jar=http.cookiejar.CookieJar();client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        def request(path,data=None,csrf=None):
+            headers={'Origin':self.url,**({'Content-Type':'application/json'} if data is not None else {}),**({'X-CSRF-Token':csrf} if csrf else {})}
+            return client.open(urllib.request.Request(self.url+path,json.dumps(data).encode() if data is not None else None,headers))
+        app.SESSIONS.clear();csrf=anmelden(request)
+        echt=Store.snapshot;berechnet=[]
+        def zaehlen(store,year): berechnet.append(year);return echt(store,year)
+        with mock.patch.object(Store,'snapshot',zaehlen):
+            erst=json.load(request('/api/data?year=2026'));zweit=json.load(request('/api/data?year=2026'))
+            self.assertEqual((erst,len(berechnet)),(zweit,1))                                          # zweiter Abruf aus dem Zwischenspeicher
+            self.assertEqual(json.load(request('/api/stand'))['stand'],erst['stand'])
+            json.load(request('/api/data?year=2025'));self.assertEqual(len(berechnet),2)                # anderes Jahr: eigener Eintrag
+            fremd=Store(app.DB)
+            try:
+                with fremd.db: fremd.audit('Andere Person','Testeintrag',{})                          # z. B. verwaltung.py oder ein anderer Thread
+            finally: fremd.db.close()
+            neu=json.load(request('/api/stand'))['stand'];self.assertNotEqual(neu,erst['stand'])
+            dritt=json.load(request('/api/data?year=2026'))
+            self.assertEqual((dritt['stand'],len(berechnet)),(neu,3))
+            self.assertEqual(dritt['audit'][0]['action'],'Testeintrag')
+            ohne=urllib.request.Request(self.url+'/api/data?year=2026',headers={'Origin':self.url,'Accept-Encoding':'identity'})
+            self.assertEqual(json.load(client.open(ohne)),dritt)                                        # auch ohne gzip dieselben Daten
+        s=next(v for v in app.SESSIONS.values() if v['actor']==NAME)
+        s['seen']-=600;vorher=s['seen'];request('/api/stand');self.assertEqual(s['seen'],vorher)       # Hintergrundabfrage: keine Aktivität
+        request('/api/status');self.assertGreater(s['seen'],vorher)
+        s['seen']-=app.IDLE_MINUTES*60+1
+        with self.assertRaises(urllib.error.HTTPError) as cm: request('/api/stand')
+        self.assertEqual(cm.exception.code,401)                                                         # untätig: Sitzung endet trotzdem
+    def test_mitglied_speichern_mit_stand(self):
+        jar=http.cookiejar.CookieJar();client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+        def request(path,data=None,csrf=None):
+            headers={'Origin':self.url,**({'Content-Type':'application/json'} if data is not None else {}),**({'X-CSRF-Token':csrf} if csrf else {})}
+            return client.open(urllib.request.Request(self.url+path,json.dumps(data).encode() if data is not None else None,headers))
+        app.SESSIONS.clear();csrf=anmelden(request)
+        angaben={'number':'ST1','first_name':'Erika','last_name':'Stand','street':'Testweg 1','zip':'20095','city':'Hamburg','birth':'2001-01-01','joined':'2024-01-01','kv':'5100'}
+        mid=json.load(request('/api/member',angaben,csrf))['id']
+        stand=json.load(request(f'/api/member-account?id={mid}'))['member']['stand']
+        request('/api/member-update',{**angaben,'id':mid,'city':'Norderstedt','zip':'22846','stand':stand},csrf)
+        with self.assertRaises(urllib.error.HTTPError) as cm: request('/api/member-update',{**angaben,'id':mid,'stand':stand},csrf)
+        self.assertEqual(cm.exception.code,400);self.assertIn('Inzwischen hat jemand anderes',json.load(cm.exception)['error'])
+        self.assertEqual(json.load(request(f'/api/member-account?id={mid}'))['member']['city'],'Norderstedt')
     def test_importvorschauen_begrenzt(self):
         # Importvorschauen im Arbeitsspeicher: höchstens PREVIEWS_PER_ACTOR je Person und PREVIEWS_MAX insgesamt, Abgelaufenes fällt bei
         # jedem Einfügen, Abmelden der letzten Sitzung räumt die eigenen auf – egal welcher der neun Vorschau-Wege sie anlegt

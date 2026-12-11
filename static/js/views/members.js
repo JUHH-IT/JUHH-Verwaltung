@@ -267,7 +267,7 @@ export function memberDialog(m = null, { preset = null, onSaved = null } = {}) {
       const { dues_mode: mode, ...fields } = Object.fromEntries(new FormData(form));
       const data = { ...fields, ...flags, dues: mode === 'fixed' ? form.dues.value : '' };   // automatisch = kein fester Betrag
       if (mode === 'fixed' && !data.dues.trim()) throw new Error('Bitte den festen Jahresbeitrag eintragen oder „automatisch nach Alter“ wählen.');
-      const saved = m ? await api('/api/member-update', { ...data, id: m.id }) : await api('/api/member', data);
+      const saved = m ? await api('/api/member-update', { ...data, id: m.id, stand: m.stand }) : await api('/api/member', data);
       el.close();
       if (onSaved) { await refresh(); return onSaved(saved.id); }   // z. B. Klärfall: Mitglied ist angelegt, jetzt gleich zuordnen
       await refresh();

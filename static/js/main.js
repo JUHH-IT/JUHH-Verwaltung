@@ -146,7 +146,31 @@ function renderShell() {
   });
   root.querySelector('#darstellung').onclick = () => { setMenu(false); darstellungDialog(); };
   Promise.resolve(page.view(root.querySelector('#main'))).catch((e) => toast(e.message || String(e), true));
+  standZeigen();
 }
+
+// Änderungen anderer (ab 0.69): alle 30 Sekunden – nur bei sichtbarem Tab und ohne die Sitzung wachzuhalten (Server: /api/stand) –
+// fragt die Oberfläche den Datenstand ab. Weicht er vom geladenen ab, erscheint ein Hinweis; neu geladen wird erst auf Klick,
+// damit nichts unter offenen Eingaben wegspringt.
+const STAND_SEKUNDEN = 30;
+let serverStand = '';
+let geladen = null;
+function standZeigen() {
+  if (store.data !== geladen) { geladen = store.data; serverStand = ''; }   // frisch geladen: mindestens so neu wie die letzte Abfrage
+  document.getElementById('stand-hinweis').hidden = !root.querySelector('.shell') || !serverStand || serverStand === store.data?.stand;
+}
+async function standPruefen() {
+  if (document.hidden || !root.querySelector('.shell')) return;
+  try {
+    const response = await fetch('/api/stand');
+    if (!response.ok) return;   // abgelaufen, gesperrt, belegt: das meldet die nächste Aktion
+    serverStand = (await response.json()).stand || '';
+  } catch { return; /* keine Verbindung: beim nächsten Mal */ }
+  standZeigen();
+}
+setInterval(standPruefen, STAND_SEKUNDEN * 1000);
+document.addEventListener('visibilitychange', standPruefen);
+document.querySelector('#stand-hinweis button').onclick = () => safe(refresh);
 
 async function start(user) {
   store.user = user;
@@ -323,6 +347,7 @@ function restart(notice = '') {
   if (relogin) return;
   relogin = true;
   while (closeTop()) { /* alle Ebenen schließen */ }
+  document.getElementById('stand-hinweis').hidden = true;   // gehört zur abgelaufenen Sitzung
   boot(notice).finally(() => { relogin = false; });
 }
 onUnauthorized(() => restart('Die Sitzung ist abgelaufen. Bitte erneut anmelden.'));
