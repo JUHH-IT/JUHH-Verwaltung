@@ -146,6 +146,11 @@ Einrichtung und Verwaltung stehen in `SERVER.md`.
 - **Neue Programmversion (ab 0.33):** Der Server kann freigegebene Versionen direkt aus dem privaten GitHub-Repository
   holen: `sudo ju-finanzen aktualisieren` (`SERVER.md`, „Weg B“). Bei GitHub liegt nur das Programm – die Daten bleiben
   auf dem Server.
+- **Nachts automatisch (ab 0.72):** Um 04:00 installiert der Server die neueste freigegebene Version, um 04:10 die Updates
+  von Ubuntu, und – wenn eingeschaltet – startet er danach neu, falls ein Update das braucht. Wer morgens nachsehen will:
+  Seite Sicherheit, Übersicht → Server & Daten, Bericht des Serverschutzes, Zeile „Programm-Update nachts“. Steht dort „gescheitert“,
+  läuft die bisherige Version weiter. Versionen, nach denen etwas von Hand zu tun ist, installiert der Server nachts
+  nicht – dann `sudo ju-finanzen aktualisieren`.
 
 ## Aufbau der Oberfläche
 

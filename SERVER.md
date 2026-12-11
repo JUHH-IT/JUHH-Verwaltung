@@ -404,11 +404,12 @@ Schalter stehen in `/etc/ju-finanzen/haertung.conf` (legt der erste Lauf an; Vor
 | 2 | `SPERRLISTE=ja` | Spamhaus DROP (IPv4 und IPv6) täglich laden, prüfen, in die Tabelle übernehmen | gering |
 | 3 | `FAIL2BAN=ja` | fail2ban für SSH (5 Fehlversuche in 10 Minuten → 1 Stunde, wachsend bis 1 Woche) und „recidive“ (3 Sperren an einem Tag → 1 Woche, alle Ports) | gering |
 | 4 | `KERN=ja` | Kern-Einstellungen in `/etc/sysctl.d/80-ju-haertung.conf`, sofort wirksam | gering |
-| 5 | `UPDATES=ja`, `UPDATES_NEUSTART=nein` | `unattended-upgrades` sicherstellen; Neustart nach Kernel-Updates nur melden | gering |
+| 5 | `UPDATES=ja`, `UPDATES_ALLE=ja`, `UPDATES_NEUSTART=nein` | `unattended-upgrades` sicherstellen; Paketlisten 03:50, Updates 04:10 deutscher Zeit; mit `UPDATES_ALLE` auch die übrigen Updates von Ubuntu und Tailscale; Neustart nach Kernel-Updates nur melden (`ja`: gleich nach den Updates) | gering |
 | 6 | `DOCKER_AUS=ja` | Docker und containerd abschalten, wenn kein Container existiert (sonst nur melden); weitere unnötige Dienste nur melden | gering |
 | 7 | `SSH=ja` | SSH-Grundhärtung in `/etc/ssh/sshd_config.d/00-ju-haertung.conf` | gering |
 | 8 | `DATEIEN=ja` | Rechte von `/etc/ju-finanzen`, Geheimnisdateien und Sicherungsordnern; keine Speicherabzüge; journald begrenzt | gering |
 | 9 | `STATUS=ja` | Statusbericht alle 15 Minuten nach `/var/lib/ju-serverschutz/status.json` | keines |
+| 10 | `PROGRAMM_UPDATES=ja` | ab 0.72: freigegebene Version des Programms nachts um 04:00 installieren (nur mit Git-Checkout in `/opt/ju-finanzen/quelle`; „Updates“ → „Nachts automatisch“) | mittel |
 | – | `SSH_NUR_SCHLUESSEL=nein`, `SSH_NUR_TAILSCALE=nein` | riskant – setzt nur der Befehl selbst nach bestandenem Nachweis (siehe „SSH“) | mittel |
 | – | `SSH_NEU_JE_MINUTE=12`, `NIE_SPERREN=` | Takt neuer SSH-Verbindungen je Quelle; eigene Adressen, die nie gesperrt werden | – |
 
@@ -463,9 +464,17 @@ für root, `protected_*`, `suid_dumpable=0`. Strengere vorhandene Werte bleiben.
 - ufw setzt beim Start eigene Werte aus `/etc/ufw/sysctl.conf`; dort stellt der Befehl die betroffenen Zeilen auf
   dieselben Werte (sonst stellte ufw z. B. das Protokollieren wieder ab) und merkt sich je Zeile den alten Wert.
 
-**5 Updates.** `/etc/apt/apt.conf.d/52ju-haertung`: Paketlisten und Sicherheitsupdates täglich, kein automatischer Neustart
-(`UPDATES_NEUSTART=ja`: Neustart um 04:30). Steht ein Neustart aus, meldet es der Statusbericht: `sudo reboot` zu einer
-passenden Zeit. Tailscale kommt aus einer eigenen Paketquelle: `sudo tailscale set --auto-update`. Keycloak: Abschnitt 6.
+**5 Updates.** `/etc/apt/apt.conf.d/52ju-haertung`: Paketlisten und Updates täglich; die Zeiten stehen in
+`/etc/systemd/system/apt-daily.timer.d/ju-haertung.conf` (03:50) und `apt-daily-upgrade.timer.d/ju-haertung.conf` (04:10,
+`Persistent=false`), beide deutsche Zeit, ohne Zufallsverzögerung. `UPDATES_ALLE=ja` ergänzt die Herkunft
+`${distro_id}:${distro_codename}-updates` und die Paketquelle von Tailscale (`origin=Tailscale,label=Tailscale`); sonst
+nur Sicherheitsupdates. Kein automatischer Neustart (`UPDATES_NEUSTART=ja`: gleich nach den Updates der Nacht, wenn
+`/run/reboot-required` besteht). Steht ein Neustart aus, meldet es der Statusbericht. Keycloak: Abschnitt 6.
+
+**10 Programm-Update nachts.** Units `ju-finanzen-aktualisieren.service` (`aktualisieren.sh --nachts`, höchstens 30 Minuten)
+und `.timer` (04:00 deutscher Zeit, `Persistent=false`); nur, wenn `/opt/ju-finanzen/quelle` ein Git-Checkout ist.
+Ablauf und Grenzen: Abschnitt „Updates“ → „Nachts automatisch“. Ändert eine neue Version diese Units oder andere
+Maßnahmen der Härtung, steht `haerten` für sie in `server/HANDARBEIT` – nachts wird sie dann nicht installiert.
 
 **7 SSH.** Ohne Schalter nur Gefahrloses: `MaxAuthTries 3`, `LoginGraceTime 30`, `X11Forwarding no`,
 `AllowAgentForwarding no`, `AllowTcpForwarding local` (der Tunnel zur Keycloak-Konsole aus Abschnitt 6 geht weiter),
@@ -615,10 +624,36 @@ Sperrliste, Schutztabelle, Kern-Einstellungen und Updates gelten dann unverände
 
   Der Befehl installiert nur freigegebene Versionen: ein Tag `v<Version>` auf einem Stand von `main` selbst (erste Eltern, kein Zwischenstand eines zusammengeführten
   Zweigs; ab 0.62), jetzt im Repository
-  steht und zur Programmversion passt. Nie automatisch und nie eine ältere als die laufende. Wurde ein Tag
+  steht und zur Programmversion passt. Nie eine ältere als die laufende. Wurde ein Tag
   nachträglich versetzt oder im Ordner `/opt/ju-finanzen/quelle` etwas von Hand geändert oder hinzugefügt, bricht er ab.
   Nach `install.sh --zurueck` holt der Befehl ohne Versionsangabe wieder die neueste Version – also die, von der gerade
   zurückgeschaltet wurde. Erst wieder aufrufen, wenn eine korrigierte Version freigegeben ist.
+  Was nach einem Update von Hand zu tun ist, steht je Version in `server/HANDARBEIT`; der Befehl zeigt es vor und nach
+  der Installation.
+
+### Nachts automatisch (ab 0.72)
+
+Ist das Programm aus GitHub installiert, richtet `sudo ju-finanzen haerten` (Maßnahme 10, Schalter
+`PROGRAMM_UPDATES=ja`) den Zeitgeber `ju-finanzen-aktualisieren.timer` ein. Jede Nacht (deutsche Zeit):
+
+| Uhrzeit | Was | Schalter in `/etc/ju-finanzen/haertung.conf` |
+| --- | --- | --- |
+| 04:00 | neueste **freigegebene** Version des Programms installieren (`aktualisieren.sh --nachts`) | `PROGRAMM_UPDATES=ja` |
+| 03:50 / 04:10 | Paketlisten holen / Updates von Ubuntu einspielen | `UPDATES=ja`; `UPDATES_ALLE=ja`: außer Sicherheitsupdates auch die übrigen von Ubuntu und Tailscale |
+| direkt danach | Neustart, wenn ein Update ihn braucht (Kernel) | `UPDATES_NEUSTART=nein` (Vorgabe) – auf `ja` stellen |
+
+- Freigeben bleibt die eine Entscheidung: Ohne Release (Tag `v<Version>`) installiert der Server nichts. Die Prüfungen
+  sind dieselben wie von Hand.
+- Nachts **nicht** installiert werden: eine Version, für die (oder für eine übersprungene davor) eine Zeile in
+  `server/HANDARBEIT` steht; eine Version, von der `install.sh --zurueck` zurückgeschaltet hat; eine Version, deren
+  Installation scheiterte. Beides merkt sich `/opt/ju-finanzen/nachts-angehalten` – erst eine neuere Version wird nachts
+  wieder installiert. `sudo ju-finanzen aktualisieren` von Hand gilt immer und hebt die Sperre nach Erfolg auf.
+- War der Server um 04:00 bzw. 04:10 aus, holt er nichts tagsüber nach (`Persistent=false`) – sonst spielte er Updates
+  ein und startete ggf. neu, während jemand arbeitet.
+- Ergebnis jedes Laufs: `/opt/ju-finanzen/update-ergebnis` (nur feste Wörter und Versionen). `sudo ju-finanzen schutz-status`
+  und das Lagebild zeigen es als „Programm-Update nachts“; eine gescheiterte Installation ist dort **kritisch**.
+- Protokoll: `sudo journalctl -u ju-finanzen-aktualisieren`; nächste Läufe: `systemctl list-timers 'apt-daily*' 'ju-finanzen-aktualisieren*'`.
+- Abschalten: `PROGRAMM_UPDATES=nein` (bzw. `UPDATES_ALLE`, `UPDATES_NEUSTART`) eintragen und `sudo ju-finanzen haerten`.
 
 Jede Version liegt in einem eigenen Ordner. Die Daten bleiben unverändert, und das Programm sichert die Datenbank
 vor dem ersten Start einer neuen Version. Startet die neue Version nicht, schaltet das Skript automatisch zurück.
@@ -712,11 +747,18 @@ Ein Neustart während eines E-Mail-Versands hält den Versand nach der aktuellen
     löschen oder versetzen, keine Zweige mit Namen `v*` anlegen. Tags `v*` anlegen dürfen nur Lennert und der
     Release-Ablauf („Restrict creations“); „Allow rebase merging“ ausschalten, weil Zwischenstände sonst erste Eltern
     von `main` werden (offener Punkt aus dem Audit, Einstellung bei GitHub).
-  - Der Schlüssel des Servers darf nur lesen. Der Server holt Updates nie von selbst, nur auf Befehl.
+  - Der Schlüssel des Servers darf nur lesen. Ab 0.72 installiert der Server freigegebene Versionen nachts von selbst
+    (`PROGRAMM_UPDATES`, Abschnitt „Updates“) – die Freigabe bei GitHub ist damit die einzige Hürde vor dem Server.
+    Ohne nächtliches Update (`PROGRAMM_UPDATES=nein`) holt er sie nur auf Befehl.
   - Daten, Sicherungen, Kennwörter und Schlüssel nie ins Repository, in Issues oder Pull Requests (`test_repo.py`).
 
 ## Fehlersuche
 
+- **„Programm-Update nachts“ im Statusbericht:** `sudo journalctl -u ju-finanzen-aktualisieren -n 80` zeigt den letzten
+  Lauf. „gescheitert“: Die neue Version startete nicht, die bisherige läuft weiter, nachts gibt es keinen zweiten Versuch –
+  Ursache klären, dann eine korrigierte Version freigeben oder von Hand `sudo ju-finanzen aktualisieren`. „angehalten:
+  Prüfung … gescheitert“: `sudo ju-finanzen aktualisieren --pruefen` nennt den Grund (z. B. versetzter Tag, Dateien in der
+  Quelle von Hand geändert). „nicht eingerichtet“: `sudo ju-finanzen haerten`.
 - **`ju-finanzen aktualisieren` meldet „Abruf fehlgeschlagen“:** `sudo git -C /opt/ju-finanzen/quelle fetch --tags origin`
   zeigt die Ursache. „Permission denied (publickey)“: Der Deploy key fehlt im Repository oder wurde entfernt.
   „would clobber existing tag“: Eine freigegebene Version wurde nachträglich versetzt – nicht installieren, klären.

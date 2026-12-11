@@ -375,7 +375,8 @@ AENDERND = re.compile(r'^(systemctl (enable|disable|start|stop|restart|reload|tr
 UFW_AENDERND = re.compile(r'^ufw (allow|delete|default|--force|reload|reset|deny|limit|insert)')
 # was ein Lauf außerhalb der gesicherten Dateien hinterlässt: Sicherungen, Arbeitsdaten des Serverschutzes, Sperre, leeres Protokoll
 NEBENBEI = ('aufrufe.log', 'proc/self', 'zustand', 'var/backups', 'var/lib/ju-serverschutz', 'run/ju-haertung.lock', 'var/log/fail2ban.log',
-            'etc/fail2ban', 'etc/security', 'etc/sysctl.d', 'etc/apt', 'etc/systemd/journald.conf.d')
+            'etc/fail2ban', 'etc/security', 'etc/sysctl.d', 'etc/apt', 'etc/systemd/journald.conf.d',
+            'etc/systemd/system/apt-daily.timer.d', 'etc/systemd/system/apt-daily-upgrade.timer.d')
 LIB = 'var/lib/ju-serverschutz'
 # Planung der Rücknahme, in dieser Reihenfolge: Units einlesen, Timer der Frist starten, Timer für den Neustart einschalten
 PLAN = ['systemctl daemon-reload', 'systemctl restart ju-haertung-ruecknahme.timer', 'systemctl enable -q ju-haertung-neustart.timer']
@@ -1358,6 +1359,90 @@ class HaertenTests(unittest.TestCase):
         self.s.datei('etc/ju-finanzen/haertung.conf', self.s.lies('etc/ju-finanzen/haertung.conf').replace('FIREWALL=ja', 'FIREWALL=nein'))
         self.assertEqual(staende()['sperrliste'], ('hinweis', 'Liste vorhanden, wirkt aber nicht (FIREWALL=nein)'))
 
+    def test_updates_nachts_zeiten_quellen_und_neustart(self):
+        out = self.anwenden()
+        apt = self.s.lies('etc/apt/apt.conf.d/52ju-haertung')
+        self.assertIn('\nUnattended-Upgrade::Allowed-Origins { "${distro_id}:${distro_codename}-updates"; };\n', apt)
+        self.assertIn('\nUnattended-Upgrade::Origins-Pattern { "origin=Tailscale,label=Tailscale"; };\n', apt)
+        self.assertIn('\nUnattended-Upgrade::Automatic-Reboot "false";\nUnattended-Upgrade::Automatic-Reboot-Time "now";\n', apt)
+        for timer, zeit in (('apt-daily.timer', '03:50'), ('apt-daily-upgrade.timer', '04:10')):
+            text = self.s.lies(f'etc/systemd/system/{timer}.d/ju-haertung.conf')
+            self.assertIn(f'\n[Timer]\nOnCalendar=\nOnCalendar=*-*-* {zeit}:00 Europe/Berlin\nRandomizedDelaySec=0\n', text)
+            self.assertEqual('Persistent=false' in text, timer == 'apt-daily-upgrade.timer')   # Updates nie tagsüber nachholen
+        self.assertIn('systemctl daemon-reload', self.s.aufrufe())
+        self.assertNotIn('Tailscale kommt aus einer eigenen Paketquelle', out)
+        self.assertIn('5. Automatische Updates (Ubuntu, 04:10)', out)
+        conf = self.s.lies('etc/ju-finanzen/haertung.conf')
+        self.s.datei('etc/ju-finanzen/haertung.conf', conf.replace('UPDATES_ALLE=ja', 'UPDATES_ALLE=nein')
+                     .replace('UPDATES_NEUSTART=nein', 'UPDATES_NEUSTART=ja'))
+        (self.s.w / 'run/reboot-required').write_text('', encoding='utf-8')
+        out = self.anwenden()
+        apt = self.s.lies('etc/apt/apt.conf.d/52ju-haertung')
+        self.assertNotIn('Allowed-Origins', apt)
+        self.assertNotIn('Origins-Pattern', apt)
+        self.assertIn('Unattended-Upgrade::Automatic-Reboot "true";', apt)
+        self.assertIn('nur mit UPDATES_ALLE=ja nachts aktualisiert', out)
+        self.assertIn('startet der Server danach neu', out)
+        self.gut('status-schreiben')
+        stand = {p['id']: (p['stand'], p['detail']) for p in json.loads(self.s.lies(f'{LIB}/status.json'))['pruefungen']}
+        self.assertEqual(stand['neustart'], ('hinweis', 'nach einem Update steht ein Neustart aus – kommt nach den Updates der Nacht'))
+        self.assertEqual(stand['updates'], ('ok', 'eingeschaltet'))
+        self.s.datei('etc/ju-finanzen/haertung.conf', conf.replace('UPDATES=ja', 'UPDATES=nein'))
+        self.anwenden()
+        for weg in ('etc/apt/apt.conf.d/52ju-haertung', 'etc/systemd/system/apt-daily.timer.d/ju-haertung.conf',
+                    'etc/systemd/system/apt-daily-upgrade.timer.d/ju-haertung.conf'):
+            self.assertFalse((self.s.w / weg).exists(), weg)
+
+    def test_programm_update_nachts(self):
+        timer, dienst = 'etc/systemd/system/ju-finanzen-aktualisieren.timer', 'etc/systemd/system/ju-finanzen-aktualisieren.service'
+
+        def stand():
+            self.gut('status-schreiben')
+            pruefungen = {p['id']: (p['stand'], p['detail']) for p in json.loads(self.s.lies(f'{LIB}/status.json'))['pruefungen']}
+            return pruefungen.get('programm_update')
+
+        def ergebnis(**werte):
+            self.s.datei('opt/ju-finanzen/update-ergebnis', ''.join(f'{k}={v}\n' for k, v in werte.items()))
+            return stand()
+
+        out = self.anwenden()                       # Installation aus dem Paket: kein Git-Checkout, nichts einzurichten
+        self.assertIn('kein Git-Checkout', out)
+        self.assertFalse((self.s.w / timer).exists())
+        self.assertIsNone(stand())
+        (self.s.w / 'opt/ju-finanzen/quelle/.git').mkdir(parents=True)
+        out = self.anwenden()
+        self.assertIn('10. Programm-Update nachts (04:00)', out)
+        self.assertIn('Risiko:   mittel. Um 04:00 installiert der Server', out)
+        for name in (timer, dienst):
+            self.assertEqual(self.s.lies(name), (ROOT / 'server' / 'haertung' / Path(name).name).read_text(encoding='utf-8'))
+        self.assertEqual((self.s.lies('zustand/enabled-ju-finanzen-aktualisieren.timer').strip(),
+                          self.s.lies('zustand/active-ju-finanzen-aktualisieren.timer').strip()), ('enabled', 'active'))
+        self.assertEqual(stand(), ('ok', 'eingeschaltet, täglich 04:00 – noch kein Lauf'))
+        nachts = {'zeit': '2026-12-12T03:00:05+00:00', 'art': 'nachts'}
+        self.assertEqual(ergebnis(**nachts, ergebnis='installiert', von='0.72', auf='0.73', grund=''),
+                         ('ok', '0.72 → 0.73 installiert (12.12. 04:00)'))
+        self.assertEqual(ergebnis(**nachts, ergebnis='aktuell', von='0.73', auf='0.73'), ('ok', 'Version 0.73 ist aktuell (geprüft 12.12. 04:00)'))
+        self.assertEqual(ergebnis(**nachts, ergebnis='handarbeit', von='0.73', auf='0.75')[0], 'hinweis')
+        self.assertEqual(ergebnis(**nachts, ergebnis='angehalten', von='0.72', auf='0.73', grund='zurueck')[0], 'hinweis')
+        self.assertEqual(ergebnis(**nachts, ergebnis='abruf', von='0.73', auf='')[0], 'hinweis')
+        self.assertEqual(ergebnis(**nachts, ergebnis='gestoppt', von='0.73', auf='')[0], 'kritisch')
+        self.assertEqual(ergebnis(zeit='2026-07-01T14:30:00+00:00', art='hand', ergebnis='angehalten', von='0.72', auf='0.73', grund='fehlgeschlagen'),
+                         ('kritisch', 'Installation von 0.73 gescheitert (01.07. 16:30, von Hand), 0.72 läuft weiter; nachts kein neuer Versuch – '
+                                      'sudo journalctl -u ju-finanzen-aktualisieren'))
+        self.assertEqual(ergebnis(zeit='gestern', art='nachts', ergebnis='aktuell', von='0.73; rm -rf /', auf='0.73'),
+                         ('ok', 'Version ? ist aktuell (geprüft Zeit unbekannt)'))                  # nur Versionsnummern, nie fremder Text
+        self.assertEqual(ergebnis(**nachts, ergebnis='irgendwas'), ('hinweis', 'Ergebnis des letzten Laufs nicht lesbar'))
+        self.s.zustand('active-ju-finanzen-aktualisieren.timer', 'inactive\n')
+        self.assertEqual(stand(), ('hinweis', 'nicht eingerichtet: sudo ju-finanzen haerten'))
+        self.anwenden()                                                     # schaltet den Zeitgeber wieder ein
+        conf = self.s.lies('etc/ju-finanzen/haertung.conf')
+        self.s.datei('etc/ju-finanzen/haertung.conf', conf.replace('PROGRAMM_UPDATES=ja', 'PROGRAMM_UPDATES=nein'))
+        self.anwenden()
+        self.assertFalse((self.s.w / timer).exists() or (self.s.w / dienst).exists())
+        self.assertEqual(self.s.lies('zustand/enabled-ju-finanzen-aktualisieren.timer').strip(), 'disabled')
+        self.assertEqual(stand(), ('hinweis', 'abgeschaltet (PROGRAMM_UPDATES=nein) – neue Versionen nur von Hand'))
+        self.assertIn('Alles war bereits umgesetzt', self.anwenden())
+
     def test_bericht_kommt_in_der_anwendung_an(self):
         # schutz.py (ab 0.39) liest die Datei, die serverschutz.py schreibt: jede Prüfung unverändert, die Zahlen, die Zeit
         self.anwenden()
@@ -1410,11 +1495,18 @@ class EinbindungTests(unittest.TestCase):
             self.assertEqual(sum(wort in z for z in hilfe), 1, wort)
         for unit in ('ju-serverschutz.service', 'ju-serverschutz-liste.service', 'ju-serverschutz-liste.timer',
                      'ju-serverschutz-status.service', 'ju-serverschutz-status.timer', 'ju-haertung-ruecknahme.service',
-                     'ju-haertung-neustart.timer'):
+                     'ju-haertung-neustart.timer', 'ju-finanzen-aktualisieren.service', 'ju-finanzen-aktualisieren.timer'):
             text = (ROOT / 'server' / 'haertung' / unit).read_text(encoding='utf-8')
             self.assertNotIn('flush ruleset\n', text.replace('„flush ruleset“', ''))
             for zeile in re.findall(r'^Exec\w+=-?(\S+)', text, re.M):
-                self.assertIn(zeile, ('/usr/sbin/nft', '/opt/ju-finanzen/current/server/haerten.sh'))
+                self.assertIn(zeile, ('/usr/sbin/nft', '/opt/ju-finanzen/current/server/haerten.sh', '/opt/ju-finanzen/current/server/aktualisieren.sh'))
+        # Programm-Update nachts: nur freigegebene Versionen, 04:00 deutscher Zeit, nie tagsüber nachholen
+        update = (ROOT / 'server' / 'haertung' / 'ju-finanzen-aktualisieren.service').read_text(encoding='utf-8')
+        self.assertEqual(re.findall(r'^ExecStart=(.*)$', update, re.M), ['/opt/ju-finanzen/current/server/aktualisieren.sh --nachts'])
+        self.assertNotIn('ProtectHome', update)                        # der Zugangsschlüssel für GitHub liegt in /root/.ssh
+        zeitgeber = (ROOT / 'server' / 'haertung' / 'ju-finanzen-aktualisieren.timer').read_text(encoding='utf-8')
+        for zeile in ('OnCalendar=*-*-* 04:00:00 Europe/Berlin', 'Persistent=false', 'WantedBy=timers.target'):
+            self.assertIn(f'\n{zeile}\n', zeitgeber)
         # beim Start: erst die Regeln, dann die Sperrliste – deren Fehlen oder Scheitern lässt die Regeln stehen
         schutz = (ROOT / 'server' / 'haertung' / 'ju-serverschutz.service').read_text(encoding='utf-8')
         self.assertEqual(re.findall(r'^ExecStart=(.*)$', schutz, re.M), ['/usr/sbin/nft -f /var/lib/ju-serverschutz/ju_schutz.nft',

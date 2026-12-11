@@ -22,12 +22,15 @@ import subprocess
 import sys
 import time
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 W = os.environ.get('WURZEL', '').rstrip('/')
 LIB = '/var/lib/ju-serverschutz'
 CONF = '/etc/ju-finanzen/haertung.conf'
 SYSCTL = '/etc/sysctl.d/80-ju-haertung.conf'
 LAEUFE = '/var/backups/ju-haertung'
+QUELLE = '/opt/ju-finanzen/quelle'                    # Git-Checkout: nur dann gibt es das nächtliche Programm-Update
+UPDATE_ERGEBNIS = '/opt/ju-finanzen/update-ergebnis'  # schreibt server/aktualisieren.sh nach jedem Lauf
 VERSION = 1
 
 MAX_BYTES = 2_000_000
@@ -398,6 +401,49 @@ def aktiv(unit):
     return befehl('systemctl', 'is-active', unit)[1].strip() == 'active'
 
 
+# Ergebnis von aktualisieren.sh → (Stand, Text); {von}, {auf} sind Versionen, {zeit} die Zeit des Laufs (mit „von Hand“)
+UPDATE_TEXTE = {
+    'aktuell': ('ok', 'Version {von} ist aktuell (geprüft {zeit})'),
+    'installiert': ('ok', '{von} → {auf} installiert ({zeit})'),
+    'handarbeit': ('hinweis', '{auf} ist freigegeben, braucht aber Handarbeit – nachts nicht installiert ({zeit}): '
+                              'sudo ju-finanzen aktualisieren'),
+    'angehalten': ('hinweis', 'angehalten nach dem Zurückschalten von {auf} – nachts erst wieder eine neuere Version ({zeit}); '
+                              'von Hand: sudo ju-finanzen aktualisieren'),
+    'abruf': ('hinweis', 'GitHub nicht erreichbar (Netz oder Zugangsschlüssel) – {zeit}; nächster Versuch um 04:00'),
+    'gestoppt': ('kritisch', 'angehalten ({zeit}): Prüfung der Quelle oder der Freigabe gescheitert – '
+                             'sudo ju-finanzen aktualisieren --pruefen nennt den Grund'),
+    'fehlgeschlagen': ('kritisch', 'Installation von {auf} gescheitert ({zeit}), {von} läuft weiter; nachts kein neuer Versuch – '
+                                   'sudo journalctl -u ju-finanzen-aktualisieren'),
+}
+
+
+def programm_update():
+    """Stand des nächtlichen Programm-Updates (ab 0.72) → (Stand, Text): Schalter, Zeitgeber, Ergebnis des letzten Laufs."""
+    if not an('PROGRAMM_UPDATES'):
+        return 'hinweis', 'abgeschaltet (PROGRAMM_UPDATES=nein) – neue Versionen nur von Hand'
+    if not aktiv('ju-finanzen-aktualisieren.timer'):
+        return 'hinweis', 'nicht eingerichtet: sudo ju-finanzen haerten'
+    roh = lesen(UPDATE_ERGEBNIS)
+    if roh is None:
+        return 'ok', 'eingeschaltet, täglich 04:00 – noch kein Lauf'
+    werte = dict(z.split('=', 1) for z in roh.splitlines() if '=' in z)
+    version = re.compile(r'^\d+(\.\d+)+$')
+    von, auf = (werte.get(k, '') if version.match(werte.get(k, '')) else '?' for k in ('von', 'auf'))
+    try:
+        zeit = datetime.fromisoformat(werte.get('zeit', '')).astimezone(ZoneInfo('Europe/Berlin')).strftime('%d.%m. %H:%M')
+    except (ValueError, KeyError, OSError):
+        zeit = 'Zeit unbekannt'
+    if werte.get('art') == 'hand':
+        zeit += ', von Hand'
+    ergebnis = werte.get('ergebnis')
+    if ergebnis == 'angehalten' and werte.get('grund') == 'fehlgeschlagen':
+        ergebnis = 'fehlgeschlagen'
+    if ergebnis not in UPDATE_TEXTE:
+        return 'hinweis', 'Ergebnis des letzten Laufs nicht lesbar'
+    stand, text = UPDATE_TEXTE[ergebnis]
+    return stand, text.format(von=von, auf=auf, zeit=zeit)
+
+
 def modus(p):
     try:
         return os.stat(pfad(p)).st_mode & 0o777
@@ -513,9 +559,9 @@ def bericht():
     apt = befehl('apt-config', 'dump')[1]
     periodisch = all(re.search(rf'^APT::Periodic::{k} "[1-9]\d*";', apt, re.M) for k in ('Update-Package-Lists', 'Unattended-Upgrade'))
     if periodisch and 'APT::Periodic::Enable "0"' not in apt and aktiv('apt-daily-upgrade.timer'):
-        pruefung('updates', 'Automatische Sicherheitsupdates', 'ok', 'eingeschaltet')
+        pruefung('updates', 'Automatische Updates', 'ok', 'eingeschaltet')
     else:
-        pruefung('updates', 'Automatische Sicherheitsupdates', 'kritisch', 'nicht eingeschaltet')
+        pruefung('updates', 'Automatische Updates', 'kritisch', 'nicht eingeschaltet')
     rc, sim = befehl('apt-get', '-s', '-o', 'Debug::NoLocking=true', 'upgrade', timeout=120)
     inst = [z for z in sim.splitlines() if z.startswith('Inst ')] if rc == 0 else []
     zahlen['updates_offen'] = len(inst)
@@ -526,7 +572,10 @@ def bericht():
         pruefung('updates_offen', 'Offene Updates', 'ok', f'{len(inst)} offen, keine Sicherheitsupdates')
     zahlen['neustart_noetig'] = os.path.exists(pfad('/run/reboot-required'))
     pruefung('neustart', 'Neustart nötig', 'hinweis' if zahlen['neustart_noetig'] else 'ok',
-             'nach einem Update steht ein Neustart aus' if zahlen['neustart_noetig'] else 'nein')
+             ('nach einem Update steht ein Neustart aus' + (' – kommt nach den Updates der Nacht' if an('UPDATES_NEUSTART', 'nein') else ''))
+             if zahlen['neustart_noetig'] else 'nein')
+    if os.path.isdir(pfad(QUELLE + '/.git')):   # Programm-Update nachts nur bei Installation aus GitHub
+        pruefung('programm_update', 'Programm-Update nachts', *programm_update())
 
     # Kern
     falsch = kern_abweichungen()
