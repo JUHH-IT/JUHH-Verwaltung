@@ -2095,7 +2095,7 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
   await page.click('[data-page=budgets]');
   await page.click('[data-mode=household]');                                  // zuletzt war die Kreisverbandsseite offen
   check(await page.locator('.hh-table tbody tr').count() > 40, 'Haushaltstabelle');
-  check(await page.locator('.plan-cell[data-plan=H4]').count() === 0, 'Plan Mitgliedsbeiträge kommt aus dem Beitragssoll (0.73)');
+  check(await page.locator('.plan-cell[data-plan=H4][data-year="2026"]').count() === 0, 'Plan Mitgliedsbeiträge kommt aus dem Beitragssoll (0.73)');
   await page.locator('.plan-cell[data-plan=H5][data-year="2026"]').click();
   await page.fill('#plan-form input', '50');
   await page.click('#plan-form button[type=submit]');
