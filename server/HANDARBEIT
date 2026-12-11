@@ -1,0 +1,6 @@
+# Handarbeit nach einem Update – liest server/aktualisieren.sh aus dem freigegebenen Stand (ab 0.72).
+# Je Zeile: <Version> <was nach dem Update dieser Version von Hand zu tun ist>. Nur anhängen, nie ändern oder löschen.
+# Das nächtliche Update (--nachts) installiert keine Version, wenn für sie oder eine übersprungene davor eine Zeile steht.
+# Eine Zeile gehört hierher, wenn nach dem Update etwas auf dem Server von Hand nötig ist – z. B. haerten (neue oder
+# geänderte Units in server/haertung/), keycloak-einrichten, eine Entscheidung vor dem Start.
+0.72 sudo ju-finanzen haerten (richtet die nächtlichen Updates ein; vorher UPDATES_NEUSTART in /etc/ju-finanzen/haertung.conf prüfen)

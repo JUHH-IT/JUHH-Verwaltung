@@ -1026,8 +1026,10 @@ class AktualisierenTests(unittest.TestCase):
     def git(self, folder, *args):
         return subprocess.run(['git', '-C', str(folder), *args], env=self.env, capture_output=True, text=True, check=True).stdout.strip()
 
-    def release(self, version, tag=None, installer='#!/bin/sh\necho installiert > "$(dirname "$0")/../../installiert"\n'):
+    def release(self, version, tag=None, installer='#!/bin/sh\necho installiert > "$(dirname "$0")/../../installiert"\n', dateien=None):
         (self.origin / 'app.py').write_text(f"VERSION='{version}'\n", encoding='utf-8')
+        for name, text in (dateien or {}).items():
+            (self.origin / name).write_text(text, encoding='utf-8')
         script = self.origin / 'server' / 'install.sh'
         script.write_text(installer, encoding='utf-8')
         script.chmod(0o755)
@@ -1163,6 +1165,95 @@ class AktualisierenTests(unittest.TestCase):
         result = self.run_script('--ohne-installation')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('origin', result.stderr)
+
+    def ergebnis(self):
+        """Ergebnis des letzten Laufs für den Statusbericht (/opt/ju-finanzen/update-ergebnis) ohne die Zeit."""
+        werte = dict(z.split('=', 1) for z in (self.base / 'opt' / 'update-ergebnis').read_text(encoding='utf-8').splitlines())
+        self.assertRegex(werte.pop('zeit'), r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$')
+        return werte
+
+    def aktiv(self, version):
+        (self.base / 'opt' / 'current').mkdir(exist_ok=True)
+        (self.base / 'opt' / 'current' / 'app.py').write_text(f"VERSION='{version}'\n", encoding='utf-8')
+
+    def test_nachts_haelt_das_ergebnis_fest(self):
+        self.aktiv('0.10')
+        result = self.run_script('--nachts', '--ohne-installation')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.ergebnis(), {'art': 'nachts', 'ergebnis': 'aktuell', 'von': '0.10', 'auf': '0.10', 'grund': ''})
+        self.assertEqual(self.run_script('--pruefen').returncode, 0)          # eine Prüfung hält nichts fest
+        self.assertEqual(self.ergebnis()['art'], 'nachts')
+        self.origin.rename(self.base / 'weg')                                 # GitHub nicht erreichbar
+        result = self.run_script('--nachts', '--ohne-installation')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.ergebnis()['ergebnis'], 'abruf')
+        (self.base / 'weg').rename(self.origin)
+        self.release('0.10', tag='zwischenstand')
+        self.git(self.origin, 'tag', '--force', 'v0.10')                     # freigegebene Version nachträglich versetzt
+        result = self.run_script('--ohne-installation')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.ergebnis(), {'art': 'hand', 'ergebnis': 'gestoppt', 'von': '0.10', 'auf': '', 'grund': ''})
+        self.assertIn('Ungültige Version', self.run_script('--nachts', 'x').stderr)
+        self.assertIn('ohne Versionsangabe', self.run_script('--nachts', '0.10').stderr)
+
+    def test_nachts_bleibt_eine_version_mit_handarbeit_liegen(self):
+        self.aktiv('0.10')
+        liste = '# Kommentar\n0.11 sudo ju-finanzen haerten\nkaputt Zeile\n'
+        self.release('0.11', dateien={'server/HANDARBEIT': liste})
+        self.release('0.12', dateien={'server/HANDARBEIT': liste})            # 0.11 wird übersprungen – ihre Zeile zählt trotzdem
+        before = self.head()
+        result = self.run_script('--nachts', '--ohne-installation')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('0.11: sudo ju-finanzen haerten', result.stdout)
+        self.assertIn('Handarbeit', result.stdout)
+        self.assertEqual(self.head(), before)
+        self.assertEqual(self.ergebnis(), {'art': 'nachts', 'ergebnis': 'handarbeit', 'von': '0.10', 'auf': '0.12', 'grund': ''})
+        self.assertIn('0.11: sudo ju-finanzen haerten', self.run_script('--pruefen').stdout)
+        result = self.run_script('--ohne-installation')                       # von Hand: wird installiert, die Zeile steht da
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.version(), "VERSION='0.12'")
+        self.aktiv('0.11')                                                    # ist 0.11 schon aktiv, zählt ihre Zeile nicht mehr
+        self.assertNotIn('Handarbeit', self.run_script('--nachts', '--ohne-installation').stdout)
+
+    def test_nachts_angehalten_bis_eine_neuere_version_kommt(self):
+        for grund in ('zurueck', 'fehlgeschlagen'):
+            with self.subTest(grund=grund):
+                (self.base / 'opt' / 'nachts-angehalten').write_text(f'0.10 {grund}\n', encoding='utf-8')
+                before = self.head()
+                result = self.run_script('--nachts', '--ohne-installation')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn('Nachts angehalten bei 0.10', result.stdout)
+                self.assertEqual(self.head(), before)
+                self.assertEqual(self.ergebnis(), {'art': 'nachts', 'ergebnis': 'angehalten', 'von': '0.9', 'auf': '0.10', 'grund': grund})
+        result = self.run_script('--ohne-installation')                       # von Hand gilt die Sperre nicht
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.version(), "VERSION='0.10'")
+        self.git(self.source, 'checkout', '--quiet', '--detach', 'v0.9')
+        self.release('0.11')                                                  # eine neuere Version: nachts wieder
+        result = self.run_script('--nachts', '--ohne-installation')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.version(), "VERSION='0.11'")
+
+    @unittest.skipUnless(hasattr(os, 'geteuid') and os.geteuid() == 0 and sys.platform == 'linux', 'Installation nur als root')
+    def test_installation_haelt_fehlschlag_und_erfolg_fest(self):
+        # wie auf dem Server: root ruft install.sh der neuen Version auf (hier eine Attrappe)
+        self.release('0.11', installer='#!/bin/sh\nexit 1\n')
+        before = self.head()
+        result = self.run_script('--nachts')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('nicht noch einmal versucht', result.stderr)
+        self.assertEqual(self.head(), before)                                 # Quelle wieder auf dem alten Stand
+        self.assertEqual((self.base / 'opt' / 'nachts-angehalten').read_text(encoding='utf-8'), '0.11 fehlgeschlagen\n')
+        self.assertEqual(self.ergebnis(), {'art': 'nachts', 'ergebnis': 'fehlgeschlagen', 'von': '0.9', 'auf': '0.11', 'grund': ''})
+        self.assertEqual(self.run_script('--nachts').returncode, 0)          # nachts kein zweiter Versuch
+        self.assertEqual(self.ergebnis()['grund'], 'fehlgeschlagen')
+        self.release('0.12', dateien={'server/HANDARBEIT': '0.12 sudo ju-finanzen keycloak-einrichten\n'})
+        result = self.run_script()                                            # von Hand: neue Version, Handarbeit wird genannt
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.base / 'opt' / 'installiert').exists())
+        self.assertIn('0.12: sudo ju-finanzen keycloak-einrichten', result.stdout.split('Jetzt noch von Hand')[1])
+        self.assertFalse((self.base / 'opt' / 'nachts-angehalten').exists())
+        self.assertEqual(self.ergebnis(), {'art': 'hand', 'ergebnis': 'installiert', 'von': '0.9', 'auf': '0.12', 'grund': ''})
 
     def test_help_and_dotted_version(self):
         text = self.run_script('--help').stdout

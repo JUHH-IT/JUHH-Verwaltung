@@ -48,6 +48,8 @@ RUECK_TIMER=/run/systemd/system/$RUECK_UNIT.timer
 NEUSTART_TIMER=ju-haertung-neustart.timer            # fest, in $UNITS: löst nach jedem Start des Servers aus
 SSH_DATEI=/etc/ssh/sshd_config.d/00-ju-haertung.conf
 KERN_DATEI=/etc/sysctl.d/80-ju-haertung.conf
+APT_DATEI=/etc/apt/apt.conf.d/52ju-haertung
+QUELLE=/opt/ju-finanzen/quelle    # Git-Checkout für „ju-finanzen aktualisieren“ (Installation aus GitHub)
 PY="${JU_PYTHON:-/usr/bin/python3}"
 PAUSE="${JU_PAUSE:-3}"            # Sekunden bis zur Nachprüfung der Firewall (Tests: 0)
 FRIST=300                         # Sekunden bis zur geplanten Rücknahme
@@ -906,30 +908,63 @@ ufw_sysctl_setzen() {   # $1 = neuer Inhalt, $2 = geänderte Zeilen: Name<Tab>al
 }
 
 m_updates() {
-  local neustart=false
+  local neustart=false apt t
   if ! an UPDATES ja; then
     stand "abgeschaltet (UPDATES=nein) – die Einstellungen von Ubuntu gelten unverändert"
-    datei_entfernen /etc/apt/apt.conf.d/52ju-haertung
+    datei_entfernen "$APT_DATEI"
+    for t in apt-daily.timer apt-daily-upgrade.timer; do datei_entfernen "$UNITS/$t.d/ju-haertung.conf"; done
+    units_neu
     return 0
   fi
   if an UPDATES_NEUSTART nein; then neustart=true; fi
   stand "unattended-upgrades $(sys_wert is-active unattended-upgrades.service), Zeitgeber $(sys_wert is-active apt-daily-upgrade.timer); Neustart nötig: $(if [ -e "$W/run/reboot-required" ]; then echo ja; else echo nein; fi)"
   paket unattended-upgrades
-  datei_setzen /etc/apt/apt.conf.d/52ju-haertung 644 <<EOF
+  apt="$(mktemp "$TMP/apt.XXXXXX")"
+  cat > "$apt" <<'APT'
 // JU Hamburg Finanzen – geschrieben von server/haerten.sh (wird bei jedem Lauf überschrieben)
-// Paketlisten täglich holen und Sicherheitsupdates täglich einspielen
+// Paketlisten täglich holen, Updates täglich einspielen – wann: /etc/systemd/system/apt-daily*.timer.d/ju-haertung.conf
 APT::Periodic::Enable "1";
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Unattended-Upgrade "1";
-// Neustart nach Kernel-Updates: UPDATES_NEUSTART in /etc/ju-finanzen/haertung.conf (Vorgabe nein – nur melden)
+APT
+  if an UPDATES_ALLE ja; then cat >> "$apt" <<'APT'
+// UPDATES_ALLE in /etc/ju-finanzen/haertung.conf: außer den Sicherheitsupdates auch die übrigen Updates von Ubuntu und Tailscale
+Unattended-Upgrade::Allowed-Origins { "${distro_id}:${distro_codename}-updates"; };
+Unattended-Upgrade::Origins-Pattern { "origin=Tailscale,label=Tailscale"; };
+APT
+  fi
+  cat >> "$apt" <<APT
+// Neustart, wenn ein Update ihn braucht (Kernel): UPDATES_NEUSTART (Vorgabe nein – nur melden), dann gleich nach den Updates
 Unattended-Upgrade::Automatic-Reboot "$neustart";
-Unattended-Upgrade::Automatic-Reboot-Time "04:30";
-EOF
+Unattended-Upgrade::Automatic-Reboot-Time "now";
+APT
+  datei_setzen "$APT_DATEI" 644 < "$apt"
+  # Zeiten in deutscher Zeit: Paketlisten 03:50, Updates 04:10 (nach dem Programm-Update um 04:00). Persistent=false: war der
+  # Server um 04:10 aus, wartet das Update auf die nächste Nacht – sonst spielte er es tagsüber ein und startete ggf. neu.
+  datei_setzen "$UNITS/apt-daily.timer.d/ju-haertung.conf" 644 <<'UNIT'
+# JU Hamburg Finanzen – geschrieben von server/haerten.sh: Paketlisten täglich um 03:50 deutscher Zeit holen
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* 03:50:00 Europe/Berlin
+RandomizedDelaySec=0
+UNIT
+  datei_setzen "$UNITS/apt-daily-upgrade.timer.d/ju-haertung.conf" 644 <<'UNIT'
+# JU Hamburg Finanzen – geschrieben von server/haerten.sh: Updates täglich um 04:10 deutscher Zeit einspielen, nie nachholen
+[Timer]
+OnCalendar=
+OnCalendar=*-*-* 04:10:00 Europe/Berlin
+RandomizedDelaySec=0
+Persistent=false
+UNIT
+  units_neu
   dienst_an apt-daily.timer
   dienst_an apt-daily-upgrade.timer
-  if [ -e "$W/run/reboot-required" ]; then hinweis "Ein Neustart steht aus (Kernel-Update): sudo reboot – zu einer passenden Zeit, nicht automatisch"; fi
-  if hat tailscale; then hinweis "Tailscale kommt aus einer eigenen Paketquelle und wird von unattended-upgrades nicht aktualisiert: sudo tailscale set --auto-update (nur Meldung)"; fi
-  risiko "gering. Ubuntu spielt nur Sicherheitsupdates ein; PostgreSQL und Java starten dabei kurz neu. $(if [ "$neustart" = true ]; then echo "Der Server startet nach Kernel-Updates um 04:30 von selbst neu."; else echo "Kein automatischer Neustart – der Statusbericht meldet ihn."; fi)"
+  if [ -e "$W/run/reboot-required" ]; then
+    if [ "$neustart" = true ]; then hinweis "Ein Neustart steht aus: Braucht ein Update der Nacht einen, startet der Server danach neu – oder jetzt: sudo reboot"
+    else hinweis "Ein Neustart steht aus (Kernel-Update): sudo reboot – zu einer passenden Zeit, nicht automatisch"; fi
+  fi
+  if hat tailscale && ! an UPDATES_ALLE ja; then hinweis "Tailscale kommt aus einer eigenen Paketquelle und wird nur mit UPDATES_ALLE=ja nachts aktualisiert (nur Meldung)"; fi
+  risiko "gering. Um 04:10 spielt Ubuntu Sicherheitsupdates$(if an UPDATES_ALLE ja; then echo ", die übrigen Updates von Ubuntu und Tailscale"; fi) ein; PostgreSQL, Java und Tailscale starten dabei kurz neu. $(if [ "$neustart" = true ]; then echo "Braucht ein Update einen Neustart, startet der Server gleich danach neu."; else echo "Kein automatischer Neustart – der Statusbericht meldet ihn."; fi)"
 }
 
 docker_container() { { find "$W/var/lib/docker/containers" -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true; } | wc -l; }
@@ -1092,6 +1127,22 @@ m_status() {
   # fehlt der Ordner noch, legen ihn die Maßnahmen davor bzw. der Statusbericht selbst lesbar an – zu ändern ist nur ein falsches Recht
   if [ -d "$W$LIB" ] && [ "$(stat -c %a "$W$LIB")" != 755 ]; then tu "$LIB für das Programm lesbar machen (root, 755)" chmod 755 "$W$LIB"; fi
   risiko "keines. Der Bericht enthält nur Zustände und Anzahlen – keine Adressen, Namen oder Geheimnisse; das Programm kann ihn nur lesen."
+}
+
+m_programm() {
+  local f
+  if ! an PROGRAMM_UPDATES ja; then
+    stand "abgeschaltet (PROGRAMM_UPDATES=nein) – neue Versionen nur von Hand: sudo ju-finanzen aktualisieren"
+    dienst_aus ju-finanzen-aktualisieren.timer
+    for f in "$UNITS/ju-finanzen-aktualisieren.timer" "$UNITS/ju-finanzen-aktualisieren.service"; do datei_entfernen "$f"; done
+    units_neu
+    return 0
+  fi
+  if [ ! -d "$W$QUELLE/.git" ]; then stand "kein Git-Checkout in $QUELLE (Installation aus dem Paket) – nichts eingerichtet"; return 0; fi
+  stand "Zeitgeber $(sys_wert is-active ju-finanzen-aktualisieren.timer); letztes Ergebnis: $({ sed -n 's/^ergebnis=\([a-z]*\)$/\1/p' "$W/opt/ju-finanzen/update-ergebnis" 2>/dev/null || true; } | head -n 1 | grep . || echo keins)"
+  unit_setzen ju-finanzen-aktualisieren.service; unit_setzen ju-finanzen-aktualisieren.timer; units_neu
+  dienst_an ju-finanzen-aktualisieren.timer
+  risiko "mittel. Um 04:00 installiert der Server die neueste freigegebene Version (Tag v<Version> auf main), ohne dass jemand zusieht – wer bei GitHub freigeben kann, bestimmt, was hier läuft (Zwei-Faktor-Anmeldung). Startet sie nicht, läuft die bisherige weiter und nachts gibt es keinen zweiten Versuch; Versionen mit Handarbeit (server/HANDARBEIT) bleiben liegen. Ergebnis: schutz-status und Lagebild."
 }
 
 # ---------------------------------------------------------------- Ablauf
@@ -1277,11 +1328,12 @@ massnahme 1 "Firewall (ufw und Schutztabelle inet ju_schutz)" m_firewall
 massnahme 2 "Sperrliste (Spamhaus DROP)" m_sperrliste
 massnahme 3 "fail2ban (SSH)" m_fail2ban
 massnahme 4 "Kern-Einstellungen (sysctl)" m_kern
-massnahme 5 "Automatische Sicherheitsupdates" m_updates
+massnahme 5 "Automatische Updates (Ubuntu, 04:10)" m_updates
 massnahme 6 "Unnötige Dienste (Docker)" m_dienste
 massnahme 7 "SSH-Grundhärtung" m_ssh
 massnahme 8 "Rechte, Speicherabzüge, Protokoll" m_dateien
 massnahme 9 "Statusbericht für das Programm" m_status
+massnahme 10 "Programm-Update nachts (04:00)" m_programm
 
 N="$(wc -l < "$ZAEHLER")"
 RC=0
