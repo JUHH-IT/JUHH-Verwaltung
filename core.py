@@ -236,6 +236,15 @@ class Store:
         if t: return {'amount':t['amount'],'basis':f"festgelegt: {t['reason']}"} if t['amount'] else None
         return self.dues_calc(m,year,cfg)
 
+    @staticmethod
+    def ab_altersgrenze(m,year):
+        """Am 1. Januar des Beitragsjahres 35 oder älter (Satzung § 2 Abs. 1 Nr. 4): kein Beitrag, keine Beitragsrechnung – ab Beitragsjahr 2026
+        (Entscheidung Lennert Gust 10.12.2026: wer im Beitragsjahr 35 wird, bekommt noch eine; Amtsträger über 35 bekommen keine)."""
+        from auswertung import AGE_LIMIT
+        if not m['birth']: return False   # ohne Geburtsdatum rechnet die Staffel ohnehin nicht (Hinweis dort)
+        b=date.fromisoformat(str(m['birth']))
+        return year>=2026 and year-b.year-((1,1)<(b.month,b.day))>=AGE_LIMIT
+
     def dues_calc(self,m,year,cfg=None,rates=None):
         """Beitrag eines Mitglieds: {'amount': Cent, 'basis': Text} oder None (kein Beitrag in diesem Jahr).
 
@@ -248,6 +257,7 @@ class Store:
         keys=m.keys()
         if ('guest' in keys and m['guest']) or ('dues_free' in keys and m['dues_free']):
             return None   # Gastmitglied bzw. beitragsfrei: kein Beitrag, keine Beitragsrechnung (Entscheidung Lennert Gust 08.11.2026)
+        if self.ab_altersgrenze(m,year): return None
         if m['left_on'] and m['left_on'][:4]==str(year): raise ValueError('Austrittsjahr muss fachlich geprüft werden.')
         individual=self.individual_dues(m,year,rates)
         if individual is not None:
@@ -287,7 +297,8 @@ class Store:
             if r:
                 out.append({'year':y,'amount':r['amount'],'basis':r['basis']});continue
             why=('Gastmitglied – kein Beitrag' if m['guest'] else 'beitragsfrei' if m['dues_free'] else
-                 'ausgetreten' if m['left_on'] and m['left_on']<f'{y}-01-01' else 'noch kein Mitglied')
+                 'ausgetreten' if m['left_on'] and m['left_on']<f'{y}-01-01' else 'noch kein Mitglied' if int(m['joined'][:4])>y else
+                 'am 1. Januar 35 oder älter – kein Beitrag')
             out.append({'year':y,'amount':None,'basis':why})
         return out
 
@@ -361,9 +372,14 @@ class Store:
         for m in self.rows('SELECT * FROM members ORDER BY name'):
             existing=self.db.execute('SELECT number FROM invoices WHERE member_id=? AND year=? AND kind=?',(m['id'],year,'dues')).fetchone()
             item={k:v for k,v in dict(m).items() if k not in mitglieder.PRIVATE}   # wie die Gesamtliste: keine privaten Angaben und keine Notiz
+            item['zahlweg']=stammdaten.zahlweg(cfg,m['payment_method'])   # Beitragsrechnung nur für 'rechnung' (0.70)
             try:
                 r=self.dues_for_invoice(m,year,cfg)
                 item.update(amount=r and r['amount'],basis=r and r['basis'],due=r and self.dues_due(m,year,today,cfg),error=blocked)
+                if r is None and not (m['left_on'] and m['left_on']<f'{year}-01-01') and self.ab_altersgrenze(m,year): item['basis']='am 1. Januar 35 oder älter'
+                if r and not existing and not item['error'] and item['zahlweg'] is None:   # nur wer sonst eine Rechnung bekäme, ist zu klären
+                    item['error']=(f"Zahlungsart „{m['payment_method']}“ unbekannt – in den Stammdaten zuordnen" if (m['payment_method'] or '').strip()
+                                   else 'Zahlungsart fehlt – im Mitglied eintragen')
             except ValueError as e: item.update(amount=None,basis=None,due=None,error=str(e))
             item['existing']=existing[0] if existing else None
             import lastschrift
@@ -373,7 +389,7 @@ class Store:
 
     def issue_dues(self,year,ids,actor):
         if year<2026: raise ValueError('Die vorliegende Satzung wird nicht rückwirkend auf Beitragsjahre vor 2026 angewendet.')
-        created=[]
+        created=[];cfg=self.config()
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             for mid in set(ids):
@@ -381,7 +397,7 @@ class Store:
                 if not m: raise ValueError('Mitglied fehlt.')
                 if self.db.execute('SELECT 1 FROM invoices WHERE member_id=? AND year=? AND kind=?',(mid,year,'dues')).fetchone(): continue
                 r=self.dues_for_invoice(m,year)
-                if r is None: continue
+                if r is None or stammdaten.zahlweg(cfg,m['payment_method'])!='rechnung': continue   # SEPA zieht die Mitgliederverwaltung ein
                 today=date.today().isoformat();amount=r['amount']
                 lines=[{'description':f'Mitgliedsbeitrag {year}','amount':amount,'account':'8100'}] if amount else []
                 created.append(self._issue('dues',m,year,m['name'],m['address'],m['kv'],today,self.dues_due(m,year,today,self.config()),lines,actor,basis=r['basis']))

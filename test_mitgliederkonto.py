@@ -14,7 +14,7 @@ import mitgliederkonto as mk
 from core import Store, bank_source
 
 IBAN = 'DE89 3704 0044 0532 0130 00'
-BASE = dict(street='Musterweg 1', zip='20095', city='Hamburg')
+BASE = dict(payment_method='R', street='Musterweg 1', zip='20095', city='Hamburg')
 YEAR = date.today().year
 
 
@@ -36,7 +36,7 @@ class Base(unittest.TestCase):
         self.tmp.cleanup()
 
     def member(self, number, first, last, kv, birth='1990-01-01', joined='2020-01-01', **extra):
-        return self.s.member({**BASE, 'number': number, 'first_name': first, 'last_name': last, 'kv': kv, 'birth': birth, 'joined': joined, **extra}, 'Test')
+        return self.s.member({**BASE, 'number': number, 'first_name': first, 'last_name': last, 'kv': kv, 'payment_method': 'R', 'birth': birth, 'joined': joined, **extra}, 'Test')
 
     def bank(self, amount, day, name='Erika Muster', ref='Mitgliedsbeitrag'):
         self.n += 1
@@ -122,7 +122,7 @@ class TargetTests(Base):
         self.assertEqual(self.years(self.erika, '2026-06-01')[2026]['soll'], 0)
 
     def test_invoice_due_date_and_pilot(self):
-        late = self.member('JU-1005', 'Nora', 'Spaet', '5100', birth='1990-01-01', joined=f'{YEAR}-08-15')
+        late = self.member('JU-1005', 'Nora', 'Spaet', '5100', birth='2000-01-01', joined=f'{YEAR}-08-15')
         iid = self.s.issue_dues(YEAR, [late], 'Test')[0]
         due = self.s.rows('SELECT due FROM invoices WHERE id=?', (iid,))[0]['due']
         row = self.years(late, date.today().isoformat())[YEAR]
@@ -232,9 +232,14 @@ class AgeAndDeleteTests(Base):
         # wie im Beitragslauf: Gast, beitragsfrei, Austritt
         self.assertEqual(self.s.dues_by_age('1990-01-01', '2020-01-01', 2026, guest='1')[0], {'year': 2026, 'amount': None, 'basis': 'Gastmitglied – kein Beitrag'})
         self.assertEqual(self.s.dues_by_age('1990-01-01', '2020-01-01', 2026, dues_free='1')[0]['basis'], 'beitragsfrei')
-        left = self.s.dues_by_age('1990-01-01', '2020-01-01', 2026, left_on='2026-06-30')
+        left = self.s.dues_by_age('2000-01-01', '2020-01-01', 2026, left_on='2026-06-30')
         self.assertIn('Austrittsjahr', left[0]['basis'])
         self.assertEqual(left[1]['basis'], 'ausgetreten')
+        # ab 35 am 1. Januar kein Beitrag (Entscheidung 10.12.2026); wer im Beitragsjahr 35 wird, zahlt noch – 2025 bleibt unverändert
+        alt = self.s.dues_by_age('1991-01-01', '2020-01-01', 2026)
+        self.assertEqual((alt[0]['amount'], alt[0]['basis']), (None, 'am 1. Januar 35 oder älter – kein Beitrag'))
+        self.assertEqual([r['amount'] for r in self.s.dues_by_age('1991-01-02', '2020-01-01', 2026)], [3000, None])
+        self.assertEqual(self.s.dues_by_age('1980-06-01', '2020-01-01', 2025)[0]['amount'], 3000)
 
     def test_delete_only_without_bookkeeping(self):
         import mitglieder

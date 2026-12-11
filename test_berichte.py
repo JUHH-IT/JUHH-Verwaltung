@@ -53,7 +53,7 @@ class Base(unittest.TestCase):
         return bid, number
 
     def scenario(self):
-        mid = self.s.member(dict(number='M1', name='Test Mitglied', address='Weg 1', email='', birth='2000-02-01', joined='2024-01-01', kv='5100'), 'Test')
+        mid = self.s.member(dict(number='M1', name='Test Mitglied', address='Weg 1', email='', payment_method='R', birth='2000-02-01', joined='2024-01-01', kv='5100'), 'Test')
         iid = self.s.issue_dues(2026, [mid], 'Test')[0]
         number = self.s.db.execute('SELECT number FROM invoices WHERE id=?', (iid,)).fetchone()[0]
         self.s.book(self.bank('30', '2026-02-10', number), [{'invoice_id': iid, 'amount': '30'}], 'Test')

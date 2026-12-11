@@ -28,7 +28,7 @@ class Base(unittest.TestCase):
         self.tmp.cleanup()
 
     def member(self, number='M1', name='Erika Müller', email='erika@example.org'):
-        return self.s.member(dict(number=number, name=name, address='Musterweg 1\n20000 Hamburg', email=email, birth='2000-02-01',
+        return self.s.member(dict(number=number, name=name, address='Musterweg 1\n20000 Hamburg', email=email, payment_method='R', birth='2000-02-01',
                                   joined='2024-01-01', kv='5100'), 'Test')
 
     def mandate(self, mid, **extra):

@@ -42,7 +42,7 @@ import geheimnis
 import zugang
 import keycloak
 
-VERSION='0.69'
+VERSION='0.70'
 APP_NAME='JU Hamburg Finanzen'
 ROOT=Path(__file__).resolve().parent
 # Datenordner: --data, Umgebungsvariable JU_FINANZEN_DATEN oder (Altbestand) Daten neben dem Programm.

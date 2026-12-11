@@ -39,7 +39,7 @@ class Base(unittest.TestCase):
     def member(self, kv='5300', dues=None, joined='2024-01-01'):
         self.n += 1
         return self.s.member(dict(number=f'T{self.n}', first_name='Erika', last_name='Testmann', street='Teststraße 1', zip='20000', city='Hamburg',
-                                  birth='2000-02-01', joined=joined, kv=kv, dues=dues), 'Test')
+                                  payment_method='R', birth='2000-02-01', joined=joined, kv=kv, dues=dues), 'Test')
 
     def bank(self, amount, day='2026-06-01', purpose='Beitrag'):
         self.n += 1

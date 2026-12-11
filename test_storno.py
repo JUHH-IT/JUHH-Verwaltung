@@ -29,7 +29,7 @@ class StornoTests(unittest.TestCase):
         return self.s.db.execute('SELECT MAX(id) FROM bank').fetchone()[0]
 
     def dues(self):
-        m = self.s.member(dict(number='M1', name='Testmitglied', address='Teststraße 1', email='', birth='2000-02-01',
+        m = self.s.member(dict(number='M1', name='Testmitglied', address='Teststraße 1', email='', payment_method='R', birth='2000-02-01',
                                joined='2024-01-01', kv='5100'), 'Test')
         return self.s.issue_dues(2026, [m], 'Test')[0]
 

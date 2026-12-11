@@ -291,7 +291,7 @@ class VerknuepftTests(Basis):
                               'invoice_ready': 'yes', 'tax_note': 'Fiktiv'}, 'Test')
 
     def rechnungen(self, n):
-        ids = [self.s.member(dict(number=f'M{i}', name=f'Mitglied {i}', address='Weg 1', email='', birth='2000-02-01', joined='2024-01-01', kv='5100'), 'Test')
+        ids = [self.s.member(dict(number=f'M{i}', name=f'Mitglied {i}', address='Weg 1', email='', payment_method='R', birth='2000-02-01', joined='2024-01-01', kv='5100'), 'Test')
                for i in range(n)]
         iids = self.s.issue_dues(2026, ids, 'Test')
         return [(i, self.s.db.execute('SELECT number FROM invoices WHERE id=?', (i,)).fetchone()[0]) for i in iids]

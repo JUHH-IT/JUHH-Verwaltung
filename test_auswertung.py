@@ -8,7 +8,7 @@ import gliederung
 from core import Store
 from formate import german_date
 
-BASE = dict(street='Musterweg 1', zip='20095', city='Hamburg')
+BASE = dict(payment_method='R', street='Musterweg 1', zip='20095', city='Hamburg')
 DAY = '2026-06-15'
 
 
@@ -19,7 +19,7 @@ class AuswertungTests(unittest.TestCase):
         self.s.save_settings({'age_basis': 'jan1'}, 'Test')
         self.ov = gliederung.save_ov(self.s, {'kv': '5100', 'number': '11', 'name': 'Testort'}, 'Test')
         add = lambda number, first, kv, birth, joined, **x: self.s.member({**BASE, 'number': number, 'first_name': first, 'last_name': 'Test',
-                                                                           'kv': kv, 'birth': birth, 'joined': joined, **x}, 'Test')
+                                                                           'kv': kv, 'payment_method': 'R', 'birth': birth, 'joined': joined, **x}, 'Test')
         self.a = add('T1', 'Alt', '5100', '1991-06-20', '2016-03-01', ov_id=self.ov, email='a@example.org', gender='M', clubs='JU,CDU')  # wird 35 am 20.06.
         self.b = add('T2', 'Jung', '5100', '2010-01-10', '2026-04-01', gender='W', clubs='JU')                                         # 16, neu 2026
         self.c = add('T3', 'Mitte', '5300', '2000-07-01', '2021-02-01', email='c@example.org', phone='040 1', guest='J')              # Jubiläum 5 Jahre

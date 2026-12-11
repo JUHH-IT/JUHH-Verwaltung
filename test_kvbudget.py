@@ -38,7 +38,7 @@ class Base(unittest.TestCase):
                                                                             {'account': 'KV', 'kv': kv, 'debit': 0, 'credit': cents, 'title': 'H50'}])
 
     def dues_paid(self, kv='5100', day='2026-02-10', number='M1'):
-        mid = self.s.member(dict(number=number, name='Test Mitglied', address='Weg 1', email='', birth='2000-02-01', joined='2024-01-01', kv=kv), 'Test')
+        mid = self.s.member(dict(number=number, name='Test Mitglied', address='Weg 1', email='', payment_method='R', birth='2000-02-01', joined='2024-01-01', kv=kv), 'Test')
         iid = self.s.issue_dues(2026, [mid], 'Test')[0]
         self.s.book(self.bank('30', day), [{'invoice_id': iid, 'amount': '30'}], 'Test')
         return iid

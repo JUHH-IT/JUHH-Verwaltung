@@ -143,7 +143,7 @@ class PaymentAndMatchTests(Base):
 
     def test_proposals_and_apply(self):
         bill = self.bill()
-        member = self.s.member(dict(number='M1', name='Erika', address='Weg 1', email='', birth='2000-01-01', joined='2024-01-01', kv='5100'), 'Test')
+        member = self.s.member(dict(number='M1', name='Erika', address='Weg 1', email='', payment_method='R', birth='2000-01-01', joined='2024-01-01', kv='5100'), 'Test')
         iid = self.s.issue_dues(2026, [member], 'Test')[0]
         number = self.s.invoices()[0]['number']
         out = self.bank('-119', ref='Rechnung RE-4711', key='o')
