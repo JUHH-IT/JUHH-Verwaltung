@@ -399,6 +399,10 @@ function vorlagen(s) {
       <div class="placeholder-list">${PLACEHOLDERS.map(([k, l]) => html`<span><code>{${k}}</code> <span class="small muted">${l}</span></span>`)}</div>
       <p class="small muted" style="margin-top:10px">Die E-Mail erhält zusätzlich automatisch einen Kasten mit Rechnungsnummer, Betrag, Fälligkeit und IBAN sowie die Rechnung als PDF.</p></section>
     ${template('dues', s)}${template('normal', s)}${template('reminder', s)}
+    <section class="panel" style="display:flex;flex-direction:column;gap:12px"><h2>Hinweis an Lastschriftzahler</h2>
+      <label class="field">Betreff<input name="tpl_sepa_hinweis_subject" value="${s.tpl_sepa_hinweis_subject}"></label>
+      ${area('E-Mail-Text', 'tpl_sepa_hinweis_body', s.tpl_sepa_hinweis_body, 14, 'Versand unter Rechnungen → Lastschriften → Hinweis an Lastschriftzahler, ohne Anhang. Sinnvolle Platzhalter: {vorname}, {name}, {mitgliedsnummer}, {konto} (hinterlegte IBAN gekürzt), {absender}.')}
+    </section>
     ${save}</form>`;
 }
 

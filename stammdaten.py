@@ -109,6 +109,19 @@ DEFAULTS = {
         'Falls du in den letzten Tagen schon bezahlt hast, betrachte diese Erinnerung bitte als gegenstandslos – vielen Dank! '
         'Bei Fragen antworte einfach auf diese E-Mail.\n\n'
         'Viele Grüße\n{absender}'),
+    # Hinweis an Lastschriftzahler (0.77, sepahinweis.py) – Wunsch Lennert Gust 11.12.2026
+    'tpl_sepa_hinweis_subject': 'Dein Mitgliedsbeitrag per SEPA-Lastschrift – Junge Union Hamburg',
+    'tpl_sepa_hinweis_body': (
+        'Hallo {vorname},\n\n'
+        'laut unseren Unterlagen zahlst du deinen Mitgliedsbeitrag per SEPA-Lastschrift. Künftig ziehen wir als Junge Union Hamburg '
+        'den Beitrag selbst ein. Vor jedem Einzug bekommst du von uns eine Beitragsrechnung, die Betrag und Einzugsdatum nennt.\n\n'
+        'In Kürze stellen wir dir dafür ein neues SEPA-Lastschriftmandat zur Verfügung. Die bisherigen Mandate verlieren damit ihre '
+        'Gültigkeit und werden von uns nicht mehr genutzt.\n\n'
+        'Bitte prüfe deine Kontoverbindung: Bei uns ist {konto} hinterlegt. Ist sie nicht (mehr) richtig, antworte bitte auf diese '
+        'E-Mail und teile uns deine korrekte IBAN und den Namen des Kontoinhabers mit.\n\n'
+        'Ist bei dir eine Lastschrift fälschlicherweise hinterlegt und möchtest du lieber überweisen, gib uns bitte ebenfalls kurz '
+        'Bescheid. Du erhältst dann eine reguläre Rechnung.\n\n'
+        'Viele Grüße\n{absender}'),
     'pdf_dues_text': ('vielen Dank für deine Mitgliedschaft in der Jungen Union Hamburg. '
                       'Für das Jahr {jahr} stellen wir dir deinen Mitgliedsbeitrag in Rechnung:'),
     'pdf_normal_text': 'wir stellen dir folgende Leistungen in Rechnung:',
@@ -118,9 +131,11 @@ DEFAULTS = {
 ERECHNUNG = ('tax_number', 'vat_id', 'tax_category', 'creditor_id')
 TEXT_KEYS = {'issuer', 'issuer_address', 'bank_name', 'liability_name', 'chair_name', 'treasurer_name', 'contact_phone', 'website', 'tax_note', 'mail_from_name',
              'tpl_dues_subject', 'tpl_dues_body', 'tpl_normal_subject', 'tpl_normal_body',
-             'tpl_reminder_subject', 'tpl_reminder_body', 'tpl_debit_body', 'pdf_dues_text', 'pdf_normal_text'}
+             'tpl_reminder_subject', 'tpl_reminder_body', 'tpl_debit_body', 'pdf_dues_text', 'pdf_normal_text',
+             'tpl_sepa_hinweis_subject', 'tpl_sepa_hinweis_body'}
 TEMPLATE_KEYS = {'tpl_dues_subject', 'tpl_dues_body', 'tpl_normal_subject', 'tpl_normal_body',
-                 'tpl_reminder_subject', 'tpl_reminder_body', 'tpl_debit_body', 'pdf_dues_text', 'pdf_normal_text'}
+                 'tpl_reminder_subject', 'tpl_reminder_body', 'tpl_debit_body', 'pdf_dues_text', 'pdf_normal_text',
+             'tpl_sepa_hinweis_subject', 'tpl_sepa_hinweis_body'}
 LOCAL_HOSTS = {'127.0.0.1', 'localhost'}
 LOKALE_TESTS = False   # nur Tests mit tests/fake_smtp.py (und tests/ui_start.py) setzen das: Versand an LOCAL_HOSTS, auch unverschlüsselt – im Betrieb nie
 

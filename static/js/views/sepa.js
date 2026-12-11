@@ -4,6 +4,7 @@ import { html } from '../html.js';
 import { eur, date, dateTime, todayIso } from '../format.js';
 import { store, refresh, go } from '../store.js';
 import { dialog, overlay, table, badge, empty, safe, toast, icon } from '../ui.js';
+import { progress } from './mailing.js';
 
 /** Aktives Mandat eines Mitglieds (aus den Daten, IBAN gekürzt). */
 export const activeMandate = (memberId) => store.data.mandates.find((m) => m.member_id === memberId && m.status === 'active');
@@ -156,12 +157,68 @@ function rejectForm(debit) {
   };
 }
 
+const STAND = { sent: 'versendet', unknown: 'Zustellung unklar', failed: 'fehlgeschlagen' };
+
+/** Hinweis-E-Mail an alle Lastschriftzahler (0.77, sepahinweis.py): Einzug durch die JU, neue Mandate, Kontoverbindung prüfen,
+ *  fälschlich hinterlegte Lastschrift melden. Versand über den gemeinsamen Versandauftrag (Fortschritt wie beim Rechnungsversand). */
+async function hinweisDialog() {
+  const [data, status] = await Promise.all([api('/api/sepa-hinweis'), api('/api/mail-status')]);
+  if (status.job.state === 'running') return progress();
+  const cfg = store.data.settings;
+  let resend = false;
+  const render = () => {
+    const bereit = data.items.filter((r) => !r.reason || (resend && r.to && r.last));
+    const schon = data.items.filter((r) => r.to && r.last && r.last.status !== 'failed').length;
+    const ohne = data.items.filter((r) => !r.to).length;
+    const missing = [!cfg.mail_from || !cfg.smtp_user ? 'Absenderadresse und Benutzername' : '', !status.password ? 'Passwort' : ''].filter(Boolean);
+    const el = dialog('Hinweis an Lastschriftzahler', html`<div style="display:flex;flex-direction:column;gap:14px">
+      ${missing.length ? html`<p class="notice warn">Für den Versand fehlt in den Stammdaten: ${missing.join(' und ')}.</p>` : ''}
+      <p class="small muted">An alle aktiven Mitglieder mit Zahlungsart SEPA-Lastschrift (${cfg.zahlart_sepa}). Den Text änderst du unter Einstellungen → E-Mail-Vorlagen.
+        Jede E-Mail wird protokolliert; wer sie schon bekommen hat, bekommt sie nur auf Wunsch erneut.</p>
+      ${data.vorschau ? html`<div class="panel" data-hinweis-text><p><strong style="font-weight:600">${data.vorschau.subject}</strong></p>
+        <p class="small" style="white-space:pre-wrap;margin-top:8px">${data.vorschau.body}</p>
+        <p class="small muted" style="margin-top:8px">Beispiel für ${data.items[0].name}</p></div>` : ''}
+      ${data.items.length ? table(['Mitglied', 'E-Mail', 'Hinterlegtes Konto', 'Stand'], data.items.map((r) => html`<tr data-hinweis-zeile="${r.id}">
+          <td>${r.name}<span class="sub">${r.number}</span></td><td>${r.to || '—'}</td><td>${r.konto}</td>
+          <td>${!r.to ? badge('keine E-Mail', 'warn') : r.last ? html`${STAND[r.last.status]}<span class="sub">${dateTime(r.last.time)}</span>` : badge('bereit', 'ok')}</td></tr>`))
+        : empty('Keine Lastschriftzahler', 'Unter Einstellungen → Beiträge festlegen, welche Zahlungsarten SEPA-Lastschrift sind.')}
+      ${schon ? html`<label class="check"><input type="checkbox" data-resend ${resend ? 'checked' : ''}> ${schon} schon versendete oder unklar zugestellte erneut senden</label>` : ''}
+      <div class="bulkbar"><strong>${bereit.length} E-Mail${bereit.length === 1 ? '' : 's'}${ohne ? ` · ${ohne} ohne E-Mail` : ''}</strong>
+        <button type="button" class="btn" data-test ${data.items.length && !missing.length ? '' : 'disabled'}>Testmail an mich</button>
+        <button type="button" class="btn primary" data-go ${bereit.length && !missing.length ? '' : 'disabled'}>${icon('mail', 16)} ${bereit.length} E-Mail${bereit.length === 1 ? '' : 's'} senden</button></div>
+    </div>`, { wide: true });
+    const again = el.querySelector('[data-resend]');
+    if (again) again.onchange = () => { resend = again.checked; render(); };
+    el.querySelector('[data-test]').onclick = (e) => safe(async () => {
+      e.target.disabled = true;
+      try { toast(`Testmail an ${(await api('/api/sepa-hinweis-test', {})).to} gesendet.`); } finally { e.target.disabled = false; }
+    });
+    el.querySelector('[data-go]').onclick = () => {
+      const ok = dialog('Hinweis versenden', html`<p><strong>${bereit.length} E-Mail${bereit.length === 1 ? '' : 's'}</strong> an Lastschriftzahler senden?</p>
+        <ul class="small" style="margin:0;padding-left:18px"><li>Absender: ${cfg.mail_from_name} &lt;${cfg.mail_from}&gt;</li>
+          ${cfg.mail_bcc ? html`<li>Kopie jeder E-Mail an ${cfg.mail_bcc}</li>` : ''}
+          <li>Pause zwischen den E-Mails: ${cfg.mail_pause} Sekunden (Dauer etwa ${Math.max(1, Math.ceil((bereit.length * Number(cfg.mail_pause || 0)) / 60))} Minute(n))</li></ul>
+        <p class="small muted">Der Versand läuft im Hintergrund weiter, auch wenn dieses Fenster geschlossen wird.</p>
+        <div class="form-actions"><button type="button" class="btn ghost" data-back>Zurück</button>
+          <button type="button" class="btn primary" data-start>${icon('mail', 16)} Jetzt senden</button></div>`);
+      ok.querySelector('[data-back]').onclick = render;
+      ok.querySelector('[data-start]').onclick = () => safe(async () => {
+        await api('/api/mail-send', { ids: bereit.map((r) => r.id), resend, kind: 'sepa_hinweis' });
+        progress();
+      });
+    };
+  };
+  render();
+}
+
 export async function sepaDialog() {
   const data = await api('/api/sepa');
   if (!data.enabled) {
     const el = dialog('Lastschriften', html`<p class="notice warn">Für Lastschriften fehlt die Gläubiger-Identifikationsnummer (kostenlos bei der Deutschen Bundesbank) und eine Lastschriftvereinbarung mit der Bank.</p>
-      <div class="form-actions"><button type="button" class="btn primary" data-settings>Zu den Einstellungen</button></div>`);
+      <div class="form-actions"><button type="button" class="btn" data-hinweis>Hinweis an Lastschriftzahler</button>
+        <button type="button" class="btn primary" data-settings>Zu den Einstellungen</button></div>`);
     el.querySelector('[data-settings]').onclick = () => { el.close(); go('settings'); };
+    el.querySelector('[data-hinweis]').onclick = () => safe(hinweisDialog);
     return;
   }
   const chosen = new Set(data.collectable.filter((c) => !c.reason && c.soon).map((c) => c.id));
@@ -179,12 +236,14 @@ export async function sepaDialog() {
         : empty('Keine Lastschriften fällig', 'Beitragsrechnungen an Mitglieder mit Mandat erscheinen hier nach dem Beitragslauf.')}
       ${early.length ? html`<p class="notice warn">${plural(early.length)} mit Einzug in mehr als 14 Tagen ausgewählt – viele Banken nehmen die Datei so früh nicht an.</p>` : ''}
       <div class="bulkbar"><strong>${plural(picked.length)} · ${eur(picked.reduce((s, c) => s + c.open, 0))}</strong>
+        <button type="button" class="btn" data-hinweis>Hinweis an Lastschriftzahler</button>
         <button type="button" class="btn primary" data-create ${picked.length ? '' : 'disabled'}>Lastschriftdatei erstellen</button></div>
       ${data.batches.length ? html`<div><h3 style="margin-bottom:8px">Lastschriftdateien</h3>${table(['Datei', 'Einzug', { label: 'Betrag', className: 'num' }, 'Stand', ''], data.batches.map(batchRow))}
         <p class="small muted">Eine eingereichte Datei lässt sich nicht erneut herunterladen – so wird nichts doppelt hochgeladen. Die Liste aller Lastschriften (IBAN gekürzt) enthält das Kassenprüfer-Paket.</p></div>` : ''}
     </div>`, { wide: true });
     el.querySelectorAll('[data-pick]').forEach((c) => (c.onchange = () => { c.checked ? chosen.add(Number(c.dataset.pick)) : chosen.delete(Number(c.dataset.pick)); render(); }));
     el.querySelectorAll('[data-notice]').forEach((b) => (b.onclick = () => noticeForm(data.collectable.find((c) => c.id === Number(b.dataset.notice)))));
+    el.querySelector('[data-hinweis]').onclick = () => safe(hinweisDialog);
     el.querySelector('[data-create]').onclick = (e) => safe(async () => {
       e.target.disabled = true;
       try {
