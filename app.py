@@ -18,6 +18,7 @@ import uebernahme
 import rechnung_pdf
 import zugferd
 import versand
+import sepahinweis
 import verbindlichkeiten
 import umsatzakte
 import freigabe
@@ -44,7 +45,7 @@ import geheimnis
 import zugang
 import keycloak
 
-VERSION='0.76'
+VERSION='0.77'
 APP_NAME='JU Hamburg Finanzen'
 ROOT=Path(__file__).resolve().parent
 # Datenordner: --data, Umgebungsvariable JU_FINANZEN_DATEN oder (Altbestand) Daten neben dem Programm.
@@ -949,6 +950,9 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/donations':
                     year=int(query['year'][0])
                     return self.send(200,{'donations':kvbudget.donations(store,year),'cash':kvbudget.cash_list(store),'closings':kvbudget.closings(store),'closing_due':kvbudget.closing_due(store)})
+                if path=='/api/sepa-hinweis': return self.send(200,{'items':sepahinweis.empfaenger(store)})   # ab 0.77: Hinweis an Lastschriftzahler
+                if path=='/api/sepa-hinweis-vorschau':   # die E-Mail in Briefform als Seite (Logo als data:, wie /api/mail-preview)
+                    return self.send(200,sepahinweis.vorschau(store,int(query['member'][0])),'text/html; charset=utf-8',frame=True)
                 if path=='/api/sepa':
                     return self.send(200,{'collectable':lastschrift.collectable(store),'batches':lastschrift.batches(store),'enabled':lastschrift.enabled(store.config())})
                 if path=='/api/sepa.xml':
@@ -1021,7 +1025,7 @@ class Handler(BaseHTTPRequestHandler):
                 rights=self.rights(store)
                 if not rollen.allowed(rights,rollen.required('POST',path)): self.close_connection=True;return self.verweigert(store,path)
                 if self.gesperrt(store,rights,'POST',path) or self.braucht_bestaetigung('POST',path) or self.export_beginnen('POST',path): self.close_connection=True;return
-                if path in ('/api/mail-send','/api/mail-test') and (sicherheit.sperre(store.db) or {}).get('art')=='notfall':
+                if path in ('/api/mail-send','/api/mail-test','/api/sepa-hinweis-test') and (sicherheit.sperre(store.db) or {}).get('art')=='notfall':
                     self.close_connection=True;return self.send(503,{'error':'Notfallmodus: Der E-Mail-Versand ist angehalten.'})
             limit=15_000_000 if path in UPLOAD_PATHS else 8_192 if path in PUBLIC_PATHS else 2_000_000
             try: size=int(self.headers.get('Content-Length','0'))
@@ -1382,6 +1386,7 @@ class Handler(BaseHTTPRequestHandler):
                 result={'to':to}
             elif path=='/api/mail-send': result=versand.start(DB,data['ids'],actor,data.get('resend') is True,data.get('kind','invoice'))
             elif path=='/api/mail-cancel': versand.cancel();result=versand.status()
+            elif path=='/api/sepa-hinweis-test': result={'to':sepahinweis.send_test(store)}   # Testmail an die eigene Absenderadresse (0.77)
             elif path=='/api/dues': result={'ids':store.issue_dues(data.get('years',data.get('year')),data['ids'],actor)}
             elif path=='/api/dues-ausnahme':   # ab 0.76: Mitglied aus dem Beitragslauf nehmen (mit Grund) bzw. wieder aufnehmen
                 if data.get('aus') is True: mitgliederkonto.ausnehmen(store,int(data['member']),data.get('reason',''),actor)

@@ -552,6 +552,11 @@ try {
   await page.waitForSelector('#modal [data-submitted]', { state: 'detached' });
   check(await page.locator('#modal [data-download]').count() === 0, 'Eingereichte Datei nicht erneut herunterladbar');
   check(await page.locator('#modal [data-reject-debit]').count() === 1, 'Einzelne Lastschrift als nicht ausgeführt markierbar');
+  // 0.77: Hinweis-E-Mail an Lastschriftzahler – Fenster aus „Lastschriften“ (hier ohne Versand)
+  await page.click('#modal [data-hinweis]');
+  await page.waitForSelector('#modal [data-test]');
+  check((await page.locator('#modal h2').textContent()).includes('Hinweis an Lastschriftzahler')
+    && /Keine Lastschriftzahler|SEPA-Lastschrift/.test(await page.locator('#modal').textContent()), 'Hinweis an Lastschriftzahler: Fenster mit Empfängern und Text');
   await dialogClose();
   await page.click('[data-filter=all]');
   await shot('09-rechnungen');

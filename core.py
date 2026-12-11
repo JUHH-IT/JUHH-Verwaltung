@@ -90,6 +90,7 @@ class Store:
         import beitraege
         beitraege.init(self.db)    # Zuordnung von 8100-Zahlungen zu Mitgliedern
         import mitgliederkonto
+        __import__('sepahinweis').init(self.db)   # Protokoll der Hinweis-E-Mails an Mitglieder (0.77)
         mitgliederkonto.init(self.db)   # Mitgliederbuchhaltung: von Hand festgelegtes Beitrags-Soll je Mitglied und Jahr
         __import__('beitragsjahre').init(self.db)   # Beitragsrechnungen über mehrere Jahre, Aufteilung der Zahlungen je Jahr (0.73)
         if 'email' not in cols('invoices'):

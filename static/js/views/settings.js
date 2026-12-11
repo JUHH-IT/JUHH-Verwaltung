@@ -18,7 +18,9 @@ const tabs = () => (can('einstellungen') ? [...TABS, ['zugang', 'Anmeldung']] : 
 const PLACEHOLDERS = [['vorname', 'Vorname'], ['name', 'Name'], ['nummer', 'Rechnungsnummer'], ['betrag', 'Betrag'], ['faellig', 'Fällig am'],
   ['datum', 'Rechnungsdatum'], ['jahr', 'Beitragsjahr'], ['leistung', 'Leistungen'], ['mitgliedsnummer', 'Mitgliedsnummer'], ['iban', 'IBAN'], ['absender', 'Absendername'],
   ['offen', 'offener Betrag'], ['neue_frist', 'neue Frist (Erinnerung)'], ['stufe', 'Nummer der Erinnerung'],
-  ['einzug', 'Einzugsdatum (Lastschrift)'], ['konto', 'Konto gekürzt (Lastschrift)'], ['mandat', 'Mandatsreferenz'], ['glaeubiger', 'Gläubiger-ID']];
+  ['einzug', 'Einzugsdatum (Lastschrift)'], ['konto', 'Konto gekürzt (Lastschrift)'], ['mandat', 'Mandatsreferenz'], ['glaeubiger', 'Gläubiger-ID'],
+  ['kontohinweis', 'Satz zur hinterlegten Kontoverbindung (nur Hinweis an Lastschriftzahler)'],
+  ['angaben', 'Angaben zu Mitglied, Konto und Beitrag als eigener Absatz (nur Hinweis an Lastschriftzahler)']];
 let tab = 'schalter';
 let ovKv = '';   // Gliederung: Ortsverbände eines Kreisverbands zeigen ('' = alle)
 
@@ -399,6 +401,12 @@ function vorlagen(s) {
       <div class="placeholder-list">${PLACEHOLDERS.map(([k, l]) => html`<span><code>{${k}}</code> <span class="small muted">${l}</span></span>`)}</div>
       <p class="small muted" style="margin-top:10px">Die E-Mail erhält zusätzlich automatisch einen Kasten mit Rechnungsnummer, Betrag, Fälligkeit und IBAN sowie die Rechnung als PDF.</p></section>
     ${template('dues', s)}${template('normal', s)}${template('reminder', s)}
+    <section class="panel" style="display:flex;flex-direction:column;gap:12px"><h2>Hinweis an Lastschriftzahler</h2>
+      <label class="field">Betreff<input name="tpl_sepa_hinweis_subject" value="${s.tpl_sepa_hinweis_subject}"></label>
+      ${area('Satz zur Kontoverbindung – Konto hinterlegt ({kontohinweis})', 'tpl_sepa_hinweis_konto', s.tpl_sepa_hinweis_konto, 4)}
+      ${area('Satz zur Kontoverbindung – keine hinterlegt ({kontohinweis})', 'tpl_sepa_hinweis_ohne_konto', s.tpl_sepa_hinweis_ohne_konto, 4)}
+      ${area('E-Mail-Text', 'tpl_sepa_hinweis_body', s.tpl_sepa_hinweis_body, 14, 'Versand unter Rechnungen → Lastschriften → Hinweis an Lastschriftzahler, ohne Anhang. Die E-Mail kommt in Briefform mit Logo. Sinnvolle Platzhalter: {angaben} (Mitglied, Mitgliedsnummer, Zahlungsart, Kontoverbindung gekürzt und Jahresbeitrag als eigener Absatz bzw. Kasten), {kontohinweis} (Satz zur Kontoverbindung – ohne hinterlegtes Konto: Hinweis auf den Wunsch, am Lastschriftverfahren teilzunehmen), {vorname}, {name}, {mitgliedsnummer}, {konto}, {absender}.')}
+    </section>
     ${save}</form>`;
 }
 

@@ -28,6 +28,8 @@ PLACEHOLDERS = {
     'stufe': 'Nummer der Erinnerung (1, 2, …)',
     'einzug': 'Einzugsdatum (Lastschrift)',
     'konto': 'Konto des Mitglieds, gekürzt (Lastschrift)',
+    'kontohinweis': 'Satz zur hinterlegten Kontoverbindung (Hinweis an Lastschriftzahler)',
+    'angaben': 'Angaben zu Mitglied, Konto und Beitrag als eigener Absatz (Hinweis an Lastschriftzahler)',
     'mandat': 'Mandatsreferenz (Lastschrift)',
     'glaeubiger': 'Gläubiger-ID (Lastschrift)',
 }
@@ -109,6 +111,30 @@ DEFAULTS = {
         'Falls du in den letzten Tagen schon bezahlt hast, betrachte diese Erinnerung bitte als gegenstandslos – vielen Dank! '
         'Bei Fragen antworte einfach auf diese E-Mail.\n\n'
         'Viele Grüße\n{absender}'),
+    # Hinweis an Lastschriftzahler (0.77, sepahinweis.py) – Wunsch Lennert Gust 11.12.2026
+    'tpl_sepa_hinweis_subject': 'Dein Mitgliedsbeitrag per SEPA-Lastschrift – Junge Union Hamburg',
+    'tpl_sepa_hinweis_body': (
+        'Liebes Mitglied,\n\n'
+        'laut unseren Unterlagen zahlst du deinen Mitgliedsbeitrag per SEPA-Lastschrift. Künftig ziehen wir als Junge Union Hamburg '
+        'den Beitrag selbst ein. Vor jedem Einzug bekommst du von uns eine Beitragsrechnung, die Betrag und Einzugsdatum nennt. '
+        'Bei uns sind folgende Angaben hinterlegt:\n\n'
+        '{angaben}\n\n'
+        'In Kürze stellen wir dir dafür ein neues SEPA-Lastschriftmandat zur Verfügung. Das bisher bestehende SEPA-Mandat verliert '
+        'somit seine Wirkung und wird durch das neue ersetzt. Dadurch kann sich die Mandatsreferenznummer ändern, die Kontoverbindung, '
+        'von der eingezogen wird, bleibt aber gleich.\n\n'
+        '{kontohinweis}\n\n'
+        'Ist bei dir eine Lastschrift fälschlicherweise hinterlegt und möchtest du lieber überweisen, gib uns bitte ebenfalls kurz '
+        'Bescheid. Du erhältst dann eine reguläre Rechnung.\n\n'
+        'Herzliche Grüße\n{absender}'),
+    # {kontohinweis}: mit bzw. ohne hinterlegte Kontoverbindung (Vorgabe Lennert Gust 11.12.2026)
+    'tpl_sepa_hinweis_konto': (
+        'Bitte prüfe die oben genannte Kontoverbindung. Sollte diese nicht korrekt sein, gib uns bitte kurzfristig eine Rückmeldung. '
+        'Der Einzug wird Anfang der dritten Januarwoche vorgenommen. Sollte ein abweichender Kontoinhaber vorhanden sein, bitten wir '
+        'ebenfalls um den vollständigen Namen.'),
+    'tpl_sepa_hinweis_ohne_konto': (
+        'Bei uns ist noch keine Kontoverbindung hinterlegt, du hattest aber den Wunsch angegeben, am SEPA-Lastschriftverfahren '
+        'teilzunehmen. Bitte teile uns kurzfristig deine IBAN mit. Der Einzug wird Anfang der dritten Januarwoche vorgenommen. '
+        'Sollte ein abweichender Kontoinhaber vorhanden sein, bitten wir ebenfalls um den vollständigen Namen.'),
     'pdf_dues_text': ('vielen Dank für deine Mitgliedschaft in der Jungen Union Hamburg. '
                       'Für das Jahr {jahr} stellen wir dir deinen Mitgliedsbeitrag in Rechnung:'),
     'pdf_normal_text': 'wir stellen dir folgende Leistungen in Rechnung:',
@@ -118,9 +144,11 @@ DEFAULTS = {
 ERECHNUNG = ('tax_number', 'vat_id', 'tax_category', 'creditor_id')
 TEXT_KEYS = {'issuer', 'issuer_address', 'bank_name', 'liability_name', 'chair_name', 'treasurer_name', 'contact_phone', 'website', 'tax_note', 'mail_from_name',
              'tpl_dues_subject', 'tpl_dues_body', 'tpl_normal_subject', 'tpl_normal_body',
-             'tpl_reminder_subject', 'tpl_reminder_body', 'tpl_debit_body', 'pdf_dues_text', 'pdf_normal_text'}
+             'tpl_reminder_subject', 'tpl_reminder_body', 'tpl_debit_body', 'pdf_dues_text', 'pdf_normal_text',
+             'tpl_sepa_hinweis_subject', 'tpl_sepa_hinweis_body', 'tpl_sepa_hinweis_konto', 'tpl_sepa_hinweis_ohne_konto'}
 TEMPLATE_KEYS = {'tpl_dues_subject', 'tpl_dues_body', 'tpl_normal_subject', 'tpl_normal_body',
-                 'tpl_reminder_subject', 'tpl_reminder_body', 'tpl_debit_body', 'pdf_dues_text', 'pdf_normal_text'}
+                 'tpl_reminder_subject', 'tpl_reminder_body', 'tpl_debit_body', 'pdf_dues_text', 'pdf_normal_text',
+             'tpl_sepa_hinweis_subject', 'tpl_sepa_hinweis_body', 'tpl_sepa_hinweis_konto', 'tpl_sepa_hinweis_ohne_konto'}
 LOCAL_HOSTS = {'127.0.0.1', 'localhost'}
 LOKALE_TESTS = False   # nur Tests mit tests/fake_smtp.py (und tests/ui_start.py) setzen das: Versand an LOCAL_HOSTS, auch unverschlüsselt – im Betrieb nie
 

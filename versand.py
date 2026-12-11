@@ -22,6 +22,7 @@ from html import escape
 import geheimnis
 import lastschrift
 import rechnung_pdf
+import sepahinweis
 import sicherheit
 import stammdaten
 import zugferd
@@ -209,9 +210,24 @@ class ConnectionLost(Exception):
     """Verbindung vor der Übertragung verloren – die E-Mail wurde nicht versendet."""
 
 
+def vorlaeufig(error):
+    """Vorübergehende Ablehnung (4xx) – z. B. Versandlimit des Postfachs bei STRATO: „450 4.7.0 Transmit rate limit exceeded (ACC)“."""
+    if isinstance(error, smtplib.SMTPRecipientsRefused):
+        codes = [c for c, _ in error.recipients.values()]
+        return bool(codes) and all(400 <= c < 500 for c in codes)
+    return (isinstance(error, smtplib.SMTPResponseException) and not isinstance(error, smtplib.SMTPAuthenticationError)
+            and 400 <= error.smtp_code < 500)
+
+
+LIMIT = ('Der Mailserver nimmt vorübergehend keine E-Mails an (Versandlimit erreicht) – Versand angehalten. Diese und die übrigen '
+         'E-Mails sind nicht versendet; in einigen Stunden erneut senden (bereits versendete gehen nicht doppelt hinaus).')
+
+
 def friendly(error):
     if isinstance(error, ValueError) and not isinstance(error, UnicodeError):
         return str(error)
+    if vorlaeufig(error):   # vor der Absender-/Empfängermeldung: STRATO lehnt beim Limit schon den Absender ab
+        return LIMIT
     if isinstance(error, Uncertain):
         return 'Verbindung brach während der Übertragung ab – Zustellung unklar. Bitte im Postfach (Bcc/Gesendet) prüfen, bevor erneut gesendet wird.'
     if isinstance(error, smtplib.SMTPAuthenticationError):
@@ -486,7 +502,7 @@ def reminders(store, ids=None, resend=False, today=None):
 
 def start(db_path, ids, actor, resend=False, kind='invoice'):
     from core import Store
-    if kind not in ('invoice', 'reminder'):
+    if kind not in ('invoice', 'reminder', sepahinweis.KIND):
         raise ValueError('Unbekannte Versandart.')
     store = Store(db_path)
     try:
@@ -500,13 +516,17 @@ def start(db_path, ids, actor, resend=False, kind='invoice'):
             checked = reminders(store, ids, resend)
             items = [{'id': r['id'], 'number': r['number'], 'to': r['to'], 'paid': r['paid'], 'level': r['level']} for r in checked if not r['reason']]
             skipped = [{'id': r['id'], 'number': r['number'], 'reason': r['reason']} for r in checked if r['reason']]
+        elif kind == sepahinweis.KIND:   # Hinweis an Lastschriftzahler (0.77): ids sind Mitglieder
+            checked = sepahinweis.empfaenger(store, [int(i) for i in ids], resend)
+            items = [{'id': r['id'], 'number': f"{r['name']} ({r['number']})", 'to': r['to']} for r in checked if not r['reason']]
+            skipped = [{'id': r['id'], 'number': f"{r['name']} ({r['number']})", 'reason': r['reason']} for r in checked if r['reason']]
         else:
             items, skipped = plan(store, ids, resend)
     finally:
         store.db.close()
     if not items:
         reasons = sorted({s['reason'] for s in skipped})
-        what = 'Zahlungserinnerungen' if kind == 'reminder' else 'Rechnungen'
+        what = {'reminder': 'Zahlungserinnerungen', sepahinweis.KIND: 'Empfänger'}.get(kind, 'Rechnungen')
         raise ValueError(f'Keine versendbaren {what} ausgewählt' + (' (' + ', '.join(reasons) + ').' if reasons else '.'))
     global _thread
     with _job_lock:
@@ -540,6 +560,9 @@ def _log(store, iid, to, subject, outcome, error, message_id, actor, kind='invoi
     erechnung: '' = Anhang war eine E-Rechnung, sonst der Grund für die normale PDF (None = nicht erfasst, z. B. Erinnerung)."""
     for attempt in range(6):
         try:
+            if kind == sepahinweis.KIND:   # iid ist hier das Mitglied
+                sepahinweis.log(store, iid, to, subject, outcome, error, message_id, actor)
+                return True
             with store.db:
                 store.db.execute('INSERT INTO mailings(invoice_id,time,recipient,subject,status,error,message_id,actor,kind,erechnung) VALUES(?,?,?,?,?,?,?,?,?,?)',
                                  (iid, datetime.now().isoformat(timespec='seconds'), to, subject, outcome, error, message_id, actor, kind, erechnung))
@@ -552,6 +575,11 @@ def _log(store, iid, to, subject, outcome, error, message_id, actor, kind='invoi
 def _recheck(store, item, kind, resend):
     """Unmittelbar vor dem Senden erneut prüfen (Zahlung verbucht, storniert, Zahlungseingang importiert …).
     Liefert den Grund zum Überspringen oder None; Empfänger und Betrag (bei Erinnerungen auch die Stufe) aus dieser Prüfung."""
+    if kind == sepahinweis.KIND:
+        r = sepahinweis.empfaenger(store, [item['id']], resend)
+        if r:
+            item.update(to=r[0]['to'], member=r[0])
+        return r[0]['reason'] if r else 'zahlt nicht mehr per Lastschrift'
     if kind == 'reminder':
         r = reminders(store, [item['id']], resend)[0]
         item.update(level=r['level'], paid=r['paid'], to=r['to'])
@@ -589,14 +617,17 @@ def _run(db_path, items, cfg, password, actor, kind='invoice', resend=False):
                     _job['skipped'].append({'id': item['id'], 'number': item['number'], 'reason': reason})
                 continue
             try:
-                inv = rechnung_pdf.invoice_data(store, item['id'])
-                inv['email'], inv['paid'] = item['to'], item['paid']
-                if kind == 'reminder':
-                    inv['reminder'] = reminder_terms(cfg, item['level'])
-                # Rechnung mit offenem Betrag und Frist – als E-Rechnung, sonst die bisherige PDF mit Grund; Erinnerungen bleiben normale PDF
-                datei, einfach = (rechnung_pdf.render([inv]), None) if kind == 'reminder' else zugferd.pdf(inv)
-                erechnung = None if kind == 'reminder' else einfach or ''   # je Nachricht festhalten (mailings.erechnung)
-                msg = message(cfg, inv, datei, item['to'])
+                if kind == sepahinweis.KIND:   # Hinweis an Lastschriftzahler: ohne Rechnung und Anhang
+                    msg = sepahinweis.message(cfg, item['member'], item['to'])
+                else:
+                    inv = rechnung_pdf.invoice_data(store, item['id'])
+                    inv['email'], inv['paid'] = item['to'], item['paid']
+                    if kind == 'reminder':
+                        inv['reminder'] = reminder_terms(cfg, item['level'])
+                    # Rechnung mit offenem Betrag und Frist – als E-Rechnung, sonst die bisherige PDF mit Grund; Erinnerungen bleiben normale PDF
+                    datei, einfach = (rechnung_pdf.render([inv]), None) if kind == 'reminder' else zugferd.pdf(inv)
+                    erechnung = None if kind == 'reminder' else einfach or ''   # je Nachricht festhalten (mailings.erechnung)
+                    msg = message(cfg, inv, datei, item['to'])
                 subject, msgid = msg['Subject'], msg['Message-ID']
             except Exception as e:  # Fehler beim Erstellen betreffen nur diese Rechnung
                 error = friendly(e)
@@ -614,7 +645,7 @@ def _run(db_path, items, cfg, password, actor, kind='invoice', resend=False):
                     error, smtp, lost = friendly(e), None, lost + 1
                     stop = lost >= 2  # zweimal hintereinander keine Verbindung → anhalten
                 except Exception as e:
-                    error = friendly(e)
+                    error, stop = friendly(e), vorlaeufig(e)   # Versandlimit: anhalten statt jede weitere E-Mail scheitern zu lassen
             logged = _log(store, item['id'], item['to'], subject, outcome, error, msgid, actor, kind, erechnung)
             with _job_lock:
                 _job['done'] += 1
@@ -647,7 +678,8 @@ def _run(db_path, items, cfg, password, actor, kind='invoice', resend=False):
         if store is not None:
             try:
                 with store.db:
-                    store.audit(actor, 'Zahlungserinnerungen per E-Mail versendet' if kind == 'reminder' else 'Rechnungen per E-Mail versendet',
+                    store.audit(actor, {'reminder': 'Zahlungserinnerungen per E-Mail versendet', sepahinweis.KIND: 'Hinweis an Lastschriftzahler versendet'}
+                                .get(kind, 'Rechnungen per E-Mail versendet'),
                                 {**summary, 'state': final})
             except Exception:
                 pass

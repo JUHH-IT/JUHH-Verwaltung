@@ -190,7 +190,7 @@ export async function reminderDialog(resend = false, keep = null) {
 
 const STATE_LABEL = { running: 'Versand läuft …', done: 'Versand abgeschlossen', cancelled: 'Versand abgebrochen', aborted: 'Versand gestoppt' };
 
-async function progress() {
+export async function progress() {
   const { job } = await api('/api/mail-status');
   const pct = job.total ? Math.round((job.done / job.total) * 100) : 0;
   const running = job.state === 'running';
@@ -199,7 +199,7 @@ async function progress() {
     <p><strong>${job.done} von ${job.total}</strong> · ${job.sent} versendet · ${job.failed} fehlgeschlagen${job.unknown ? ` · ${job.unknown} Zustellung unklar` : ''}${job.skipped?.length ? ` · ${job.skipped.length} übersprungen` : ''}</p>
     ${job.unknown ? html`<p class="notice warn">Bei „Zustellung unklar“ brach die Verbindung während der Übertragung ab. Bitte im Postfach (Kopie/Gesendet) prüfen, ob die E-Mail angekommen ist, bevor sie erneut gesendet wird.</p>` : ''}
     ${running && job.current ? html`<p class="small muted">Gerade: ${job.current}</p>` : ''}
-    ${job.state === 'aborted' ? html`<p class="notice warn">Der Versand wurde nach einem Verbindungs- oder Anmeldefehler gestoppt. Bitte die Stammdaten prüfen und die übrigen Rechnungen erneut senden.</p>` : ''}
+    ${job.state === 'aborted' ? html`<p class="notice warn">Der Versand wurde gestoppt – der Grund steht unten (Verbindung, Anmeldung oder Versandlimit des Mailservers). Die übrigen sind nicht versendet und lassen sich später erneut senden.</p>` : ''}
     ${job.errors?.length ? table(['Rechnung', 'Empfänger', 'Fehler'], job.errors.map((e) => html`<tr><td>${e.number}</td><td>${e.to}</td><td>${e.error}</td></tr>`)) : ''}
     ${Object.keys(job.einfach || {}).length ? html`<p class="small muted" data-einfach>Als normale PDF ohne E-Rechnung versendet: ${Object.entries(job.einfach).map(([grund, n], i) => html`${i ? ' · ' : ''}${n} × ${grund}`)}</p>` : ''}
     ${!running && job.skipped?.length ? html`<p class="small muted">Übersprungen: ${job.skipped.map((s, i) => html`${i ? ', ' : ''}${s.number} (${s.reason})`)}</p>` : ''}
