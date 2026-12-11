@@ -9,7 +9,7 @@ import kvbudget
 import workflow
 from core import Store, bank_source
 
-BASE = dict(street='Musterweg 1', zip='20095', city='Hamburg', birth='2000-02-01', joined='2024-01-01')
+BASE = dict(payment_method='R', street='Musterweg 1', zip='20095', city='Hamburg', birth='2000-02-01', joined='2024-01-01')
 
 
 class Base(unittest.TestCase):

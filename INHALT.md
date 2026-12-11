@@ -216,6 +216,7 @@ Tests: test_austritte.py, test_auswertung.py, test_beitraege.py, test_bereinigun
   - `Store.update_member(mid, data, actor)`
   - `Store.individual_dues(m, year, rates=…)` – Individueller Jahresbeitrag für ein Jahr laut Verlauf (mitglieder.record_dues); ohne Verlauf der Wert am Mitglied (vor 0.24).
   - `Store.dues_for_invoice(m, year, cfg=…)` – Beitrag für den Beitragslauf: festgelegtes Soll (Mitgliederbuchhaltung) vor der Berechnung; 0 € → keine Rechnung.
+  - `Store.ab_altersgrenze(m, year)` – Am 1. Januar des Beitragsjahres 35 oder älter (Satzung § 2 Abs. 1 Nr. 4): kein Beitrag, keine Beitragsrechnung – ab Beitragsjahr 2026
   - `Store.dues_calc(m, year, cfg=…, rates=…)` – Beitrag eines Mitglieds: {'amount': Cent, 'basis': Text} oder None (kein Beitrag in diesem Jahr).
   - `Store.dues_by_age(birth, joined, year, guest=…, dues_free=…, left_on=…)` – Beitrag nach Alter (Beitragsstaffel, Satzung § 49) für ein Jahr und das folgende – für die Anzeige im Mitgliedsformular,
   - `Store.dues_amount(m, year)`
@@ -265,6 +266,8 @@ Tests: test_kenntnis.py, test_mahnung.py, test_rechnungen.py, test_regelwerk.py,
 
 - `unknown_placeholders(text)`
 - `clean(data, current)` – Prüft geänderte Felder; liefert {Schlüssel: Text}. current = bisherige Stammdaten (mit Standards).
+- `zahlarten(text)` – „R, l“ → ['R', 'L']: Werte der Spalte Zahler_Zahlungsart, groß geschrieben, ohne Doppelte.
+- `zahlweg(cfg, wert)` – Zahlungsart eines Mitglieds → 'rechnung', 'sepa' oder None (fehlt oder unbekannt).
 - `dues_scale(cfg)` – [(bis Alter, Cent), …, (None, Cent)] – letzte Stufe ohne Obergrenze.
 - `first_name(inv)` – Anrede: bei Mitgliedern der Vorname, sonst der vollständige Empfängername.
 - `invoice_values(inv, sender=…)` – Werte für die Platzhalter aus einer Rechnung (siehe rechnung_pdf.invoice_data).

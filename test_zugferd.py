@@ -655,7 +655,7 @@ class HttpTests(unittest.TestCase):
     def test_download_vorschau_und_sammel_pdf(self):
         request = self.request
         request('/api/settings', {'issuer': 'JU Test', 'issuer_address': 'Teststraße 1\n20000 Hamburg', 'iban': IBAN, 'age_basis': 'jan1', 'creditor_id': GLAEUBIGER})
-        m = json.load(request('/api/member', {'number': 'T1', 'name': 'Erika Musterfrau', 'address': 'Musterweg 1\n20000 Hamburg', 'birth': '2000-02-01',
+        m = json.load(request('/api/member', {'number': 'T1', 'name': 'Erika Musterfrau', 'address': 'Musterweg 1\n20000 Hamburg', 'payment_method':'R','birth': '2000-02-01',
                                               'joined': '2024-01-01', 'kv': '5100', 'email': 'erika@example.org'}))
         iid = json.load(request('/api/dues', {'year': 2026, 'ids': [m['id']]}))['ids'][0]
         self.assertEqual(json.load(request('/api/data?year=2026'))['erechnung'], {'an': False, 'dues': [], 'normal': ['Umsatzsteuer normaler Rechnungen (nicht steuerbar oder steuerbefreit)']})

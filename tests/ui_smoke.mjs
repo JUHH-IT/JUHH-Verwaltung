@@ -297,6 +297,7 @@ try {
     && await page.inputValue('#member-form select[name=ov_id]') === '', 'Kreisverband gewechselt: Ortsverbände neu, alte Auswahl entfällt');
   await page.selectOption('#member-form select[name=ov_id]', { label: '12 Testdorf' });
   await page.fill('#member-form input[name=phone_work]', '040 000');
+  await page.fill('#member-form input[name=payment_method]', 'R');   // 0.70: Beitragsrechnung nur für Rechnungszahler
   await page.check('#member-form input[name=no_mail]');
   await page.click('#member-form button[type=submit]');
   check((await toast()).includes('angelegt'), 'Mitglied anlegen');
@@ -320,6 +321,8 @@ try {
   await page.selectOption('#dues-year', '2026');
   await page.waitForSelector('#modal [data-mail]');
   check((await page.locator('#modal tbody').textContent()).includes('individueller Jahresbeitrag'), 'Beitragslauf zeigt Berechnungsgrundlage');
+  check((await page.locator('#modal').textContent()).includes('Beitragsrechnungen bekommen nur Rechnungszahler (Zahlungsart R)'),
+    'Beitragslauf nennt die Regel: nur Rechnungszahler unter 35');
   await page.click('#modal [data-mail]');
   check(await page.frameLocator('#preview iframe.mail-frame').locator('text=erika@example.org').first().waitFor({ timeout: 8000 }).then(() => true, () => false), 'E-Mail-Vorschau vor dem Festschreiben');
   await page.locator('#preview [data-close]').first().click();
@@ -433,6 +436,7 @@ try {
   await page.fill('input[name=zip]', '20000');
   await page.fill('input[name=city]', 'Hamburg');
   await page.selectOption('#member-form select[name=kv]', '5300');
+  await page.fill('#member-form input[name=payment_method]', 'R');   // Rechnungszahler mit Mandat im Programm: Rechnung mit Einzug
   await page.click('#member-form button[type=submit]');
   check((await toast()).includes('angelegt'), 'Zweites Mitglied anlegen');
   await page.click('[data-member]:has-text("Lena")');
@@ -448,7 +452,7 @@ try {
   await page.click('[data-dues]');
   await page.selectOption('#dues-year', '2027');
   await page.waitForSelector('#modal tr:has-text("Lena")');
-  // 0.69: alle abwählen, dann über die Suche genau eine Person anwählen
+  // 0.70: alle abwählen, dann über die Suche genau eine Person anwählen
   await page.locator('#modal [data-dues-alle]').uncheck();
   const keiner = (await page.locator('#modal [data-dues-summe]').textContent()).trim();
   await page.fill('#dues-suche', 'lena');

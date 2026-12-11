@@ -14,7 +14,7 @@ IBAN_A = 'DE89370400440532013000'   # Prüfziffer gültig, erfundene Testkonten
 IBAN_B = 'DE02120300000000202051'
 NS8 = 'urn:iso:std:iso:20022:tech:xsd:pain.008.001.08'
 NS54 = 'urn:iso:std:iso:20022:tech:xsd:camt.054.001.02'
-BASE = dict(street='Musterweg 1', zip='20095', city='Hamburg', birth='1995-03-01', joined='2020-01-01')
+BASE = dict(payment_method='R', street='Musterweg 1', zip='20095', city='Hamburg', birth='1995-03-01', joined='2020-01-01')
 
 
 def pain008(day, txs, msg='TEST-MSG-1', blocks=None):

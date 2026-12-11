@@ -44,7 +44,7 @@ class ReminderTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def invoice(self, number='M1', email='erika@example.org', due_days_ago=30, name='Erika Musterfrau', mailed_days_ago=45):
-        mid = self.s.member(dict(number=number, name=name, address='Musterweg 1\n20000 Hamburg', email=email, birth='2000-02-01',
+        mid = self.s.member(dict(number=number, name=name, address='Musterweg 1\n20000 Hamburg', email=email, payment_method='R', birth='2000-02-01',
                                  joined='2024-01-01', kv='5100'), 'Test')
         iid = self.s.issue_dues(2026, [mid], 'Test')[0]
         with self.s.db:

@@ -61,6 +61,9 @@ DEFAULTS = {
     'dues_young_max': '18', 'dues_young': '1000',
     'dues_mid_max': '21', 'dues_mid': '2000',
     'dues_old': '3000', 'dues_prorate': 'yes',
+    # Zahlungsart der Mitgliederverwaltung (Spalte Zahler_Zahlungsart, ab 0.70): Beitragsrechnungen nur an Rechnungszahler; SEPA-Lastschrift
+    # zieht die Mitgliederverwaltung ein, fehlt die Angabe oder ist sie unbekannt: keine Rechnung, klären (Entscheidung Lennert Gust 10.12.2026)
+    'zahlart_rechnung': 'R', 'zahlart_sepa': 'L',
     # Zahlungsziele in Tagen ab Rechnungsdatum
     'dues_terms': '14', 'normal_terms': '14',
     # Zahlungserinnerung: frühestens so viele Tage nach Fälligkeit, Abstand zwischen Erinnerungen, neue Frist
@@ -253,6 +256,11 @@ def clean(data, current):
             if felder - set(kenntnis.FELDER):
                 raise ValueError('Zur Kenntnis: unbekannte Angabe.')
             out[key] = ','.join(f for f in kenntnis.FELDER if f in felder)
+        elif key in ('zahlart_rechnung', 'zahlart_sepa'):
+            werte = zahlarten(v)
+            if not werte or any(len(w) > 20 for w in werte):
+                raise ValueError('Zahlungsart: mindestens einen Wert der Mitgliederverwaltung angeben (mehrere mit Komma, z. B. R).')
+            out[key] = ', '.join(werte)
         elif key == 'kenntnis_hoechstfrist':
             import kenntnis
             if v not in kenntnis.HOECHSTFRISTEN:
@@ -277,6 +285,8 @@ def clean(data, current):
         wahlrecht.pruefe_einstellungen(merged)   # Paarprüfung gegen den heute geltenden Stichtag (überholte Werte sperren nichts)
     if not int(merged['dues_min_age']) <= int(merged['dues_young_max']) < int(merged['dues_mid_max']):
         raise ValueError('Altersgrenzen der Beitragsstaffel: Mindestalter ≤ erste Grenze < zweite Grenze.')
+    if set(zahlarten(merged['zahlart_rechnung'])) & set(zahlarten(merged['zahlart_sepa'])):
+        raise ValueError('Zahlungsart: ein Wert kann nicht zugleich Rechnung und SEPA-Lastschrift bedeuten.')
     if merged['kv_share_auto'] == 'yes' and not merged['kv_share_auto_from']:
         raise ValueError('Beitragsanteil automatisch: bitte das Haushaltsjahr wählen, ab dem der Schalter gilt.')
     if merged['smtp_security'] == 'none' and not (LOKALE_TESTS and merged['smtp_host'] in LOCAL_HOSTS):
@@ -286,6 +296,17 @@ def clean(data, current):
         for konto in {current.get('smtp_user'), merged['smtp_user']} - {None, ''}:
             geheimnis.forget(konto)
     return out
+
+
+def zahlarten(text):
+    """„R, l“ → ['R', 'L']: Werte der Spalte Zahler_Zahlungsart, groß geschrieben, ohne Doppelte."""
+    return list(dict.fromkeys(w.upper() for w in re.split(r'[\s,;]+', text or '') if w))
+
+
+def zahlweg(cfg, wert):
+    """Zahlungsart eines Mitglieds → 'rechnung', 'sepa' oder None (fehlt oder unbekannt)."""
+    wert = (wert or '').strip().upper()
+    return 'rechnung' if wert and wert in zahlarten(cfg['zahlart_rechnung']) else 'sepa' if wert and wert in zahlarten(cfg['zahlart_sepa']) else None
 
 
 def dues_scale(cfg):

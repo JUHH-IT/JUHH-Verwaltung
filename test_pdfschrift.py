@@ -26,7 +26,7 @@ class FontTests(unittest.TestCase):
         s = Store(Path(tmp.name) / 't.db')
         self.addCleanup(s.db.close)
         s.save_settings({'issuer': 'JU Test', 'issuer_address': 'Teststraße 1', 'iban': 'DE89 3704 0044 0532 0130 00', 'age_basis': 'jan1'}, 'Test')
-        m = s.member(dict(number='M1', name='Şahin Yıldız', address='Ağaçlı Sokak 5\n20000 Hamburg', email='', birth='2000-02-01',
+        m = s.member(dict(number='M1', name='Şahin Yıldız', address='Ağaçlı Sokak 5\n20000 Hamburg', email='', payment_method='R', birth='2000-02-01',
                           joined='2024-01-01', kv='5100'), 'Test')
         pdf = rechnung_pdf.render([rechnung_pdf.invoice_data(s, s.issue_dues(2026, [m], 'Test')[0])])
         self.assertTrue(pdf.startswith(b'%PDF'))

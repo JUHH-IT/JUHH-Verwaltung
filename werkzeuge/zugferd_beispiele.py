@@ -35,7 +35,7 @@ def beispiele(ordner):
 
         def mitglied(nummer, name):
             return s.member(dict(number=nummer, name=name, address='Musterweg 1\n20000 Hamburg', email='erika@example.org',
-                                 birth='2000-02-01', joined='2024-01-01', kv='5100'), 'Beispiel')
+                                 payment_method='R', birth='2000-02-01', joined='2024-01-01', kv='5100'), 'Beispiel')
 
         def schreiben(name, iid, **zusatz):
             inv = {**rechnung_pdf.invoice_data(s, iid), **zusatz}

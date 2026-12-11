@@ -101,6 +101,8 @@ def target(store, m, year, ctx):
         return {'amount': 0, 'basis': 'Gastmitglied (beitragsfrei)', 'source': 'calc', 'issue': None, 'due': due}
     if m.get('dues_free'):
         return {'amount': 0, 'basis': 'beitragsfrei', 'source': 'calc', 'issue': None, 'due': due}
+    if store.ab_altersgrenze(m, year) and int(str(m['joined'])[:4]) <= year:
+        return {'amount': 0, 'basis': 'am 1. Januar 35 oder älter (kein Beitrag)', 'source': 'calc', 'issue': None, 'due': due}
     try:
         r = store.dues_calc(m, year, ctx['cfg'], rates=ctx['rates'].get(m['id'], []))
     except ValueError as e:

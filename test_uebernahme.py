@@ -364,7 +364,7 @@ class AbgleichTests(unittest.TestCase):
         self.assertTrue(uebernahme.strong({'de89370400440532013000'}))
 
     def test_outgoing_invoice_not_booked_twice(self):
-        member = self.s.member({'number': 'T1', 'name': 'Erika Musterfrau', 'address': 'Weg 1', 'birth': '2000-01-01',
+        member = self.s.member({'number': 'T1', 'name': 'Erika Musterfrau', 'address': 'Weg 1', 'payment_method': 'R', 'birth': '2000-01-01',
                                 'joined': '2024-01-01', 'kv': '5100'}, 'Test')
         self.s.save_settings({'issuer': 'Test', 'issuer_address': 'Test 1', 'iban': 'DE89 3704 0044 0532 0130 00', 'age_basis': 'jan1'}, 'Test')
         number = self.s.rows('SELECT number FROM invoices WHERE id=?', (self.s.issue_dues(2026, [member], 'Test')[0],))[0]['number']

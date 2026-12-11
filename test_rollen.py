@@ -290,7 +290,7 @@ class RollenHttpTests(unittest.TestCase):
         try:
             zugang.set_password(store.db, 'Chefin', PASSWORT, create=True)
             kv = store.db.execute('SELECT code FROM kv ORDER BY code LIMIT 1').fetchone()[0]
-            store.db.execute("INSERT INTO members(number,name,address,email,birth,joined,kv) VALUES('M-1','Erika Muster','Musterweg 1, 20095 Hamburg','erika@example.org','2000-01-01','2020-01-01',?)", (kv,))
+            store.db.execute("INSERT INTO members(number,name,address,email,birth,joined,kv,payment_method) VALUES('M-1','Erika Muster','Musterweg 1, 20095 Hamburg','erika@example.org','2000-01-01','2020-01-01',?,'R')", (kv,))
             store.db.execute("INSERT INTO bank(booked,amount,name,reference,fingerprint) VALUES('2026-03-01',4800,'Erika Muster','Beitrag','f1')")
             store.db.commit()
             self.roles = {r[1]: r[0] for r in store.db.execute('SELECT id,name FROM roles')}

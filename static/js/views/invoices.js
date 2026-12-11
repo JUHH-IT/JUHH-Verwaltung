@@ -27,9 +27,14 @@ const FILTERS = [
 ];
 
 async function duesDialog(year = store.year) {
-  // ab 0.69: Tabelle einmal aufbauen; Suche blendet nur Zeilen aus, Häkchen ändern nur die Leiste – sonst verlöre die Suche bei jedem Klick ihren Text
+  // ab 0.70: Tabelle einmal aufbauen; Suche blendet nur Zeilen aus, Häkchen ändern nur die Leiste – sonst verlöre die Suche bei jedem Klick ihren Text
   const rows = await api('/api/dues-preview?year=' + year);
-  const ready = (r) => !r.error && !r.existing && r.amount !== null;
+  const ready = (r) => !r.error && !r.existing && r.amount !== null && r.zahlweg === 'rechnung';   // ab 0.70: nur Rechnungszahler
+  const cfg = store.data.settings;
+  const anzahl = (f) => rows.filter(f).length;
+  const sepa = anzahl((r) => !r.existing && r.amount !== null && !r.error && r.zahlweg === 'sepa');
+  const klaeren = anzahl((r) => (r.error || '').startsWith('Zahlungsart'));
+  const ab35 = anzahl((r) => r.basis === 'am 1. Januar 35 oder älter');
   const chosen = new Set(rows.filter(ready).map((r) => r.id));
   const byId = new Map(rows.map((r) => [r.id, r]));
   const el = dialog('Beitragslauf', html`
@@ -39,6 +44,9 @@ async function duesDialog(year = store.year) {
         autocapitalize="off" autocorrect="off" spellcheck="false"></label></div>
     <p class="small muted">Staffel und Zahlungsziel aus den Stammdaten; individuelle Beiträge am Mitglied haben Vorrang. Das Kästchen im Tabellenkopf
       wählt alle gerade angezeigten an oder ab – mit der Suche also auch einzelne Personen.</p>
+    <p class="small">Beitragsrechnungen bekommen nur Rechnungszahler (Zahlungsart ${cfg.zahlart_rechnung}), die am 1. Januar ${year} unter 35 sind.
+      ${sepa ? `${sepa} mit SEPA-Lastschrift (${cfg.zahlart_sepa}) zieht die Mitgliederverwaltung ein. ` : ''}${ab35 ? `${ab35} sind am 1. Januar 35 oder älter. ` : ''}${klaeren
+        ? html`<strong>${klaeren} ohne passende Zahlungsart</strong> – im Mitglied eintragen oder unter Einstellungen → Beiträge zuordnen.` : ''}</p>
     ${erechnungHinweis('dues')}
     ${rows.length ? table([{ label: html`<input type="checkbox" data-dues-alle aria-label="Alle angezeigten an- oder abwählen">` }, 'Mitglied',
       { label: 'Beitrag', className: 'num' }, 'Fällig', 'Prüfung', 'Vorschau'], rows.map((r) => html`<tr data-dues-zeile="${r.id}"
@@ -47,7 +55,8 @@ async function duesDialog(year = store.year) {
       <td>${r.name}<span class="sub">${r.number} · ${r.email || 'keine E-Mail'}</span></td>
       <td class="num">${r.amount === null ? '—' : eur(r.amount)}${r.basis ? html`<span class="sub">${r.basis}</span>` : ''}</td>
       <td>${r.due ? date(r.due) : '—'}${r.debit && ready(r) ? html`<span class="sub">per Lastschrift</span>` : ''}</td>
-      <td>${r.error ? badge(r.error, 'danger') : r.existing ? badge(r.existing) : r.amount === null ? badge('kein Beitrag') : badge('Bereit', 'ok')}</td>
+      <td>${r.error ? badge(r.error, 'danger') : r.existing ? badge(r.existing) : r.amount === null ? badge('kein Beitrag')
+        : r.zahlweg === 'sepa' ? badge('SEPA – keine Rechnung') : badge('Bereit', 'ok')}</td>
       <td style="white-space:nowrap">${ready(r) ? html`<a class="btn small" href="/api/preview.pdf?dues=${r.id}&year=${year}" target="_blank" rel="noopener">PDF</a>
         <button type="button" class="btn small ghost" data-mail="${r.id}">E-Mail</button>` : ''}</td></tr>`))
       : empty('Keine Mitglieder', 'Zuerst Mitglieder anlegen.')}
