@@ -79,7 +79,7 @@ GET = {
         '/api/refund-form.pdf', '/api/bill-transfers', '/api/bill-qr.svg', '/api/monatsbericht.pdf', '/api/pruefpaket.zip', '/api/kontoumsaetze.zip',
         '/api/konten', '/api/konto', '/api/konto.csv', '/api/beitraege-offen', '/api/member-dues', '/api/member-account.pdf',
         '/api/op-liste', '/api/op-liste.pdf', '/api/op-liste.csv', '/api/op-listen.zip', '/api/mitgliederkonten.csv',
-        '/api/donations', '/api/sepa', '/api/sepa-hinweis', '/api/mandate.pdf', '/api/reminders', '/api/quarter-review',
+        '/api/donations', '/api/sepa', '/api/sepa-hinweis', '/api/sepa-hinweis-vorschau', '/api/mandate.pdf', '/api/reminders', '/api/quarter-review',
         '/api/quarter-review.pdf', '/api/matches', '/api/abgleich', '/api/mail-status', '/api/journal.csv')},
     **{path: _r(_V) for path in ('/api/haushalt.pdf', '/api/rpj-projekt', '/api/rpj.pdf', '/api/rpj-projekt.pdf', '/api/rpj.csv',
                                   '/api/rpj-buchungen.csv', '/api/rpj-vorlage.csv', '/api/kv-ledger', '/api/kv.pdf', '/api/kv-detail')},

@@ -950,9 +950,9 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/donations':
                     year=int(query['year'][0])
                     return self.send(200,{'donations':kvbudget.donations(store,year),'cash':kvbudget.cash_list(store),'closings':kvbudget.closings(store),'closing_due':kvbudget.closing_due(store)})
-                if path=='/api/sepa-hinweis':   # ab 0.77: Hinweis-E-Mail an Lastschriftzahler – Empfänger und Text des ersten
-                    items=sepahinweis.empfaenger(store)
-                    return self.send(200,{'items':items,'vorschau':dict(zip(('subject','body'),sepahinweis.texts(store.config(),items[0]))) if items else None})
+                if path=='/api/sepa-hinweis': return self.send(200,{'items':sepahinweis.empfaenger(store)})   # ab 0.77: Hinweis an Lastschriftzahler
+                if path=='/api/sepa-hinweis-vorschau':   # die E-Mail in Briefform als Seite (Logo als data:, wie /api/mail-preview)
+                    return self.send(200,sepahinweis.vorschau(store,int(query['member'][0])),'text/html; charset=utf-8',frame=True)
                 if path=='/api/sepa':
                     return self.send(200,{'collectable':lastschrift.collectable(store),'batches':lastschrift.batches(store),'enabled':lastschrift.enabled(store.config())})
                 if path=='/api/sepa.xml':

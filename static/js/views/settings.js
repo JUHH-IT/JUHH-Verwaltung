@@ -19,7 +19,8 @@ const PLACEHOLDERS = [['vorname', 'Vorname'], ['name', 'Name'], ['nummer', 'Rech
   ['datum', 'Rechnungsdatum'], ['jahr', 'Beitragsjahr'], ['leistung', 'Leistungen'], ['mitgliedsnummer', 'Mitgliedsnummer'], ['iban', 'IBAN'], ['absender', 'Absendername'],
   ['offen', 'offener Betrag'], ['neue_frist', 'neue Frist (Erinnerung)'], ['stufe', 'Nummer der Erinnerung'],
   ['einzug', 'Einzugsdatum (Lastschrift)'], ['konto', 'Konto gekürzt (Lastschrift)'], ['mandat', 'Mandatsreferenz'], ['glaeubiger', 'Gläubiger-ID'],
-  ['kontohinweis', 'Satz zur hinterlegten Kontoverbindung (nur Hinweis an Lastschriftzahler)']];
+  ['kontohinweis', 'Satz zur hinterlegten Kontoverbindung (nur Hinweis an Lastschriftzahler)'],
+  ['angaben', 'Angaben zu Mitglied, Konto und Beitrag als eigener Absatz (nur Hinweis an Lastschriftzahler)']];
 let tab = 'schalter';
 let ovKv = '';   // Gliederung: Ortsverbände eines Kreisverbands zeigen ('' = alle)
 
@@ -402,7 +403,7 @@ function vorlagen(s) {
     ${template('dues', s)}${template('normal', s)}${template('reminder', s)}
     <section class="panel" style="display:flex;flex-direction:column;gap:12px"><h2>Hinweis an Lastschriftzahler</h2>
       <label class="field">Betreff<input name="tpl_sepa_hinweis_subject" value="${s.tpl_sepa_hinweis_subject}"></label>
-      ${area('E-Mail-Text', 'tpl_sepa_hinweis_body', s.tpl_sepa_hinweis_body, 14, 'Versand unter Rechnungen → Lastschriften → Hinweis an Lastschriftzahler, ohne Anhang. Sinnvolle Platzhalter: {vorname}, {name}, {mitgliedsnummer}, {konto} (hinterlegte IBAN gekürzt), {kontohinweis} (Satz zur Kontoverbindung – ohne hinterlegtes Konto: Hinweis auf den Wunsch, am Lastschriftverfahren teilzunehmen), {absender}.')}
+      ${area('E-Mail-Text', 'tpl_sepa_hinweis_body', s.tpl_sepa_hinweis_body, 14, 'Versand unter Rechnungen → Lastschriften → Hinweis an Lastschriftzahler, ohne Anhang. Die E-Mail kommt in Briefform mit Logo. Sinnvolle Platzhalter: {angaben} (Mitglied, Mitgliedsnummer, Zahlungsart, Kontoverbindung gekürzt und Jahresbeitrag als eigener Absatz bzw. Kasten), {kontohinweis} (Satz zur Kontoverbindung – ohne hinterlegtes Konto: Hinweis auf den Wunsch, am Lastschriftverfahren teilzunehmen), {vorname}, {name}, {mitgliedsnummer}, {konto}, {absender}.')}
     </section>
     ${save}</form>`;
 }

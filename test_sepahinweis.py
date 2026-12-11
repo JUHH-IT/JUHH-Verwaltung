@@ -11,6 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent / 'tests'))
 
 import geheimnis
+import rechnung_pdf
 import sepahinweis
 import stammdaten
 import versand
@@ -63,22 +64,33 @@ class HinweisTests(unittest.TestCase):
         liste = sepahinweis.empfaenger(self.s)
         self.assertEqual([(r['name'], r['reason']) for r in liste],
                          [('Anna Lastschrift', None), ('Bernd Clearing', None), ('Dora Ohnemail', 'keine E-Mail')])   # ohne R, ohne Ausgetretene
-        self.assertEqual((liste[0]['konto'], liste[1]['konto']), ('DE02 •••• 2051', 'keine Kontoverbindung'))
+        self.assertEqual((liste[0]['konto'], liste[1]['konto'], liste[0]['beitrag']), ('DE02 •••• 2051', 'noch keine hinterlegt', '30,00 € im Jahr'))
         betreff, text = sepahinweis.texts(self.s.config(), liste[0])
         self.assertIn('SEPA-Lastschrift', betreff)
-        for teil in ('Hallo Anna,', 'Bei uns ist DE02 •••• 2051 hinterlegt', 'neues SEPA-Lastschriftmandat', 'verliert somit seine Wirkung',
-                     'Mandatsreferenznummer', 'bleibt aber gleich', 'reguläre Rechnung', 'JU Test'):
+        self.assertTrue(text.startswith('Liebes Mitglied,'))
+        for teil in ('Mitglied: Anna Lastschrift\nMitgliedsnummer: M-Anna\nZahlungsart: SEPA-Lastschrift\nKontoverbindung: DE02 •••• 2051\n'
+                     'Mitgliedsbeitrag: 30,00 € im Jahr\n\n',                                                # Angaben als eigener Absatz
+                     'neues SEPA-Lastschriftmandat', 'verliert somit seine Wirkung', 'Mandatsreferenznummer', 'bleibt aber gleich',
+                     'Bitte prüfe die oben genannte Kontoverbindung', 'reguläre Rechnung', 'Herzliche Grüße\nJU Test'):
             self.assertIn(teil, text)
         ohne = sepahinweis.texts(self.s.config(), liste[1])[1]                                                  # Bernd: kein Konto hinterlegt
+        self.assertIn('Kontoverbindung: noch keine hinterlegt', ohne)
         self.assertIn('noch keine Kontoverbindung hinterlegt, du hattest aber den Wunsch angegeben, am SEPA-Lastschriftverfahren', ohne)
         self.assertNotIn('{', ohne)
+        brief = sepahinweis.html(self.s.config(), liste[0], 'cid:logo')                                        # Briefform: Logo, Ort/Datum, Kasten
+        for teil in ('src="cid:logo"', 'Hamburg, ', 'Kontoverbindung</td>', 'DE02\xa0••••\xa02051', '>' + liste[0]['beitrag'] + '<', 'Teststraße 1'):
+            self.assertIn(teil, brief)
+        self.assertNotIn('{angaben}', brief)
         versand.start(self.db, [r['id'] for r in liste] + [self.ids['Clara Rechnung']], 'Test', kind=sepahinweis.KIND)
         job = self.wait()
         self.assertEqual((job['state'], job['sent'], job['failed'], len(job['skipped'])), ('done', 2, 0, 1))   # Dora: keine E-Mail; Clara zahlt per Rechnung: gar nicht dabei
         self.assertEqual(sorted(m['to'][0] for m in self.smtp.messages), ['anna@example.org', 'bernd@example.org'])
         nachricht = email.message_from_bytes(self.smtp.messages[0]['data'], policy=policy.default)
         self.assertEqual(nachricht.get_content_type(), 'multipart/alternative')                                  # kein Anhang
-        self.assertIn('Hallo', nachricht.get_body(('plain',)).get_content())
+        self.assertIn('Liebes Mitglied', nachricht.get_body(('plain',)).get_content())
+        if rechnung_pdf.LOGO.exists():                                                                          # Logo in der Nachricht, kein Anhang
+            self.assertIn('cid:', nachricht.get_body(('html',)).get_content())
+            self.assertEqual([t.get_content_type() for t in nachricht.iter_attachments()], [])
         self.assertEqual(self.s.db.execute("SELECT COUNT(*) FROM member_mailings WHERE status='sent'").fetchone()[0], 2)
         self.assertEqual(self.s.db.execute("SELECT COUNT(*) FROM mailings").fetchone()[0], 0)                   # Rechnungsprotokoll unberührt
         self.assertEqual(self.s.db.execute("SELECT COUNT(*) FROM audit WHERE action='Hinweis an Lastschriftzahler versendet'").fetchone()[0], 1)

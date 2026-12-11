@@ -29,6 +29,7 @@ PLACEHOLDERS = {
     'einzug': 'Einzugsdatum (Lastschrift)',
     'konto': 'Konto des Mitglieds, gekürzt (Lastschrift)',
     'kontohinweis': 'Satz zur hinterlegten Kontoverbindung (Hinweis an Lastschriftzahler)',
+    'angaben': 'Angaben zu Mitglied, Konto und Beitrag als eigener Absatz (Hinweis an Lastschriftzahler)',
     'mandat': 'Mandatsreferenz (Lastschrift)',
     'glaeubiger': 'Gläubiger-ID (Lastschrift)',
 }
@@ -113,16 +114,18 @@ DEFAULTS = {
     # Hinweis an Lastschriftzahler (0.77, sepahinweis.py) – Wunsch Lennert Gust 11.12.2026
     'tpl_sepa_hinweis_subject': 'Dein Mitgliedsbeitrag per SEPA-Lastschrift – Junge Union Hamburg',
     'tpl_sepa_hinweis_body': (
-        'Hallo {vorname},\n\n'
+        'Liebes Mitglied,\n\n'
         'laut unseren Unterlagen zahlst du deinen Mitgliedsbeitrag per SEPA-Lastschrift. Künftig ziehen wir als Junge Union Hamburg '
-        'den Beitrag selbst ein. Vor jedem Einzug bekommst du von uns eine Beitragsrechnung, die Betrag und Einzugsdatum nennt.\n\n'
+        'den Beitrag selbst ein. Vor jedem Einzug bekommst du von uns eine Beitragsrechnung, die Betrag und Einzugsdatum nennt. '
+        'Bei uns sind folgende Angaben hinterlegt:\n\n'
+        '{angaben}\n\n'
         'In Kürze stellen wir dir dafür ein neues SEPA-Lastschriftmandat zur Verfügung. Das bisher bestehende SEPA-Mandat verliert '
         'somit seine Wirkung und wird durch das neue ersetzt. Dadurch kann sich die Mandatsreferenznummer ändern, die Kontoverbindung, '
         'von der eingezogen wird, bleibt aber gleich.\n\n'
         '{kontohinweis}\n\n'
         'Ist bei dir eine Lastschrift fälschlicherweise hinterlegt und möchtest du lieber überweisen, gib uns bitte ebenfalls kurz '
         'Bescheid. Du erhältst dann eine reguläre Rechnung.\n\n'
-        'Viele Grüße\n{absender}'),
+        'Herzliche Grüße\n{absender}'),
     'pdf_dues_text': ('vielen Dank für deine Mitgliedschaft in der Jungen Union Hamburg. '
                       'Für das Jahr {jahr} stellen wir dir deinen Mitgliedsbeitrag in Rechnung:'),
     'pdf_normal_text': 'wir stellen dir folgende Leistungen in Rechnung:',

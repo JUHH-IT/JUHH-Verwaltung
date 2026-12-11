@@ -175,12 +175,12 @@ async function hinweisDialog() {
       ${missing.length ? html`<p class="notice warn">Für den Versand fehlt in den Stammdaten: ${missing.join(' und ')}.</p>` : ''}
       <p class="small muted">An alle aktiven Mitglieder mit Zahlungsart SEPA-Lastschrift (${cfg.zahlart_sepa}). Den Text änderst du unter Einstellungen → E-Mail-Vorlagen.
         Jede E-Mail wird protokolliert; wer sie schon bekommen hat, bekommt sie nur auf Wunsch erneut.</p>
-      ${data.vorschau ? html`<div class="panel" data-hinweis-text><p><strong style="font-weight:600">${data.vorschau.subject}</strong></p>
-        <p class="small" style="white-space:pre-wrap;margin-top:8px">${data.vorschau.body}</p>
-        <p class="small muted" style="margin-top:8px">Beispiel für ${data.items[0].name}</p></div>` : ''}
-      ${data.items.length ? table(['Mitglied', 'E-Mail', 'Hinterlegtes Konto', 'Stand'], data.items.map((r) => html`<tr data-hinweis-zeile="${r.id}">
-          <td>${r.name}<span class="sub">${r.number}</span></td><td>${r.to || '—'}</td><td>${r.konto}</td>
-          <td>${!r.to ? badge('keine E-Mail', 'warn') : r.last ? html`${STAND[r.last.status]}<span class="sub">${dateTime(r.last.time)}</span>` : badge('bereit', 'ok')}</td></tr>`))
+      ${data.items.length ? html`<iframe class="mail-frame" sandbox title="Vorschau der E-Mail" data-hinweis-brief
+        src="/api/sepa-hinweis-vorschau?member=${data.items[0].id}"></iframe><p class="small muted">Beispiel für ${data.items[0].name}</p>` : ''}
+      ${data.items.length ? table(['Mitglied', 'E-Mail', 'Hinterlegtes Konto', 'Beitrag', 'Stand', ''], data.items.map((r) => html`<tr data-hinweis-zeile="${r.id}">
+          <td>${r.name}<span class="sub">${r.number}</span></td><td>${r.to || '—'}</td><td>${r.konto}</td><td>${r.beitrag}</td>
+          <td>${!r.to ? badge('keine E-Mail', 'warn') : r.last ? html`${STAND[r.last.status]}<span class="sub">${dateTime(r.last.time)}</span>` : badge('bereit', 'ok')}</td>
+          <td><button type="button" class="btn small ghost" data-brief="${r.id}">${icon('eye', 14)} Vorschau</button></td></tr>`))
         : empty('Keine Lastschriftzahler', 'Unter Einstellungen → Beiträge festlegen, welche Zahlungsarten SEPA-Lastschrift sind.')}
       ${schon ? html`<label class="check"><input type="checkbox" data-resend ${resend ? 'checked' : ''}> ${schon} schon versendete oder unklar zugestellte erneut senden</label>` : ''}
       <div class="bulkbar"><strong>${bereit.length} E-Mail${bereit.length === 1 ? '' : 's'}${ohne ? ` · ${ohne} ohne E-Mail` : ''}</strong>
@@ -189,6 +189,9 @@ async function hinweisDialog() {
     </div>`, { wide: true });
     const again = el.querySelector('[data-resend]');
     if (again) again.onchange = () => { resend = again.checked; render(); };
+    el.querySelectorAll('[data-brief]').forEach((b) => (b.onclick = () => overlay(`Vorschau für ${data.items.find((r) => r.id === Number(b.dataset.brief)).name}`,
+      html`<iframe class="mail-frame" sandbox title="Vorschau der E-Mail" src="/api/sepa-hinweis-vorschau?member=${b.dataset.brief}"></iframe>
+        <div class="form-actions"><button type="button" class="btn primary" data-close>Schließen</button></div>`)));
     el.querySelector('[data-test]').onclick = (e) => safe(async () => {
       e.target.disabled = true;
       try { toast(`Testmail an ${(await api('/api/sepa-hinweis-test', {})).to} gesendet.`); } finally { e.target.disabled = false; }
