@@ -317,6 +317,7 @@ try {
   // Ämter (0.71): in der Akte eintragen, abgelaufene Amtszeit auf dem Start festhalten, Ämterliste in den Einstellungen
   const tagIso = (d) => new Date(Date.now() + d * 864e5).toISOString().slice(0, 10);
   await page.click('[data-member]');
+  await page.click('#modal [data-tab=ueberblick]');                          // mit Buchhaltung öffnet die Akte im Beitragskonto
   await page.waitForSelector('#modal [data-amt-neu]');
   await page.click('#modal [data-amt-neu]');
   await page.selectOption('#amt-form select[name=amt_id]', { label: 'Kreisvorsitzender' });
