@@ -21,6 +21,7 @@ from decimal import Decimal
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+import beitragsjahre
 import lastschrift
 import stammdaten
 from formate import iban_compact, iban_valid
@@ -233,10 +234,11 @@ def xml(inv):
         _el(tax, 'ExemptionReasonCode', 'VATEX-EU-O')
     else:
         _el(tax, 'RateApplicablePercent', '0')
-    if inv['kind'] == 'dues' and inv.get('year'):                     # Beitragsjahr als Abrechnungszeitraum
+    if inv['kind'] == 'dues' and inv.get('year'):                     # Beitragsjahr(e) als Abrechnungszeitraum (0.73: auch 2026–2027)
+        jahre = beitragsjahre.jahre(inv)
         period = _el(settle, 'BillingSpecifiedPeriod')
-        _datum(period, 'StartDateTime', f"{inv['year']}-01-01")
-        _datum(period, 'EndDateTime', f"{inv['year']}-12-31")
+        _datum(period, 'StartDateTime', f"{jahre[0]}-01-01")
+        _datum(period, 'EndDateTime', f"{jahre[-1]}-12-31")
     terms = _el(settle, 'SpecifiedTradePaymentTerms')
     _datum(terms, 'DueDateDateTime', faellig(inv))
     if debit:

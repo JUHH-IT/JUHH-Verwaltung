@@ -215,6 +215,8 @@ def _entry(store, entry_id, skip=None):
                          (_int(entry_id, 'Zahlung'),)).fetchone()
     if not e or e['account'] != beitraege.ACCOUNT or str(e['source']).split(':')[0] not in beitraege.BANK_SOURCES:
         raise ValueError('Nur Zahlungen auf 8100 aus dem Kontoauszug können ein Klärfall sein.')
+    if store.db.execute('SELECT 1 FROM payment_years WHERE entry_id=?', (e['id'],)).fetchone():
+        raise ValueError('Diese Zahlung gehört zu einer Beitragsrechnung und ist kein Klärfall.')
     if e['journal_id'] in (skip if skip is not None else beitraege._skip(store)):
         raise ValueError('Diese Buchung ist storniert.')
     return e

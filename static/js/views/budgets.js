@@ -30,8 +30,9 @@ function householdRow(r, h) {
   const ratio = r.type === 'item' ? usage(plan, ist) : null;
   const delta = plan !== null && ist !== null ? ist - plan : null;
   const over = ratio !== null && expense && ratio > 1;
-  const editable = (value, year) => r.type === 'item'
-    ? html`<button type="button" class="plan-cell" data-plan="${r.id}" data-year="${year}" aria-label="Plan ${year} ${r.label} bearbeiten">${cell(value)}</button>` : cell(value);
+  const editable = (value, year) => r.type === 'item' && !r.auto?.[year === h.year ? 1 : 0]
+    ? html`<button type="button" class="plan-cell" data-plan="${r.id}" data-year="${year}" aria-label="Plan ${year} ${r.label} bearbeiten">${cell(value)}</button>`
+    : r.auto?.[year === h.year ? 1 : 0] ? html`<span title="Beitragssoll abzüglich Ausfallquote (Einstellungen → Beiträge)">${cell(value)}</span>` : cell(value);
   const flagged = r.type === 'item' && over && ratio > 1.1;
   return html`<tr class="row-${r.type} ${flagged ? 'row-flag' : ''}">
     <td class="code">${r.code || ''}</td><td>${r.label}</td>

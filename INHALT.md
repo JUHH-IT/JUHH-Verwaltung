@@ -206,7 +206,7 @@ Local JU Hamburg finance pilot. All currency values are integer cents.
 
 Tabellen: `accounts`, `audit`, `bank`, `budgets`, `entries`, `imports`, `invoices`, `journals`, `kv`, `lines`, `mailings`, `members`, `payments`, `reversed_allocations`, `settings`, `users`
 
-Tests: test_aemter.py, test_austritte.py, test_auswertung.py, test_beitraege.py, test_bereinigung.py, test_berichte.py, test_core.py, test_doppelte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_gliederung.py, test_haushaltsposten.py, test_http.py, test_import.py, test_karte.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_konten.py, test_kvabgleich.py, test_kvbudget.py, test_lastschrift.py, test_mahnung.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_opliste.py, test_ovabgleich.py, test_pdfschrift.py, test_pruefung.py, test_rechnungen.py, test_regelwerk.py, test_rollen.py, test_rpj.py, test_schutz.py, test_sepadatei.py, test_server.py, test_sicherheit.py, test_storno.py, test_uebernahme.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_verbindlichkeiten.py, test_wahlrecht.py, test_zugferd.py
+Tests: test_aemter.py, test_austritte.py, test_auswertung.py, test_beitraege.py, test_beitragsjahre.py, test_bereinigung.py, test_berichte.py, test_core.py, test_doppelte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_gliederung.py, test_haushaltsposten.py, test_http.py, test_import.py, test_karte.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_konten.py, test_kvabgleich.py, test_kvbudget.py, test_lastschrift.py, test_mahnung.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_opliste.py, test_ovabgleich.py, test_pdfschrift.py, test_pruefung.py, test_rechnungen.py, test_regelwerk.py, test_rollen.py, test_rpj.py, test_schutz.py, test_sepadatei.py, test_server.py, test_sicherheit.py, test_storno.py, test_uebernahme.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_verbindlichkeiten.py, test_wahlrecht.py, test_zugferd.py
 
 - `bank_source(kind, b)` – Journal-Quelle eines Bankumsatzes je Zuordnungsrunde: bank:7, nach dem ersten Storno bank:7/1 usw.
 - `ensure_rows(db, table, rows)` – Grunddaten (Bereiche, Konten) anlegen, falls sie fehlen. Erst lesen: Store() entsteht je Anfrage, ein INSERT OR IGNORE
@@ -231,8 +231,10 @@ Tests: test_aemter.py, test_austritte.py, test_auswertung.py, test_beitraege.py,
   - `Store.check_issuer(kind, cfg=…)`
   - `Store.next_numbers(kind, count, issued=…)` – Die nächsten fortlaufenden Rechnungsnummern (B = Beitrag, R = Rechnung, je Kalenderjahr).
   - `Store.snapshot_for(kind, cfg, member_number=…)` – Angaben, die mit der Rechnung festgeschrieben werden (spätere Stammdatenänderungen ändern alte Rechnungen nicht).
-  - `Store.dues_preview(year)`
-  - `Store.issue_dues(year, ids, actor)`
+  - `Store.dues_years(years)` – Beitragsjahre eines Beitragslaufs: eine Zahl oder Liste, ab 2026, höchstens beitragsjahre.MAX_JAHRE, aufsteigend.
+  - `Store.dues_draft(m, years, cfg, today, taken)` – Beitragsrechnung eines Mitglieds über ein oder mehrere Jahre (noch nicht festgeschrieben): je Jahr ohne Rechnung eine Zeile
+  - `Store.dues_preview(years)`
+  - `Store.issue_dues(years, ids, actor)` – Beitragsrechnungen festschreiben – je Mitglied eine Rechnung über alle gewählten Jahre, die noch keine haben (ab 0.73).
   - `Store.invoice_accounts()` – Einnahmenkonten für normale Rechnungen (Veranstaltungen u. Ä., Kontenbereich 85xx).
   - `Store.series_preview(data)` – Vorschau ohne Schreiben. Festgeschrieben wird später genau dieser Stand (app: Vorschau-Schlüssel).
   - `Store.issue_series(data, actor)`
@@ -283,7 +285,7 @@ Tests: test_kenntnis.py, test_mahnung.py, test_rechnungen.py, test_regelwerk.py,
 
 Kontenrahmen der CDU Deutschlands (gültig ab 1.1.2016) mit den zusätzlichen Konten der JU Hamburg; Kontenblätter.
 
-Tests: test_kasse.py, test_konten.py
+Tests: test_beitragsjahre.py, test_kasse.py, test_konten.py
 
 - `init(db)` – Fehlende Konten des Kontenrahmens anlegen; vorhandene Konten (Namen, Art) bleiben unverändert.
 - `group_of(code)`
@@ -614,21 +616,41 @@ Tests: test_beitraege.py, test_bereinigung.py, test_kasse.py, test_klaerfaelle.p
 - `by_member(store, member_id)` – Beitragszahlungen eines Mitglieds ohne Beitragsrechnung (für das Beitragskonto).
 - `summary(store, year)` – Je Mitglied gezahlte Beiträge eines Jahres (Rechnungszahlungen und zugeordnete 8100-Zahlungen) – für Suche und Liste.
 
+### beitragsjahre.py
+
+Beitragsrechnungen über mehrere Jahre, gebucht bei Zahlung und je Jahr abgegrenzt (ab 0.73, REGELN Nr. 48).
+
+Tabellen: `payment_years`
+
+Tests: test_beitragsjahre.py
+
+- `init(db)`
+- `bei_zahlung(inv)` – Beitragsrechnung, die das Hauptbuch erst bei Zahlung bucht (ab 0.73).
+- `jahre(inv)` – Beitragsjahre einer Rechnung (aus den Zeilen, sonst das Jahr der Rechnung), aufsteigend.
+- `text(inv)` – Beitragsjahre für PDF, E-Mail und Verwendungszweck: „2027“ bzw. „2026/2027“.
+- `vergeben(store, member_id=…)` – Schon berechnete Beitragsjahre je Mitglied (auch stornierte Rechnungen – dann gilt das festgelegte Soll): {Mitglied: {Jahr: Nummer}}.
+- `teile(store, invoice_id)` – Beträge einer Beitragsrechnung je Jahr, aufsteigend: [(Jahr, Betrag)].
+- `verteilen(teile, gedeckt, betrag)` – Zahlung (betrag > 0) bzw. Rücklastschrift (< 0) auf die Jahre einer Rechnung verteilen: teile = [(Jahr, Betrag)] aufsteigend,
+- `zeilen(store, inv, bank, betrag)` – Buchungszeilen einer Zahlung auf eine Beitragsrechnung (im Bankumsatz, vor Store.journal): je Beitragsjahr eine Zeile –
+- `festhalten(store, entries, quelle)` – Nach Store.journal: Aufteilung je Jahr festhalten und Abgrenzungen zum 1. Januar ihres Beitragsjahres auflösen.
+- `stornieren(store, quellen)` – Storno eines Bankumsatzes: dessen Auflösungen gegenbuchen – am selben Tag und im selben Haushaltsjahr (heben sich dort auf).
+
 ### mitgliederkonto.py
 
 Mitgliederbuchhaltung: Beitragskonto je Mitglied (Nebenbuch zu den Mitgliedsbeiträgen).
 
 Tabellen: `dues_targets`
 
-Tests: test_beitraege.py, test_bereinigung.py, test_doppelte.py, test_kasse.py, test_klaerfaelle.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py
+Tests: test_beitraege.py, test_beitragsjahre.py, test_bereinigung.py, test_doppelte.py, test_kasse.py, test_klaerfaelle.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py
 
 - `init(db)`
 - `first_year(store)` – Erstes Jahr der Mitgliederkonten: Datenbeginn (ältere Daten sind gelöscht), sonst KV-Finanzrahmen-Beginn.
-- `target(store, m, year, ctx)` – Soll eines Mitglieds für ein Jahr: {'amount': Cent oder None (unklar), 'basis', 'source', 'issue', 'due'} oder None (kein Beitrag).
+- `target(store, m, year, ctx, kuenftig=…)` – Soll eines Mitglieds für ein Jahr: {'amount': Cent oder None (unklar), 'basis', 'source', 'issue', 'due'} oder None (kein Beitrag).
 - `member_years(m, ctx_first, this_year)` – Mögliche Beitragsjahre eines Mitglieds: ab Datenbeginn bzw. Eintritt bis zum laufenden Jahr bzw. Austrittsjahr.
 - `account(store, member_id, today=…)` – Beitragskonto eines Mitglieds: Jahre (Soll, Grundlage, gezahlt, offen, Stand 31.12.) und Buchungen mit laufendem Saldo.
 - `overview(store, year=…, today=…)` – Alle Mitglieder: Soll und gezahlt im Jahr, Saldo (heute) – für die Mitgliederliste, Rückstände und Abstimmung.
 - `jahr_stand(y)` – Stand eines Beitragsjahres ohne Betrag (Akte und Mitgliederliste, 0.43): klaeren / frei / spaeter (noch nicht fällig) / offen /
+- `beitragssoll(store, year, today=…)` – Theoretisches Beitragssoll eines Jahres über alle Mitglieder (Haushalt, 0.73): Soll wie im Beitragskonto, für ein späteres Jahr
 - `returned_after(store, after, years, today=…)` – Mitglieder, bei denen nach dem Tag `after` (bis heute) eine Rücklastschrift oder Rückzahlung für eines der Beitragsjahre gebucht ist.
 - `reconciliation(store, year, until=…)` – Abstimmung Hauptbuch ↔ Mitgliederkonten für ein Haushaltsjahr (nur Zahlungen, ohne Stornos; until: Zahlungen bis zu diesem Tag).
 - `summary(store, year=…, today=…, rows=…)` – Kennzahlen der Mitgliederbuchhaltung für ein Jahr.
@@ -949,7 +971,7 @@ Tests: test_beitraege.py, test_berichte.py, test_erechnung.py, test_http.py, tes
 
 Rechnungs-PDF (A4, Briefaufbau nach DIN 5008 Form B) – einzeln, als Sammel-PDF oder als Vorschau.
 
-Tests: test_core.py, test_lastschrift.py, test_mahnung.py, test_pdfschrift.py, test_pruefung.py, test_rechnungen.py, test_zugferd.py
+Tests: test_beitragsjahre.py, test_core.py, test_lastschrift.py, test_mahnung.py, test_pdfschrift.py, test_pruefung.py, test_rechnungen.py, test_zugferd.py
 
 - `invoice_data(store, iid)` – Festgeschriebene Rechnung aus der Datenbank.
 - `debit_of(inv)` – Vorabankündigung der Lastschrift, solange sie gilt (lastschrift.info: nicht zurückgegeben, Mandat gültig, Datum nicht
@@ -1060,12 +1082,13 @@ Haushaltsansicht nach der Excel-Vorlage; Sachkonten und Titel bleiben getrennt.
 
 Tabellen: `household_plan`
 
-Tests: test_berichte.py, test_haushaltsposten.py, test_kasse.py, test_konten.py, test_kvbudget.py, test_pruefung.py, test_uebernahme.py
+Tests: test_beitragsjahre.py, test_berichte.py, test_haushaltsposten.py, test_kasse.py, test_konten.py, test_kvbudget.py, test_pruefung.py, test_uebernahme.py
 
 - `default_title(account, kv=…)` – Haushaltstitel, der sich aus Konto und Bereich ergibt (Sammelkonto KV: Zeile des Kreisverbands), sonst None.
 - `init(db)`
 - `sync_account_names(db)` – Einmalig (Entscheidung Lennert Gust 29.10.2026): Kontenbezeichnungen wie im Haushalt bzw. in der Excel-Vorlage,
 - `reference()`
+- `beitrag_plan(store, year)` – Plan „Mitgliedsbeiträge“ (0.73, Wunsch Lennert Gust 11.12.2026: „Soll also was theoretisch verfügbar ist“): Beitragssoll des Jahres
 - `save_plan(store, year, title, amount, actor)`
 - `import_reference(store, year, actor)`
 - `actuals(store, year, until=…)` – Ist je Haushaltstitel; until (JJJJ-MM-TT): nur Buchungen bis einschließlich diesem Tag (Monatsbericht).
@@ -1079,7 +1102,7 @@ Budgets der Kreisverbände und der Schüler Union – Regel wie in der Excel-Mas
 
 Tabellen: `cash_donations`, `kv_closings`, `kv_labels`, `kv_year_values`
 
-Tests: test_beitraege.py, test_berichte.py, test_klaerfaelle.py, test_kvabgleich.py, test_kvbudget.py, test_mitgliederkonto.py, test_pruefung.py
+Tests: test_beitraege.py, test_beitragsjahre.py, test_berichte.py, test_klaerfaelle.py, test_kvabgleich.py, test_kvbudget.py, test_mitgliederkonto.py, test_pruefung.py
 
 - `init(db)`
 - `areas()` – Bereiche mit Budget: Kreisverbände und Schüler Union (Code, Name).

@@ -365,7 +365,7 @@ class ExportTests(VerknuepftTests):
         self.assertEqual(zeilen[0], ['Nr.', 'Buchungsdatum', 'Valuta', 'Betrag', 'Gegenkonto', 'Empfänger / Auftraggeber', 'Verwendungszweck', 'IBAN', 'BIC',
                                      'Notiz', 'Stand', 'Belege (Ordner Belege)'])
         self.assertEqual([r[:5] for r in zeilen[1:]], [['1', '01.03.2026', '01.03.2026', '-40,00', '1600'], ['2', '05.11.2026', '05.11.2026', '-12,50', '4210'],
-                                                       ['3', '23.11.2026', '23.11.2026', '30,00', '1500'], ['4', '30.11.2026', '30.11.2026', '-9,00', '']])
+                                                       ['3', '23.11.2026', '23.11.2026', '30,00', '8100'], ['4', '30.11.2026', '30.11.2026', '-9,00', '']])   # Beitragsrechnung ab 0.73: 8100
         erwartet = [f'2026-03-01_0001-1_Eingangsrechnung {enummer}.pdf', '2026-11-05_0002-1_Antrag Erstattung.pdf', '2026-11-05_0002-2_Kassenbon.png',
                     f'2026-11-23_0003-1_Rechnung {nummer}.pdf']
         self.assertEqual(belege, erwartet)

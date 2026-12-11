@@ -84,7 +84,7 @@ export async function sendDialog(preselect = null) {
         <span class="small muted">Absender: ${cfg.mail_from_name} &lt;${cfg.mail_from || '—'}&gt;${cfg.mail_bcc ? ` · Kopie an ${cfg.mail_bcc}` : ''}</span></div>
       ${list.length ? table([html`<input type="checkbox" data-all aria-label="Alle auswählen" ${list.every((i) => chosen.has(i.id)) ? 'checked' : ''}>`, 'Rechnung', 'Empfänger', { label: 'Betrag', className: 'num' }, 'Versand', ''],
         list.map((i) => html`<tr><td><input type="checkbox" data-pick="${i.id}" ${chosen.has(i.id) ? 'checked' : ''} aria-label="${i.number} auswählen"></td>
-          <td><strong style="font-weight:600">${i.number}</strong><span class="sub">${i.kind === 'dues' ? 'Beitrag ' + i.year : 'Rechnung'}</span></td>
+          <td><strong style="font-weight:600">${i.number}</strong><span class="sub">${i.kind === 'dues' ? 'Beitrag ' + (i.jahre || i.year) : 'Rechnung'}</span></td>
           <td>${i.recipient}<span class="sub">${i.mail_to || 'keine E-Mail – nur Druck'}</span></td><td class="num">${eur(i.total)}</td><td>${mailBadge(i)}</td>
           <td><button type="button" class="btn small ghost" data-look="${i.id}">${icon('eye', 14)} Vorschau</button></td></tr>`))
         : empty('Nichts zu versenden', 'Alle offenen Rechnungen wurden bereits versendet.')}

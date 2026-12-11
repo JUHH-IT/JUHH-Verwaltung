@@ -105,7 +105,7 @@ export function openItems(main) {
     ${side === 'dues' ? html`<div class="stack" style="gap:24px" data-op><p class="small muted">Wird geladen …</p></div>` : side === 'receivables' ? html`
       ${summary(receivables, (i) => i.total - i.paid)}
       <section class="panel" style="padding:6px 12px">${receivables.length ? table(['Rechnung', 'Schuldner', 'Fällig', { label: 'Betrag', className: 'num' }, { label: 'Offen', className: 'num' }, 'Alter', 'Versand', ''],
-        receivables.map((i) => html`<tr><td><strong style="font-weight:600">${i.number}</strong><span class="sub">${i.kind === 'dues' ? 'Beitrag ' + i.year : 'Rechnung'}</span></td>
+        receivables.map((i) => html`<tr><td><strong style="font-weight:600">${i.number}</strong><span class="sub">${i.kind === 'dues' ? 'Beitrag ' + (i.jahre || i.year) : 'Rechnung'}</span></td>
           <td>${i.recipient}<span class="sub">${i.mail_to || 'keine E-Mail'}</span></td><td>${date(i.due)}</td><td class="num">${eur(i.total)}</td>
           <td class="num"><strong>${eur(i.total - i.paid)}</strong></td><td>${ageBadge(i.due)}</td><td>${mailBadge(i)} ${reminderBadge(i)}</td>
           <td><a class="btn small" href="/api/invoice.pdf?id=${i.id}" target="_blank" rel="noopener">PDF</a></td></tr>`))

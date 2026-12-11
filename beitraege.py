@@ -200,6 +200,7 @@ def entries(store, year=None, only_open=False):
     skip = _skip(store)
     sql = ("SELECT e.id,e.journal_id,e.kv,e.credit-e.debit amount,j.day,COALESCE(j.year,CAST(substr(j.day,1,4) AS INTEGER)) year,j.source,"
            "j.description FROM entries e JOIN journals j ON j.id=e.journal_id WHERE e.account=? AND (j.source LIKE 'bank:%' OR j.source LIKE 'resolve:%')"
+           " AND e.id NOT IN (SELECT entry_id FROM payment_years WHERE entry_id IS NOT NULL)"   # Zahlung auf eine Beitragsrechnung (0.73): Mitglied steht fest
            + (' AND COALESCE(j.year,CAST(substr(j.day,1,4) AS INTEGER))=?' if year else '') + ' ORDER BY j.day,e.id')
     rows = [r for r in store.rows(sql, (ACCOUNT, int(year)) if year else (ACCOUNT,)) if r['journal_id'] not in skip and r['amount']]
     assigned = {}
@@ -337,6 +338,8 @@ def assign_in_transaction(store, entry_id, items, actor, replace_cases=False):
                          'FROM entries e JOIN journals j ON j.id=e.journal_id WHERE e.id=?', (int(entry_id),)).fetchone()
     if not e or e['account'] != ACCOUNT or str(e['source']).split(':')[0] not in BANK_SOURCES:
         raise ValueError('Nur Zahlungen auf 8100 aus dem Kontoauszug lassen sich einem Mitglied zuordnen.')
+    if store.db.execute('SELECT 1 FROM payment_years WHERE entry_id=?', (e['id'],)).fetchone():
+        raise ValueError('Diese Zahlung gehört zu einer Beitragsrechnung – das Mitglied steht schon fest.')
     if e['journal_id'] in _skip(store):
         raise ValueError('Diese Buchung ist storniert.')
     now = datetime.now().isoformat(timespec='seconds')
@@ -405,13 +408,13 @@ def assign_suggested(store, year=None, actor=''):
     return len(done)
 
 
-COUNTED = "substr(j.day,1,4)=CAST(a.year AS TEXT)"   # wie bei Beitragsrechnungen: nur Zahlungen im Beitragsjahr zählen
+COUNTED = "substr(j.day,1,4)<=CAST(a.year AS TEXT)"   # wie bei Beitragsrechnungen: Zahlungen im Beitragsjahr und Vorauszahlungen (0.73) zählen
 
 
 def paid_by_kv(store, kv, until=None):
     """Zugeordnete Beitragszahlungen eines Kreisverbands je Beitragsjahr (Ist, ohne Stornos); until: Zahlungen bis zu diesem Tag.
-    Wie bei Beitragsrechnungen zählt eine Zahlung nur im eigenen Jahr (Beitragsjahr = Zahlungsjahr); abweichende stehen unter
-    „Jahreszuordnung klären“ (year_mismatch)."""
+    Wie bei Beitragsrechnungen zählt eine Zahlung in ihrem Beitragsjahr, wenn sie spätestens in diesem Jahr einging (Vorauszahlung, 0.73);
+    Nachzahlungen stehen unter „Jahreszuordnung klären“ (year_mismatch)."""
     skip = _skip(store)
     out = {}
     for table in ('dues_assignments', 'dues_external'):    # Mitglieder und Personen, die nicht (mehr) in der Liste stehen

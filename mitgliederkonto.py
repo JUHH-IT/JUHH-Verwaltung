@@ -6,13 +6,13 @@ Mitgliederbuchhaltung machen möchte“. Entscheidungen (Rückfrage 08.11.2026):
 
 Soll (Beitrag eines Jahres), in dieser Reihenfolge:
   1. von Hand festgelegt (Tabelle dues_targets: Betrag und Grund – z. B. Austrittsjahr, Befreiung, Erlass, Korrektur),
-  2. Beitragsrechnung des Jahres (gestellt: Rechnungsbetrag; storniert: 0),
+  2. Beitragsrechnung des Jahres (gestellt: Betrag der Zeile dieses Jahres – ab 0.73 kann eine Rechnung mehrere Jahre haben; storniert: 0),
   3. individueller Jahresbeitrag bzw. Staffel nach Satzung § 49 Abs. 1 (Store.dues_calc, im Eintrittsjahr anteilig nach Abs. 2).
   Für Jahre nach dem laufenden zählen nur 1. und 2. (z. B. im Dezember gestellte Beitragsrechnung fürs Folgejahr).
   Erstes Jahr ist der Datenbeginn (Stammdaten), frühestens das Eintrittsjahr; nach dem Austrittsjahr gibt es kein Soll.
   Fällig ist der Beitrag am 01.01., im Eintrittsjahr am Tag des Beitritts (Satzung § 49 Abs. 2 Satz 2, Abs. 4).
 Ist: einem Mitglied zugeordnete Zahlungen auf 8100 (beitraege.py, Beitragsjahr = Haushaltsjahr der Buchung) und Zahlungen
-  auf Beitragsrechnungen (Beitragsjahr der Rechnung); Rücklastschriften mindern. Stornierte Buchungen zählen nicht.
+  auf Beitragsrechnungen (je Beitragsjahr laut beitragsjahre.ZAHLUNGEN); Rücklastschriften mindern. Stornierte Buchungen zählen nicht.
 Saldo = Ist − fälliges Soll: negativ = Rückstand, positiv = Guthaben (z. B. Vorauszahlung).
 
 Das Soll ohne Beitragsrechnung wird nicht im Hauptbuch gebucht (Mitgliedsbeiträge zählen im Haushalt bei Zahlung) – das
@@ -41,7 +41,7 @@ def first_year(store):
 
 
 def _context(store, today=None):
-    import beitraege
+    import beitraege, beitragsjahre
     today = today or date.today().isoformat()
     skip = beitraege._skip(store)
     first = first_year(store)
@@ -52,16 +52,17 @@ def _context(store, today=None):
     ctx['rates'] = {}
     for r in store.db.execute('SELECT member_id,valid_from,amount FROM dues_rates ORDER BY member_id,valid_from'):
         ctx['rates'].setdefault(r[0], []).append((r[1], r[2]))
-    for r in store.rows("SELECT i.id,i.number,i.member_id,i.year,i.total,i.status,i.issued,i.due FROM invoices i WHERE i.kind='dues' "
-                        "AND i.member_id IS NOT NULL AND i.year IS NOT NULL AND NOT COALESCE(json_extract(i.snapshot,'$.pilot'),0)"):
-        ctx['invoices'].setdefault(r['member_id'], {})[r['year']] = r   # Pilotrechnungen zählen nicht (wie Monatsbericht, Versand)
+    for r in store.rows(f"SELECT i.id,i.number,i.member_id,j.year,j.amount total,i.status,i.issued,i.due FROM {beitragsjahre.JAHRE} j "
+                        "JOIN invoices i ON i.id=j.invoice_id WHERE i.member_id IS NOT NULL AND NOT COALESCE(json_extract(i.snapshot,'$.pilot'),0)"):
+        ctx['invoices'].setdefault(r['member_id'], {})[r['year']] = r   # je Beitragsjahr (0.73); Pilotrechnungen zählen nicht (wie Monatsbericht, Versand)
     for r in store.rows('SELECT a.member_id,a.year,a.amount,j.day,j.id journal_id FROM dues_assignments a JOIN entries e ON e.id=a.entry_id '
                         'JOIN journals j ON j.id=e.journal_id ORDER BY j.day,a.id'):
         if r['journal_id'] not in skip and r['day'] <= today and r['year'] >= first:
             ctx['pay'].setdefault(r['member_id'], []).append({'day': r['day'], 'year': r['year'], 'amount': r['amount'], 'journal_id': r['journal_id'],
                                                               'text': 'Beitragszahlung' if r['amount'] > 0 else 'Rücklastschrift / Rückzahlung'})
-    for r in store.rows("SELECT i.member_id,i.year,i.number,p.amount,b.booked FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN bank b ON b.id=p.bank_id "
-                        "WHERE i.kind='dues' AND b.state='booked' AND i.member_id IS NOT NULL AND b.booked<=? AND i.year>=? ORDER BY b.booked,p.id", (today, first)):
+    for r in store.rows(f"SELECT i.member_id,z.year,i.number,z.amount,b.booked FROM {beitragsjahre.ZAHLUNGEN} z JOIN invoices i ON i.id=z.invoice_id "
+                        "JOIN bank b ON b.id=z.bank_id WHERE b.state='booked' AND i.member_id IS NOT NULL AND b.booked<=? AND z.year>=? "
+                        "ORDER BY b.booked,z.payment_id,z.year", (today, first)):
         ctx['pay'].setdefault(r['member_id'], []).append({'day': r['booked'], 'year': r['year'], 'amount': r['amount'], 'journal_id': None,
                                                           'text': ('Zahlung ' if r['amount'] > 0 else 'Rücklastschrift ') + r['number']})
     for v in ctx['pay'].values():
@@ -77,8 +78,9 @@ def _left_year(m):
     return int(m['left_on'][:4]) if m['left_on'] else None
 
 
-def target(store, m, year, ctx):
-    """Soll eines Mitglieds für ein Jahr: {'amount': Cent oder None (unklar), 'basis', 'source', 'issue', 'due'} oder None (kein Beitrag)."""
+def target(store, m, year, ctx, kuenftig=False):
+    """Soll eines Mitglieds für ein Jahr: {'amount': Cent oder None (unklar), 'basis', 'source', 'issue', 'due'} oder None (kein Beitrag).
+    kuenftig: auch ein späteres Jahr ohne Rechnung nach Staffel (theoretisches Soll für den Haushalt, beitragssoll)."""
     due = _due_day(m, year)
     t = ctx['targets'].get(m['id'], {}).get(year)
     if t:
@@ -95,7 +97,7 @@ def target(store, m, year, ctx):
                     'issue': f"Beitragsrechnung {inv['number']} storniert – Soll festlegen"}
         return {'amount': inv['total'], 'basis': f"Beitragsrechnung {inv['number']}", 'source': 'invoice', 'issue': None,
                 'due': max(due, inv['due'] or due), 'invoice': inv['number']}      # nie vor dem Zahlungsziel der Rechnung fällig
-    if year > ctx['year']:
+    if year > ctx['year'] and not kuenftig:
         return None                                   # Folgejahr: nur mit Rechnung oder festgelegtem Soll
     if m.get('guest'):
         return {'amount': 0, 'basis': 'Gastmitglied (beitragsfrei)', 'source': 'calc', 'issue': None, 'due': due}
@@ -208,6 +210,21 @@ def jahr_stand(y):
     return 'offen' if y['open'] else 'bezahlt'
 
 
+def beitragssoll(store, year, today=None):
+    """Theoretisches Beitragssoll eines Jahres über alle Mitglieder (Haushalt, 0.73): Soll wie im Beitragskonto, für ein späteres Jahr
+    ohne Rechnung nach Staffel bzw. individuellem Beitrag; vor dem Datenbeginn None. Unklare Fälle zählen 0."""
+    ctx = _context(store, today)
+    year = int(year)
+    if year < ctx['first']:
+        return None
+    total = 0
+    for m in store.rows('SELECT * FROM members'):
+        first, last = member_years(m, ctx['first'], max(year, ctx['year']))
+        if first <= year <= last:
+            total += (target(store, m, year, ctx, kuenftig=True) or {}).get('amount') or 0
+    return total
+
+
 def returned_after(store, after, years, today=None):
     """Mitglieder, bei denen nach dem Tag `after` (bis heute) eine Rücklastschrift oder Rückzahlung für eines der Beitragsjahre gebucht ist."""
     pay = _context(store, today)['pay']
@@ -222,8 +239,9 @@ def reconciliation(store, year, until=None):
     assigned = sum(sum(a['amount'] for a in x['members']) for x in items)
     external = sum(sum(a['amount'] for a in x['members'] if a.get('external')) for x in items)   # nicht (mehr) in der Mitgliederliste
     total = sum(x['amount'] for x in items)
-    invoice = store.db.execute("SELECT COALESCE(SUM(p.amount),0) FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN bank b ON b.id=p.bank_id "
-                               "WHERE i.kind='dues' AND b.state='booked' AND i.year=? AND b.booked<=?", (int(year), until)).fetchone()[0]
+    import beitragsjahre
+    invoice = store.db.execute(f"SELECT COALESCE(SUM(z.amount),0) FROM {beitragsjahre.ZAHLUNGEN} z JOIN bank b ON b.id=z.bank_id "
+                               "WHERE b.state='booked' AND z.year=? AND b.booked<=?", (int(year), until)).fetchone()[0]
     open_items = [x for x in items if x['open'] or x['in_case']]
     return {'year': int(year), 'total': total, 'assigned': assigned, 'external': external, 'open': total - assigned, 'open_count': len(open_items),
             'in_case': sum(x['in_case'] for x in items), 'case_count': sum(len(x['cases']) for x in items),   # als Klärfall bei der Mitgliederverwaltung
@@ -269,8 +287,9 @@ def set_target(store, member_id, year, amount, reason, actor):
     first, last = member_years(m, first_year(store), date.today().year + 1)
     if not first <= year <= last:
         raise ValueError(f'Beitragsjahr {first} bis {last} (Datenbeginn, Eintritt, Austritt).' if first <= last else 'Für dieses Mitglied gibt es kein Beitragsjahr.')
-    inv = store.db.execute("SELECT number FROM invoices WHERE kind='dues' AND member_id=? AND year=? AND status='issued' "
-                           "AND NOT COALESCE(json_extract(snapshot,'$.pilot'),0)", (m['id'], year)).fetchone()
+    import beitragsjahre
+    inv = store.db.execute(f"SELECT i.number FROM {beitragsjahre.JAHRE} j JOIN invoices i ON i.id=j.invoice_id WHERE i.member_id=? AND j.year=? "
+                           "AND i.status='issued' AND NOT COALESCE(json_extract(i.snapshot,'$.pilot'),0)", (m['id'], year)).fetchone()
     if inv:   # sonst liefe das Beitragskonto auseinander mit der offenen Forderung (1500), Erinnerung und Lastschrift
         raise ValueError(f"Für {year} gibt es die Beitragsrechnung {inv['number']} – sie bestimmt das Soll. Zuerst die Rechnung stornieren.")
     cents = money(amount)

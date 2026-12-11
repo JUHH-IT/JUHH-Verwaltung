@@ -521,9 +521,10 @@ def dues_paid(store, kv, until=None):
     im Beitragsjahr und zugeordnete 8100-Zahlungen im Beitragsjahr (beitraege.py). Beitragsrechnungen selbst (Soll) zählen nicht."""
     import beitraege
     out = dict(beitraege.paid_by_kv(store, kv, until))
-    for year, paid in store.db.execute(
-            "SELECT i.year,SUM(p.amount) FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN bank b ON b.id=p.bank_id "
-            "WHERE i.kind='dues' AND i.kv=? AND b.state='booked' AND substr(b.booked,1,4)=CAST(i.year AS TEXT) AND b.booked<=? GROUP BY i.year",
+    import beitragsjahre
+    for year, paid in store.db.execute(   # je Beitragsjahr; Vorauszahlungen zählen im Beitragsjahr (0.73), Nachzahlungen nicht
+            f"SELECT z.year,SUM(z.amount) FROM {beitragsjahre.ZAHLUNGEN} z JOIN invoices i ON i.id=z.invoice_id JOIN bank b ON b.id=z.bank_id "
+            "WHERE i.kv=? AND b.state='booked' AND substr(b.booked,1,4)<=CAST(z.year AS TEXT) AND b.booked<=? GROUP BY z.year",
             (kv, until or '9999-12-31')):
         out[year] = out.get(year, 0) + paid
     return out
@@ -541,15 +542,15 @@ def detail(store, kv, year):
     payments = [r for r in store.rows(
         'SELECT a.member_id,m.number,m.name,m.first_name,m.last_name,a.amount,j.day,e.journal_id FROM dues_assignments a '
         'JOIN members m ON m.id=a.member_id JOIN entries e ON e.id=a.entry_id JOIN journals j ON j.id=e.journal_id '
-        'WHERE a.kv=? AND a.year=? AND substr(j.day,1,4)=CAST(a.year AS TEXT) ORDER BY j.day,a.id', (kv, year)) if r['journal_id'] not in skip]
+        'WHERE a.kv=? AND a.year=? AND substr(j.day,1,4)<=CAST(a.year AS TEXT) ORDER BY j.day,a.id', (kv, year)) if r['journal_id'] not in skip]
     payments += [{**r, 'external': True} for r in store.rows(    # Personen, die nicht (mehr) in der Mitgliederliste stehen
         'SELECT NULL member_id,a.number,a.name,NULL first_name,NULL last_name,a.amount,j.day,e.journal_id,a.reason FROM dues_external a '
         'JOIN entries e ON e.id=a.entry_id JOIN journals j ON j.id=e.journal_id '
-        'WHERE a.kv=? AND a.year=? AND substr(j.day,1,4)=CAST(a.year AS TEXT) ORDER BY j.day,a.id', (kv, year)) if r['journal_id'] not in skip]
+        'WHERE a.kv=? AND a.year=? AND substr(j.day,1,4)<=CAST(a.year AS TEXT) ORDER BY j.day,a.id', (kv, year)) if r['journal_id'] not in skip]
     payments += [{**r, 'invoice': True} for r in store.rows(
-        "SELECT i.member_id,m.number,m.name,m.first_name,m.last_name,p.amount,b.booked day,i.number invoice_number FROM payments p "
-        "JOIN invoices i ON i.id=p.invoice_id JOIN bank b ON b.id=p.bank_id LEFT JOIN members m ON m.id=i.member_id "
-        "WHERE i.kind='dues' AND i.kv=? AND i.year=? AND b.state='booked' AND substr(b.booked,1,4)=? ORDER BY b.booked", (kv, year, str(year)))]
+        f"SELECT i.member_id,m.number,m.name,m.first_name,m.last_name,z.amount,b.booked day,i.number invoice_number FROM {__import__('beitragsjahre').ZAHLUNGEN} z "
+        "JOIN invoices i ON i.id=z.invoice_id JOIN bank b ON b.id=z.bank_id LEFT JOIN members m ON m.id=i.member_id "
+        "WHERE i.kv=? AND z.year=? AND b.state='booked' AND substr(b.booked,1,4)<=? ORDER BY b.booked", (kv, year, str(year)))]
     payments.sort(key=lambda r: (r['day'], str(r.get('last_name') or r.get('name') or '')))
     members = store.db.execute("SELECT COUNT(*) FROM members WHERE kv=? AND joined<=? AND (left_on IS NULL OR left_on='' OR left_on>=?)",
                                (kv, f'{year}-12-31', f'{year}-01-01')).fetchone()[0]

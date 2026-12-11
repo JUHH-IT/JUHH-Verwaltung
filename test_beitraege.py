@@ -160,15 +160,15 @@ class AssignTests(Base):
 
     def test_only_bank_payments_on_8100(self):
         self.s.save_settings({'issuer': 'JU Test', 'issuer_address': 'Teststraße 1', 'iban': 'DE89 3704 0044 0532 0130 00', 'age_basis': 'jan1'}, 'Test')
-        iid = self.s.issue_dues(2026, [self.erika], 'Test')[0]                               # Sollbuchung der Beitragsrechnung
-        soll = self.s.db.execute("SELECT e.id FROM entries e JOIN journals j ON j.id=e.journal_id WHERE e.account='8100' AND j.source=?",
-                                 (f'invoice:{iid}',)).fetchone()[0]
+        iid = self.s.issue_dues(2026, [self.erika], 'Test')[0]                               # ab 0.73 ohne Sollbuchung
+        self.s.book(self.bank('30'), [{'invoice_id': iid, 'amount': '30'}], 'Test')        # Zahlung auf die Rechnung: 8100, Mitglied steht fest
+        auf_rechnung = self.s.db.execute('SELECT entry_id FROM payment_years WHERE invoice_id=?', (iid,)).fetchone()[0]
         self.assertEqual(beitraege.open_list(self.s), [])
         with self.assertRaises(ValueError):
-            beitraege.assign(self.s, soll, [{'member_id': self.erika}], 'Test')
-        other = self.s.db.execute("SELECT id FROM entries WHERE account='1500'").fetchone()[0]
+            beitraege.assign(self.s, auf_rechnung, [{'member_id': self.erika}], 'Test')
+        bank = self.s.db.execute("SELECT id FROM entries WHERE account='1420'").fetchone()[0]
         with self.assertRaises(ValueError):
-            beitraege.assign(self.s, other, [{'member_id': self.erika}], 'Test')
+            beitraege.assign(self.s, bank, [{'member_id': self.erika}], 'Test')
 
 
 class ExternalTests(Base):

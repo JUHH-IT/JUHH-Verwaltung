@@ -8,6 +8,7 @@ import re
 from datetime import date
 
 from formate import money, iban_valid, iban_pretty, email_address, euro, german_date, iso
+import beitragsjahre
 import lastschrift
 
 PLACEHOLDERS = {
@@ -63,7 +64,7 @@ DEFAULTS = {
     'dues_old': '3000', 'dues_prorate': 'yes',
     # Zahlungsart der Mitgliederverwaltung (Spalte Zahler_Zahlungsart, ab 0.70): Beitragsrechnungen nur an Rechnungszahler; SEPA-Lastschrift
     # zieht die Mitgliederverwaltung ein, fehlt die Angabe oder ist sie unbekannt: keine Rechnung, klären (Entscheidung Lennert Gust 10.12.2026)
-    'zahlart_rechnung': 'R', 'zahlart_sepa': 'L',
+    'zahlart_rechnung': 'R', 'zahlart_sepa': 'L', 'beitrag_ausfall': '0',
     # Zahlungsziele in Tagen ab Rechnungsdatum
     'dues_terms': '14', 'normal_terms': '14',
     # Zahlungserinnerung: frühestens so viele Tage nach Fälligkeit, Abstand zwischen Erinnerungen, neue Frist
@@ -225,6 +226,10 @@ def clean(data, current):
             out[key] = str(int(v))
         elif key in ('dues_terms', 'normal_terms'):
             out[key] = _days(v, 'Zahlungsziel')
+        elif key == 'beitrag_ausfall':   # Haushalt: Plan Mitgliedsbeiträge = Beitragssoll abzüglich dieser Quote (0.73)
+            if not v.isdigit() or int(v) > 100:
+                raise ValueError('Ausfallquote Mitgliedsbeiträge: ganze Prozent von 0 bis 100.')
+            out[key] = str(int(v))
         elif key in ('reminder_after', 'reminder_gap', 'reminder_terms'):
             out[key] = _days(v, 'Zahlungserinnerung')
             if key == 'reminder_after' and int(out[key]) < 1:
@@ -334,7 +339,7 @@ def invoice_values(inv, sender=None):
         'betrag': euro(inv.get('total', 0)),
         'faellig': german_date(lastschrift.payable_by(inv)),  # entfallene Lastschrift: neue Frist statt vergangenem Einzugsdatum
         'datum': german_date(inv.get('issued')),
-        'jahr': str(inv.get('year') or (inv.get('issued') or '')[:4]),
+        'jahr': (beitragsjahre.text(inv) if inv.get('kind') == 'dues' else '') or str(inv.get('year') or (inv.get('issued') or '')[:4]),   # 2026/2027 (0.73)
         'leistung': ', '.join(l['description'] for l in inv.get('lines', [])) or 'Mitgliedsbeitrag',
         'mitgliedsnummer': snap.get('member_number') or '',
         'iban': snap.get('iban', ''),

@@ -353,10 +353,22 @@ try {
   check((await page.locator('main table').textContent()).includes('Kreisschatzmeister'), 'Einstellungen: Ämterliste');
   await shot('10c-aemter');
 
+  // ab 0.73: Beitragsjahre als Kästchen (mehrere Jahre auf einer Rechnung); jede Änderung lädt den Beitragslauf neu
+  const beitragsjahre = async (jahre) => {
+    await page.waitForSelector('#modal .dues-jahr');
+    const alle = await page.locator('#modal .dues-jahr').evaluateAll((cs) => cs.map((c) => Number(c.value)));
+    for (const y of [...jahre, ...alle.filter((v) => !jahre.includes(v))]) {
+      const soll = jahre.includes(y), box = page.locator(`#modal .dues-jahr[value="${y}"]`);
+      if ((await box.isChecked()) !== soll) {
+        await (soll ? box.check() : box.uncheck());
+        await page.waitForFunction(([v, on]) => document.querySelector(`#modal .dues-jahr[value="${v}"]`)?.checked === on && !!document.querySelector('#modal [data-dues-summe]'), [y, soll]);
+      }
+    }
+  };
   // Beitragslauf mit Vorschau, Festschreiben und Versand
   await page.click('[data-page=invoices]');
   await page.click('[data-dues]');
-  await page.selectOption('#dues-year', '2026');
+  await beitragsjahre([2026]);
   await page.waitForSelector('#modal [data-mail]');
   check((await page.locator('#modal tbody').textContent()).includes('individueller Jahresbeitrag'), 'Beitragslauf zeigt Berechnungsgrundlage');
   check((await page.locator('#modal').textContent()).includes('Beitragsrechnungen bekommen nur Rechnungszahler (Zahlungsart R)'),
@@ -488,7 +500,7 @@ try {
   await dialogClose();
   await page.click('[data-page=invoices]');
   await page.click('[data-dues]');
-  await page.selectOption('#dues-year', '2027');
+  await beitragsjahre([2027]);
   await page.waitForSelector('#modal tr:has-text("Lena")');
   // 0.70: alle abwählen, dann über die Suche genau eine Person anwählen
   await page.locator('#modal [data-dues-alle]').uncheck();
@@ -2083,7 +2095,8 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
   await page.click('[data-page=budgets]');
   await page.click('[data-mode=household]');                                  // zuletzt war die Kreisverbandsseite offen
   check(await page.locator('.hh-table tbody tr').count() > 40, 'Haushaltstabelle');
-  await page.locator('.plan-cell[data-plan=H4][data-year="2026"]').click();
+  check(await page.locator('.plan-cell[data-plan=H4][data-year="2026"]').count() === 0, 'Plan Mitgliedsbeiträge kommt aus dem Beitragssoll (0.73)');
+  await page.locator('.plan-cell[data-plan=H5][data-year="2026"]').click();
   await page.fill('#plan-form input', '50');
   await page.click('#plan-form button[type=submit]');
   check((await toast()).includes('Planwert'), 'Planwert bearbeiten');

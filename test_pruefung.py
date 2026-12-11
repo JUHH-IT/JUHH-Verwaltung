@@ -62,6 +62,10 @@ class DuesYearTests(Base):
         finally:
             for p in patches:
                 p.stop()
+        self.assertEqual(haushalt.actuals(self.s, 2027)[0]['H4'], 0)                  # ab 0.73: Ist erst mit der Zahlung
+        iid = self.s.db.execute("SELECT id FROM invoices WHERE kind='dues'").fetchone()[0]
+        bid = self.bank('30', '2026-12-20')
+        self.s.book(bid, [{'invoice_id': iid, 'amount': '30'}], 'Test')                # Vorauszahlung im Dezember
         self.assertEqual(haushalt.actuals(self.s, 2026)[0]['H4'], 0)
         self.assertEqual(haushalt.actuals(self.s, 2027)[0]['H4'], 3000)
 

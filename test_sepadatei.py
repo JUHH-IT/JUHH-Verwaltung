@@ -240,7 +240,7 @@ class ApplyTests(Base):
         ben26 = self.s.issue_dues(2026, [self.ben], 'Test')[0]                                  # 30 €
         ben27 = self.s.issue_dues(2027, [self.ben], 'Test')[0]                                  # 30 €
         cem26 = self.s.issue_dues(2026, [self.cem], 'Test')[0]                                  # 30 €
-        before = total_8100()                                                                    # Sollbuchungen der Rechnungen (90 €)
+        before = total_8100()                                                                    # ab 0.73 keine Sollbuchungen: 0
         txs = [('40.00', 'Peter Beispiel', 'DE44500105175407324931', 'X-1', 'E2E-A', 'Beitrag A0000000002'),   # Ben 40 € → 30 + 10
                ('30.00', 'Cem Probe', 'DE27100777770209299700', 'X-2', 'E2E-B', 'Beitrag A0000000003'),       # Cem zweimal 30 €
                ('30.00', 'Cem Probe', 'DE27100777770209299700', 'X-3', 'E2E-C', 'Beitrag A0000000003')]
@@ -254,7 +254,8 @@ class ApplyTests(Base):
             sepadatei.apply(self.s, prev, 0, bid, {'0': {'member_id': self.ben}}, 'Test')
         sepadatei.apply(self.s, prev, 0, bid, {'0': {'member_id': self.ben}, '2': {'member_id': self.cem}}, 'Test')
         self.assertEqual((open_of(ben26), open_of(ben27), open_of(cem26)), (0, 3000, 0))         # Ben: 2026 voll; 2027 nicht automatisch
-        self.assertEqual(total_8100() - before, 4000)                                          # Rest Ben 10 € + Cems zweite Zahlung, nichts doppelt
+        self.assertEqual(total_8100() - before, 10000)                                         # 2 × 30 € auf Rechnungen + Rest Ben 10 € + Cems zweite Zahlung, nichts doppelt
+        self.assertEqual(self.s.db.execute('SELECT COUNT(*) FROM payment_years').fetchone()[0], 2)   # die Rechnungszahlungen, je Beitragsjahr festgehalten
         self.assertEqual({r['member_id']: r['amount'] for r in self.s.rows('SELECT member_id,amount FROM dues_assignments')}, {self.ben: 1000, self.cem: 3000})
 
     def test_overpaid_other_invoice_is_no_membership_fee(self):

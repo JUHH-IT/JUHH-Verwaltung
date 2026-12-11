@@ -585,7 +585,8 @@ def xml_file(store, batch_id):
     b = store.db.execute('SELECT * FROM debit_batches WHERE id=?', (batch_id,)).fetchone()
     if not b or b['status'] == 'cancelled':
         raise ValueError('Lastschriftdatei nicht gefunden oder verworfen.')
-    items = store.rows("SELECT d.*,i.number,i.year,i.kind,i.snapshot,m.reference,m.signed_on,m.holder,m.iban,m.bic FROM debits d "
+    items = store.rows("SELECT d.*,i.number,i.year,i.kind,i.snapshot,m.reference,m.signed_on,m.holder,m.iban,m.bic,"
+                       "(SELECT group_concat(year,'/') FROM (SELECT DISTINCT year FROM lines WHERE invoice_id=i.id AND year IS NOT NULL ORDER BY year)) jahre FROM debits d "
                        "JOIN invoices i ON i.id=d.invoice_id JOIN mandates m ON m.id=d.mandate_id WHERE d.batch_id=? AND d.status!='cancelled' ORDER BY d.id",
                        (batch_id,))
     ET.register_namespace('', NS)
@@ -629,7 +630,7 @@ def xml_file(store, batch_id):
             _agent(tx, 'DbtrAgt', i['bic'])
             _el(_el(tx, 'Dbtr'), 'Nm', sepa_text(i['holder'], 70))
             _el(_el(_el(tx, 'DbtrAcct'), 'Id'), 'IBAN', i['iban'])
-            purpose = (f"Mitgliedsbeitrag {i['year']} " if i['kind'] == 'dues' else '') + i['number']
+            purpose = (f"Mitgliedsbeitrag {i['jahre'] or i['year']} " if i['kind'] == 'dues' else '') + i['number']   # 2026/2027 (0.73)
             _el(_el(tx, 'RmtInf'), 'Ustrd', sepa_text(purpose, 140))
     return b'<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(doc, encoding='utf-8')
 

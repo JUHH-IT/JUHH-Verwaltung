@@ -99,6 +99,7 @@ class TargetTests(Base):
         iid = self.s.issue_dues(2026, [self.erika], 'Test')[0]
         with self.s.db:
             self.s.db.execute('UPDATE invoices SET total=2500 WHERE id=?', (iid,))
+            self.s.db.execute('UPDATE lines SET amount=2500 WHERE invoice_id=?', (iid,))   # ab 0.73: Betrag je Beitragsjahr aus der Zeile
         y = self.years(self.erika, '2026-06-01')
         self.assertEqual((y[2026]['soll'], y[2026]['source']), (2500, 'invoice'))
         number = self.s.rows('SELECT number FROM invoices WHERE id=?', (iid,))[0]['number']
