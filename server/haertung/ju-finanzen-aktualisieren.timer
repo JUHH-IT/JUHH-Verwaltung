@@ -1,0 +1,12 @@
+# JU Hamburg Finanzen – nächtliches Programm-Update um 04:00 deutscher Zeit (installiert von server/haerten.sh)
+[Unit]
+Description=JU Hamburg Finanzen – freigegebene Version nachts installieren (04:00)
+
+[Timer]
+OnCalendar=*-*-* 04:00:00 Europe/Berlin
+AccuracySec=1min
+# war der Server um 04:00 aus, wartet das Update auf die nächste Nacht – nie tagsüber nachholen
+Persistent=false
+
+[Install]
+WantedBy=timers.target

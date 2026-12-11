@@ -77,6 +77,12 @@ if [ "$ROLLBACK" -eq 1 ]; then
   say "Zurück auf $(basename "$previous") (bisher $(basename "$current"))"
   ln -sfn "$previous" "$APP_ROOT/current.neu" && mv -Tf "$APP_ROOT/current.neu" "$APP_ROOT/current"
   rm -f "$APP_ROOT/vorherige-version"
+  # das nächtliche Update (aktualisieren.sh --nachts) holt diese Version nicht wieder – erst eine neuere
+  weg="$(basename "$current")"; weg="${weg%%-*}"
+  if [[ "$weg" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+    printf '%s zurueck\n' "$weg" > "$APP_ROOT/nachts-angehalten"
+    info "Nachts wird $weg nicht wieder installiert, erst eine neuere Version (von Hand: sudo ju-finanzen aktualisieren)."
+  fi
   if [ "$HAVE_SYSTEMD" -eq 1 ]; then
     systemctl restart "$SERVICE"
     wait_ready "$(env_value JU_FINANZEN_PORT)" || die "Dienst startet nicht – Protokoll: sudo journalctl -u $SERVICE -n 50"

@@ -1,0 +1,13 @@
+# JU Hamburg Finanzen – neueste freigegebene Version installieren (installiert von server/haerten.sh, Schalter PROGRAMM_UPDATES)
+[Unit]
+Description=JU Hamburg Finanzen – freigegebene Version nachts installieren
+Documentation=file:/opt/ju-finanzen/current/SERVER.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/ju-finanzen/current/server/aktualisieren.sh --nachts
+Environment=HOME=/root
+TimeoutStartSec=30min
+PrivateTmp=yes

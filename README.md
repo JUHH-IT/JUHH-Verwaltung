@@ -24,6 +24,8 @@ Schlüssel für den Server, der nur lesen darf). Danach genügt für jede neue V
 sudo ju-finanzen aktualisieren        # neueste freigegebene Version holen und installieren
 ```
 
+Ab 0.72 macht der Server das nachts um 04:00 selbst (`SERVER.md`, „Nachts automatisch“).
+
 ## Entwickeln
 
 Python 3.12 oder 3.13, keine Datenbank und kein Build-Schritt nötig.
