@@ -413,8 +413,7 @@ class Store:
                 if d['year'] is None and not item['existing'] and not (m['left_on'] and m['left_on']<f'{years[0]}-01-01') and all(self.ab_altersgrenze(m,y) for y in years):
                     item['basis']='am 1. Januar 35 oder älter'
                 if d['year'] and not item['error'] and item['zahlweg'] is None:   # nur wer sonst eine Rechnung bekäme, ist zu klären
-                    item['error']=(f"Zahlungsart „{m['payment_method']}“ unbekannt – in den Stammdaten zuordnen" if (m['payment_method'] or '').strip()
-                                   else 'Zahlungsart fehlt – im Mitglied eintragen')
+                    item['error']=f"Zahlungsart „{m['payment_method']}“ unbekannt – in den Stammdaten zuordnen"   # ohne Zahlungsart: Rechnung (0.76)
             except ValueError as e: item.update(amount=None,basis=None,due=None,error=str(e),years=[])
             item['debit']=bool(item.get('due') and item.get('amount') and lastschrift.debit_snapshot(self,cfg,m,item['due'],today))  # wie beim Erstellen
             if item['zahlweg']=='sepa' and item.get('amount') and not item['error'] and not item['debit']:   # ab 0.75 zieht die JU selbst ein

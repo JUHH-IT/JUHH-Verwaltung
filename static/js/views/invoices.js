@@ -51,7 +51,7 @@ async function duesDialog(years = [store.year]) {
     <p class="small">Beitragsrechnungen bekommen Mitglieder, die am 1. Januar des Beitragsjahres unter 35 sind: Rechnungszahler (Zahlungsart ${cfg.zahlart_rechnung})
       und Lastschriftzahler (${cfg.zahlart_sepa}) mit gültigem Mandat – ihre Rechnung kündigt den Einzug an, die Datei entsteht unter Lastschriften.
       ${ohneMandat ? html`<strong>${ohneMandat} mit Lastschrift ohne gültiges Mandat</strong> – Mandat am Mitglied erfassen. ` : ''}${ab35 ? `${ab35} sind am 1. Januar 35 oder älter. ` : ''}${klaeren
-        ? html`<strong>${klaeren} ohne passende Zahlungsart</strong> – im Mitglied eintragen oder unter Einstellungen → Beiträge zuordnen.` : ''}</p>
+        ? html`<strong>${klaeren} mit unbekannter Zahlungsart</strong> – im Mitglied ändern oder unter Einstellungen → Beiträge zuordnen.` : ''}</p>
     ${erechnungHinweis('dues')}
     ${rows.length ? table([{ label: html`<input type="checkbox" data-dues-alle aria-label="Alle angezeigten an- oder abwählen">` }, 'Mitglied',
       { label: 'Beitrag', className: 'num' }, 'Fällig', 'Prüfung', 'Vorschau'], rows.map((r) => html`<tr data-dues-zeile="${r.id}"

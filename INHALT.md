@@ -275,7 +275,7 @@ Tests: test_kenntnis.py, test_mahnung.py, test_rechnungen.py, test_regelwerk.py,
 - `unknown_placeholders(text)`
 - `clean(data, current)` – Prüft geänderte Felder; liefert {Schlüssel: Text}. current = bisherige Stammdaten (mit Standards).
 - `zahlarten(text)` – „R, l“ → ['R', 'L']: Werte der Spalte Zahler_Zahlungsart, groß geschrieben, ohne Doppelte.
-- `zahlweg(cfg, wert)` – Zahlungsart eines Mitglieds → 'rechnung', 'sepa' oder None (fehlt oder unbekannt).
+- `zahlweg(cfg, wert)` – Zahlungsart eines Mitglieds → 'rechnung', 'sepa' oder None (unbekannt). Ohne Zahlungsart: Rechnung (ab 0.76, Entscheidung
 - `dues_scale(cfg)` – [(bis Alter, Cent), …, (None, Cent)] – letzte Stufe ohne Obergrenze.
 - `first_name(inv)` – Anrede: bei Mitgliedern der Vorname, sonst der vollständige Empfängername.
 - `invoice_values(inv, sender=…)` – Werte für die Platzhalter aus einer Rechnung (siehe rechnung_pdf.invoice_data).

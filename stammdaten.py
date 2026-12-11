@@ -310,8 +310,11 @@ def zahlarten(text):
 
 
 def zahlweg(cfg, wert):
-    """Zahlungsart eines Mitglieds → 'rechnung', 'sepa' oder None (fehlt oder unbekannt)."""
+    """Zahlungsart eines Mitglieds → 'rechnung', 'sepa' oder None (unbekannt). Ohne Zahlungsart: Rechnung (ab 0.76, Entscheidung
+    Lennert Gust 11.12.2026: „wo keine Zahlungsart hinterlegt ist greift rechnung“)."""
     wert = (wert or '').strip().upper()
+    if not wert:
+        return 'rechnung'
     return 'rechnung' if wert and wert in zahlarten(cfg['zahlart_rechnung']) else 'sepa' if wert and wert in zahlarten(cfg['zahlart_sepa']) else None
 
 
