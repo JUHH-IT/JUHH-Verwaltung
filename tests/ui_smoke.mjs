@@ -442,6 +442,16 @@ try {
   const [pdf] = await Promise.all([page.waitForEvent('popup'), page.locator('main a:has-text("PDF")').first().click()]);
   await pdf.close();
   check(true, 'Rechnungs-PDF öffnet');
+  // 0.78: Suche in der Rechnungsliste – Nummer findet genau diese Rechnung, Unsinn zeigt „Keine Treffer“, leeres Feld wieder alle
+  const alleZeilen = await page.locator('main tbody tr').count();
+  const ersteNummer = (await page.locator('main tbody tr td:nth-child(2) strong').first().textContent()).trim();
+  await page.fill('#rechnung-suche', ersteNummer.toLowerCase());
+  check(await page.locator('main tbody tr').count() === 1 && (await page.locator('main tbody').textContent()).includes(ersteNummer)
+    && await page.evaluate(() => document.activeElement?.id === 'rechnung-suche'), 'Rechnungen: Suche nach Nummer findet genau diese, Feld behält den Fokus');
+  await page.fill('#rechnung-suche', 'zzzz-nichts');
+  check((await page.locator('main').textContent()).includes('Keine Treffer'), 'Rechnungen: Suche ohne Treffer');
+  await page.fill('#rechnung-suche', '');
+  check(await page.locator('main tbody tr').count() === alleZeilen, 'Rechnungen: leere Suche zeigt wieder alle');
   await page.click('[data-filter=unsent]');
   await page.check('main [data-all]');
   const printHref = await page.locator('main .bulkbar a:has-text("Drucken")').getAttribute('href');
