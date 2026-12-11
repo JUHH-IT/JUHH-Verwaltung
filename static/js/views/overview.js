@@ -2,6 +2,7 @@
 // Aufgaben je Bereich (jede Zeile führt in die Liste dazu), Termine und Zustand der Verwaltung. Jede Person sieht nur ihre Bereiche.
 import { download } from '../api.js';
 import { html, mount } from '../html.js';
+import { amtsendeHinweis, amtsendeBinden } from './aemter.js';
 import { eur, signed, date, shortDate, todayIso } from '../format.js';
 import { store, go, can, yearBank, openBills, daysOverdue } from '../store.js';
 import { pageHead, icon, safe, toast, dialog } from '../ui.js';
@@ -180,6 +181,7 @@ export function overview(main) {
     ${pageHead(`Haushaltsjahr ${store.year}, Stand ${date(today)}`, 'Start', can('buchhaltung') ? html`
       <button type="button" class="btn" data-monthly>${icon('file', 16)} Monatsbericht</button>
       <button type="button" class="btn" data-audit-package>Kassenprüfer-Paket ${store.year}</button>` : '')}
+    ${amtsendeHinweis()}
     <div class="blatt">
       <section class="blatt-teil task-lage" aria-label="Lage">
         <h2 class="blatt-aussage gross">${lage}</h2><p class="blatt-text">${lageText}</p>
@@ -211,6 +213,7 @@ export function overview(main) {
   </div>`);
 
   bindTasks(main, all);
+  amtsendeBinden(main);   // Ämter (0.71): „Amtszeit abgelaufen“ festhalten – auch ohne Buchhaltung
   if (!can('buchhaltung')) return;
   main.querySelector('[data-monthly]').onclick = monthlyDialog;
   main.querySelector('[data-audit-package]').onclick = (e) => safe(async () => {

@@ -344,7 +344,10 @@ def report(store, stichtag=None, kv=None, ov=None, today=None):
     months = [sum(1 for m in joined_year if _day(m['joined']).month == k) for k in range(1, day.month + 1)]
     months_left = [sum(1 for m in left_year if _day(m['left_on']).month == k) for k in range(1, day.month + 1)]
 
-    lists = _lists(active, pool, ages, tenure, day, mandates)
+    zeiten = {}   # Ämter (0.71): wer am 35. Geburtstag ein Amt hat, bleibt bis zum Amtsende Mitglied (Satzung § 2 Abs. 2)
+    for z in store.rows('SELECT z.member_id,a.name AS amt,z.von,z.bis FROM amtszeiten z JOIN aemter a ON a.id=z.amt_id'):
+        zeiten.setdefault(z['member_id'], []).append(z)
+    lists = _lists(active, pool, ages, tenure, day, mandates, zeiten)
     hidden_kv, hidden_ov, small = _hidden(every, ovs, names, day, kv, ov)
     schutz = {'kv': hidden_kv, 'ov': hidden_ov, 'small': small or n < SMALL,
               'before': _hidden(every, ovs, names, before, kv, ov)[2] or earlier['active'] < SMALL}   # Vergleich: Entscheidung für seinen Tag
@@ -410,15 +413,19 @@ def _suppress(r):
     return r
 
 
-def _lists(active, pool, ages, tenure, day, mandates):
-    """Listen zum Handeln (je höchstens LIST_LIMIT Einträge, sortiert nach Dringlichkeit)."""
+def _lists(active, pool, ages, tenure, day, mandates, zeiten=None):
+    """Listen zum Handeln (je höchstens LIST_LIMIT Einträge, sortiert nach Dringlichkeit). zeiten: Amtszeiten je Mitglied (0.71)."""
+    import aemter
     limit_rows, jubilees, birthdays, new = [], [], [], []
     for m in active:
         born, joined = _day(m['birth']), _day(m['joined'])
         if born:
             end = _birthday(born, born.year + AGE_LIMIT)          # Vollendung des 35. Lebensjahres
+            ende, amt = aemter.mitgliedschaft_bis(born.isoformat(), (zeiten or {}).get(m['id'], []))
+            if amt:                                               # Amt am 35. Geburtstag: bis zum Amtsende (Satzung § 2 Abs. 2)
+                end = date.fromisoformat(ende)
             if end <= day + timedelta(days=365):
-                limit_rows.append({**_who(m), 'on': end.isoformat(), 'reached': end <= day})
+                limit_rows.append({**_who(m), 'on': end.isoformat(), 'reached': end <= day, 'amt': amt})
             nxt = _birthday(born, day.year)
             if nxt < day:
                 nxt = _birthday(born, day.year + 1)

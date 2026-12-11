@@ -83,8 +83,10 @@ REGELN = (
                                   'ohne passende Zahlungsart keine Rechnung (klären) · ab Beitragsjahr 2026'), True),
     ('altersgrenze', 'mitglieder', 'Satzung § 2 Abs. 1 Nr. 4', 'Altersgrenze',
      'Die Mitgliedschaft endet mit Vollendung des 35. Lebensjahres; Ausnahme für Amtsträger nach Abs. 2.',
-     'teilweise', 'Liste „Werden 35“ und Auswertung; ab 35 am 1. Januar kein Beitrag. Kein automatischer Austritt, die Ausnahme kennt '
-     'das Programm noch nicht.', False),
+     'umgesetzt', 'Liste „Werden 35“ und Auswertung rechnen Ämter ein: Wer am 35. Geburtstag ein Amt hat, bleibt bis zum Amtsende. '
+     'Ab 35 am 1. Januar gibt es keinen Beitrag, auch mit Amt. '
+     'Ist eine Amtszeit abgelaufen, fragt der Start „Wiedergewählt“ oder „Amt beendet“; den Austritt trägt das Programm nur per Klick ein '
+     '(Entscheidung 10.12.2026).', False),
     ('notiz-austritt', 'mitglieder', 'DSGVO Art. 5 Abs. 1 lit. e, Art. 17', 'Notizen nach dem Austritt',
      'Notizen der Mitgliederverwaltung braucht es nur während der Mitgliedschaft; eine Aufbewahrungspflicht gibt es für sie nicht.',
      'teilweise', 'In der Datenbank gelöscht am Austrittstag (beim Eintragen, Bearbeiten, Import und stündlich); für Ausgetretene keine '
@@ -115,7 +117,6 @@ REGELN = (
      'umgesetzt', 'Prüferpaket als ZIP mit Prüfhinweisen', False),
 )
 OFFEN = ('Welcher Beitrag gilt im Austrittsjahr: voll, anteilig oder keiner? Bis dahin verlangt das Programm eine Festlegung mit Grund.',
-         'Amtsträger über 35 (Satzung § 2 Abs. 2): Die Ausnahme kennt das Programm noch nicht.',
          'Zählt eine Zahlung im Dezember schon für die Beitragsrechnung des Folgejahres?')
 
 

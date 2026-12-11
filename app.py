@@ -26,6 +26,7 @@ import kvbudget
 import kvabgleich
 import kontenrahmen
 import mitglieder
+import aemter
 import gliederung
 import sepadatei
 import auswertung
@@ -42,7 +43,7 @@ import geheimnis
 import zugang
 import keycloak
 
-VERSION='0.70'
+VERSION='0.71'
 APP_NAME='JU Hamburg Finanzen'
 ROOT=Path(__file__).resolve().parent
 # Datenordner: --data, Umgebungsvariable JU_FINANZEN_DATEN oder (Altbestand) Daten neben dem Programm.
@@ -900,10 +901,11 @@ class Handler(BaseHTTPRequestHandler):
                                          'festgelegt':[y['year'] for y in account['years'] if y['source'] in ('set','invoice') and y['soll'] is not None]}   # Jahre mit festem Soll (Dialog warnt sonst vor „Soll zu klären“)
                     # Akte (0.43): Stand je Jahr ohne Betrag, Verlauf aus dem Protokoll (nur Feldnamen), alle Angaben – auch ohne Buchhaltung
                     account.update(jahre=[{'year':y['year'],'stand':mitgliederkonto.jahr_stand(y)} for y in account['years']],
-                                   verlauf=mitglieder.verlauf(store,account['member']['id']),angaben=mitglieder.angaben(store,account['member']))
+                                   verlauf=mitglieder.verlauf(store,account['member']['id']),angaben=mitglieder.angaben(store,account['member']),
+                                   aemter=aemter.amtszeiten(store,account['member']['id']))   # Ämter (0.71): auch ohne Buchhaltung
                     account['member']['stand']=mitglieder.stand(account['member'])   # Speichern prüft, ob inzwischen jemand anderes geändert hat (0.69)
                     if not rollen.can(rights,'buchhaltung'):   # Mitgliederverwaltung ohne Buchhaltung: Stammdaten ja, Beitragskonto und Beträge nein
-                        account={k:(v if k in ('member','first','today','austritt','jahre','verlauf','angaben') else rollen.blank(v)) for k,v in account.items()}
+                        account={k:(v if k in ('member','first','today','austritt','jahre','verlauf','angaben','aemter') else rollen.blank(v)) for k,v in account.items()}
                     return self.send(200,account)
                 if path in ('/api/wahlrecht','/api/wahlrecht.pdf','/api/wahlrecht.csv'):   # Wahlberechtigung (wahlrecht.py); ohne Stichtag = laufender Status
                     day=query.get('stichtag',[''])[0] or None
@@ -1271,6 +1273,12 @@ class Handler(BaseHTTPRequestHandler):
                 result={'counts':counts,'backup':saved.name if saved else None}
             elif path=='/api/member-update': result={'id':store.update_member(int(data['id']),data,actor)}
             elif path=='/api/member-austritt': result={'id':mitglieder.austritt(store,data.get('id'),data.get('left_on'),data.get('reason'),actor)}
+            elif path=='/api/amtszeit': result={'id':aemter.amtszeit_speichern(store,data,actor)}   # Ämter (0.71)
+            elif path=='/api/amtszeit-loeschen': aemter.amtszeit_loeschen(store,data.get('id'),actor);result={'ok':True}
+            elif path=='/api/amtszeit-abschluss':
+                aemter.abschliessen(store,data.get('id'),data.get('ergebnis'),actor,von=data.get('von'),bis=data.get('bis'),austritt=data.get('austritt') is True);result={'ok':True}
+            elif path=='/api/amt': result={'id':aemter.amt_speichern(store,data,actor)}
+            elif path=='/api/amt-loeschen': aemter.amt_loeschen(store,data.get('id'),actor);result={'ok':True}
             elif path=='/api/member-delete':
                 mid=int(data['id']);ok=data.get('arrears_ok') is True
                 mitglieder.check_delete(store,mid,ok)   # erst prüfen, dann sichern, dann löschen (erneut geprüft)
