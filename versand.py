@@ -210,9 +210,24 @@ class ConnectionLost(Exception):
     """Verbindung vor der Übertragung verloren – die E-Mail wurde nicht versendet."""
 
 
+def vorlaeufig(error):
+    """Vorübergehende Ablehnung (4xx) – z. B. Versandlimit des Postfachs bei STRATO: „450 4.7.0 Transmit rate limit exceeded (ACC)“."""
+    if isinstance(error, smtplib.SMTPRecipientsRefused):
+        codes = [c for c, _ in error.recipients.values()]
+        return bool(codes) and all(400 <= c < 500 for c in codes)
+    return (isinstance(error, smtplib.SMTPResponseException) and not isinstance(error, smtplib.SMTPAuthenticationError)
+            and 400 <= error.smtp_code < 500)
+
+
+LIMIT = ('Der Mailserver nimmt vorübergehend keine E-Mails an (Versandlimit erreicht) – Versand angehalten. Diese und die übrigen '
+         'E-Mails sind nicht versendet; in einigen Stunden erneut senden (bereits versendete gehen nicht doppelt hinaus).')
+
+
 def friendly(error):
     if isinstance(error, ValueError) and not isinstance(error, UnicodeError):
         return str(error)
+    if vorlaeufig(error):   # vor der Absender-/Empfängermeldung: STRATO lehnt beim Limit schon den Absender ab
+        return LIMIT
     if isinstance(error, Uncertain):
         return 'Verbindung brach während der Übertragung ab – Zustellung unklar. Bitte im Postfach (Bcc/Gesendet) prüfen, bevor erneut gesendet wird.'
     if isinstance(error, smtplib.SMTPAuthenticationError):
@@ -630,7 +645,7 @@ def _run(db_path, items, cfg, password, actor, kind='invoice', resend=False):
                     error, smtp, lost = friendly(e), None, lost + 1
                     stop = lost >= 2  # zweimal hintereinander keine Verbindung → anhalten
                 except Exception as e:
-                    error = friendly(e)
+                    error, stop = friendly(e), vorlaeufig(e)   # Versandlimit: anhalten statt jede weitere E-Mail scheitern zu lassen
             logged = _log(store, item['id'], item['to'], subject, outcome, error, msgid, actor, kind, erechnung)
             with _job_lock:
                 _job['done'] += 1

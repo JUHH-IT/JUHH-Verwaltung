@@ -1060,6 +1060,7 @@ Tests: test_lastschrift.py, test_mahnung.py, test_rechnungen.py, test_sepahinwei
 - Klasse `RecipientRefused` – Der Hauptempfänger wurde abgelehnt (eine angenommene Bcc-Kopie zählt nicht als Zustellung).
 - Klasse `Uncertain` – Verbindung brach nach der Übertragung ab – ob die E-Mail angekommen ist, ist unklar.
 - Klasse `ConnectionLost` – Verbindung vor der Übertragung verloren – die E-Mail wurde nicht versendet.
+- `vorlaeufig(error)` – Vorübergehende Ablehnung (4xx) – z. B. Versandlimit des Postfachs bei STRATO: „450 4.7.0 Transmit rate limit exceeded (ACC)“.
 - `friendly(error)`
 - `connect(cfg, password, timeout=…)`
 - `password_for(cfg)`

@@ -102,6 +102,21 @@ class HinweisTests(unittest.TestCase):
         versand.start(self.db, [r['id'] for r in liste], 'Test', resend=True, kind=sepahinweis.KIND)           # nur auf ausdrücklichen Wunsch
         self.assertEqual(self.wait()['sent'], 2)
 
+    def test_versandlimit_haelt_an_und_der_rest_geht_spaeter(self):
+        """STRATO „450 4.7.0 Transmit rate limit exceeded (ACC)“ (Rückmeldung Lennert Gust 11.12.2026): anhalten mit klarer Meldung,
+        nichts als versendet zählen, später nur die übrigen senden."""
+        ids = [r['id'] for r in sepahinweis.empfaenger(self.s)]
+        self.smtp.limit = 1
+        versand.start(self.db, ids, 'Test', kind=sepahinweis.KIND)
+        job = self.wait()
+        self.assertEqual((job['state'], job['sent'], job['failed']), ('aborted', 1, 1))
+        self.assertIn('Versandlimit', job['errors'][0]['error'])
+        self.assertEqual(sorted(r[0] for r in self.s.db.execute('SELECT status FROM member_mailings')), ['failed', 'sent'])
+        self.smtp.limit = None
+        versand.start(self.db, ids, 'Test', kind=sepahinweis.KIND)                                        # später: nur die übrigen
+        self.assertEqual((self.wait()['sent'], len(self.smtp.messages)), (1, 2))
+        self.assertEqual(sorted(m['to'][0] for m in self.smtp.messages), ['anna@example.org', 'bernd@example.org'])
+
     def test_testmail_und_vorlage(self):
         self.assertEqual(sepahinweis.send_test(self.s), 'kasse@example.org')
         nachricht = email.message_from_bytes(self.smtp.messages[0]['data'], policy=policy.default)

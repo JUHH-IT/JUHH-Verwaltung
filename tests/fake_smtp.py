@@ -47,6 +47,9 @@ class _Handler(socketserver.StreamRequestHandler):
                 if not authed:
                     self.reply('530 authentication required')
                     continue
+                if srv.limit is not None and len(srv.messages) >= srv.limit:   # wie STRATO beim Versandlimit des Postfachs
+                    self.reply('450 4.7.0 Transmit rate limit exceeded, try again later (ACC)')
+                    continue
                 sender, rcpts = line[10:].strip('<> '), []
                 self.reply('250 ok')
             elif cmd == 'RCPT':
@@ -89,6 +92,7 @@ class FakeSMTP:
     def __init__(self, user='test@example.org', password='geheim', folder=None):
         self.user, self.password, self.folder = user, password, folder
         self.messages, self.reject, self.drop_after_data, self.failed_logins = [], set(), set(), 0
+        self.limit = None   # nach so vielen angenommenen Nachrichten: 450 4.7.0 (Versandlimit)
         self._server = _Server(('127.0.0.1', 0), _Handler)
         self._server.owner = self
         self.port = self._server.server_address[1]
