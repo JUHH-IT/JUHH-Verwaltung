@@ -53,6 +53,7 @@ def invoice_data(store, iid):
     if not inv:
         raise ValueError('Rechnung nicht gefunden.')
     data = dict(inv)
+    data['year'] = inv['year'] or inv['released_year']   # stornierte, neu abgerechnete Rechnung (0.74): ihr Jahr bleibt auf PDF und in den Daten
     data['snap'] = json.loads(inv['snapshot'])
     data['lines'] = store.rows('SELECT description,amount,year FROM lines WHERE invoice_id=? ORDER BY id', (iid,))   # year: Beitragsjahr (0.73)
     data['preview'] = False

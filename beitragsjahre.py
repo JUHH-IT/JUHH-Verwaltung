@@ -13,6 +13,9 @@ mehrere Jahre; Vorauszahlungen zählen im Beitragsjahr; Beitragsrechnungen erst 
   Aufteilung steht fest in `payment_years` (je Umsatz, Rechnung und Jahr: Betrag und Buchungszeile) – ein späteres Storno einer
   anderen Zahlung verschiebt sie nicht.
 - Gelesen wird über JAHRE (Rechnung → Jahr, Betrag) und ZAHLUNGEN (Zahlung → Jahr, Betrag; ohne Aufteilung das Jahr der Rechnung).
+- Stornierte Beitragsrechnungen belegen kein Jahr (ab 0.74, REGELN Nr. 49): der Beitragslauf rechnet das Jahr neu ab. Weil
+  `invoices` UNIQUE(member_id,year,kind) auch für stornierte gilt, gibt `freigeben` vor der neuen Rechnung den Platz der alten frei –
+  ihr Jahr steht danach in `invoices.released_year` (additiv statt Umbau der Tabelle).
 """
 import json
 
@@ -24,7 +27,7 @@ MAX_JAHRE = 3         # Jahre in einem Beitragslauf (Vorjahr, laufendes, Folgeja
 # Beitragsrechnung je Jahr: ab 0.73 die Zeilen mit Beitragsjahr, ältere Rechnungen mit ihrem Gesamtbetrag im Jahr der Rechnung
 JAHRE = ("(SELECT i.id invoice_id,l.year year,SUM(l.amount) amount FROM invoices i JOIN lines l ON l.invoice_id=i.id "
          "WHERE i.kind='dues' AND l.year IS NOT NULL GROUP BY i.id,l.year UNION ALL "
-         "SELECT i.id,i.year,i.total FROM invoices i WHERE i.kind='dues' AND i.year IS NOT NULL "
+         "SELECT i.id,COALESCE(i.year,i.released_year),i.total FROM invoices i WHERE i.kind='dues' AND COALESCE(i.year,i.released_year) IS NOT NULL "
          "AND NOT EXISTS (SELECT 1 FROM lines l WHERE l.invoice_id=i.id AND l.year IS NOT NULL))")
 # Zahlungen auf Beitragsrechnungen je Beitragsjahr (vor 0.73 ohne Aufteilung: Jahr der Rechnung)
 ZAHLUNGEN = ("(SELECT p.id payment_id,p.bank_id,p.invoice_id,COALESCE(y.year,i.year) year,COALESCE(y.amount,p.amount) amount FROM payments p "
@@ -35,6 +38,8 @@ ZAHLUNGEN = ("(SELECT p.id payment_id,p.bank_id,p.invoice_id,COALESCE(y.year,i.y
 def init(db):
     if 'year' not in {r[1] for r in db.execute('PRAGMA table_info(lines)')}:
         db.execute('ALTER TABLE lines ADD COLUMN year INTEGER')   # additiv: Beitragsjahr der Zeile (nur Beitragsrechnungen ab 0.73)
+    if 'released_year' not in {r[1] for r in db.execute('PRAGMA table_info(invoices)')}:
+        db.execute('ALTER TABLE invoices ADD COLUMN released_year INTEGER')   # additiv: Jahr einer stornierten, neu abgerechneten Rechnung (0.74)
     db.executescript('''
     CREATE TABLE IF NOT EXISTS payment_years(bank_id INTEGER NOT NULL REFERENCES bank(id),invoice_id INTEGER NOT NULL REFERENCES invoices(id),
         year INTEGER NOT NULL,amount INTEGER NOT NULL CHECK(amount!=0),entry_id INTEGER REFERENCES entries(id),PRIMARY KEY(bank_id,invoice_id,year));
@@ -52,7 +57,8 @@ def bei_zahlung(inv):
 def jahre(inv):
     """Beitragsjahre einer Rechnung (aus den Zeilen, sonst das Jahr der Rechnung), aufsteigend."""
     found = sorted({l['year'] for l in inv.get('lines') or [] if l.get('year')})
-    return found or ([inv['year']] if inv.get('year') else [])
+    alt = inv.get('year') or inv.get('released_year')
+    return found or ([alt] if alt else [])
 
 
 def text(inv):
@@ -61,12 +67,26 @@ def text(inv):
 
 
 def vergeben(store, member_id=None):
-    """Schon berechnete Beitragsjahre je Mitglied (auch stornierte Rechnungen – dann gilt das festgelegte Soll): {Mitglied: {Jahr: Nummer}}."""
+    """Schon berechnete Beitragsjahre je Mitglied: {Mitglied: {Jahr: Nummer}}. Stornierte zählen nicht (ab 0.74) – der Beitragslauf
+    rechnet ihr Jahr neu ab; ein danach festgelegtes Soll gilt auch dort (`Store.dues_for_invoice`, 0 € = keine Rechnung)."""
     out = {}
-    sql = f'SELECT i.member_id,j.year,i.number FROM {JAHRE} j JOIN invoices i ON i.id=j.invoice_id WHERE i.member_id IS NOT NULL'
+    sql = (f"SELECT i.member_id,j.year,i.number FROM {JAHRE} j JOIN invoices i ON i.id=j.invoice_id "
+           "WHERE i.member_id IS NOT NULL AND i.status!='cancelled'")
     for r in store.db.execute(sql + (' AND i.member_id=?' if member_id is not None else ''), (int(member_id),) if member_id is not None else ()):
         out.setdefault(r[0], {})[r[1]] = r[2]
     return out
+
+
+def freigeben(store, member_id, year, actor):
+    """Vor einer neuen Beitragsrechnung (in derselben Schreibtransaktion): eine stornierte Rechnung desselben Mitglieds und Jahres gibt
+    ihren Platz in UNIQUE(member_id,year,kind) frei, ihr Jahr wandert nach `released_year`. Inhalt und Nummer bleiben. → alte Nummer oder None."""
+    alt = store.db.execute("SELECT id,number FROM invoices WHERE member_id=? AND year=? AND kind='dues' AND status='cancelled'",
+                           (int(member_id), int(year))).fetchone()
+    if not alt:
+        return None
+    store.db.execute('UPDATE invoices SET released_year=year,year=NULL WHERE id=?', (alt['id'],))
+    store.audit(actor, 'Stornierte Beitragsrechnung neu abgerechnet', {'id': alt['id'], 'number': alt['number'], 'year': int(year)})
+    return alt['number']
 
 
 def teile(store, invoice_id):

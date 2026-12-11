@@ -784,7 +784,7 @@ def _audit_entries(store, year, data_dir, notes):
         notes += _transit_notes(cash, shown) + [f'Hinweis – {n}' for n in _minus_notes(cash, shown)]
 
     invoices = sorted((i for i in store.invoices() if i['issued'][:4] == y), key=lambda i: i['number'])
-    yield f'Ausgangsrechnungen-{y}.csv', _csv([[i['number'], i['issued'], 'Beitrag' if i['kind'] == 'dues' else 'Rechnung', i['year'], i['recipient'],
+    yield f'Ausgangsrechnungen-{y}.csv', _csv([[i['number'], i['issued'], 'Beitrag' if i['kind'] == 'dues' else 'Rechnung', i['jahre'] or i['year'], i['recipient'],
                                                 i['kv'], _eur(i['total']), _eur(i['paid']), 'storniert' if i['status'] == 'cancelled' else 'gestellt',
                                                 i['due'], (i['sent_at'] or '')[:10], i['reminders']] for i in invoices],
                                               ['Nummer', 'Datum', 'Art', 'Beitragsjahr', 'Empfänger', 'Bereich', 'Betrag', 'Bezahlt', 'Status', 'Fällig',

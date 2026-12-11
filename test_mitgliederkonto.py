@@ -118,7 +118,7 @@ class TargetTests(Base):
         acc = mk.account(self.s, self.erika, '2026-06-01')
         y = {r['year']: r for r in acc['years']}
         self.assertEqual((y[2026]['soll'], y[2026]['open']), (None, None))           # kein stiller Erlass
-        self.assertIn('storniert – Soll festlegen', acc['issues'][0])
+        self.assertIn('storniert – im Beitragslauf neu abrechnen oder Soll festlegen', acc['issues'][0])
         mk.set_target(self.s, self.erika, 2026, '0', 'Befreiung (Beschluss)', 'Test')
         self.assertEqual(self.years(self.erika, '2026-06-01')[2026]['soll'], 0)
 

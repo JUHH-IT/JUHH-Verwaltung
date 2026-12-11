@@ -112,6 +112,51 @@ class RechnungTests(Base):
         self.assertEqual(self.s.rows('SELECT year,amount FROM payment_years'), [{'year': 2026, 'amount': 3000}])
 
 
+class NeuAbrechnenTests(Base):
+    """Stornierte Beitragsrechnungen belegen kein Jahr mehr (0.74) – Wunsch Lennert Gust 11.12.2026: storniert, „nun kann ich die im
+    Beitragslauf nicht mehr neu schreiben“."""
+
+    def test_storniert_wird_im_beitragslauf_neu_abgerechnet(self):
+        alt = self.rechnung()
+        self.s.reverse_invoice(alt, 'Test')
+        vorschau = {r['id']: r for r in self.s.dues_preview('2026,2027')}[self.erika]
+        self.assertEqual((vorschau['existing'], vorschau['taken']), (None, {}))
+        neu = self.s.issue_dues([2026, 2027], [self.erika], 'Test')[0]
+        self.assertEqual([r[0] for r in self.s.db.execute('SELECT year FROM lines WHERE invoice_id=?', (neu,))], [2026, 2027])
+        self.assertEqual(self.s.issue_dues([2026, 2027], [self.erika], 'Test'), [])                # die neue belegt beide Jahre
+        alte = rechnung_pdf.invoice_data(self.s, alt)                                              # die alte bleibt, wie sie war
+        self.assertEqual((alte['status'], alte['year'], rechnung_pdf.title_of(alte)), ('cancelled', 2026, 'Storniert: Beitragsrechnung 2026/2027'))
+        self.assertTrue(rechnung_pdf.render([alte]).startswith(b'%PDF'))
+        self.assertEqual({i['id']: i['jahre'] for i in self.s.invoices()}, {alt: '2026/2027', neu: '2026/2027'})
+        konto = mk.account(self.s, self.erika, '2026-12-11')
+        self.assertEqual(({y['year']: y['soll'] for y in konto['years']}, konto['issues']), ({2026: 3000, 2027: 3000}, []))
+        self.zahlen(neu, '60', '2026-12-20')
+        self.assertEqual((haushalt.actuals(self.s, 2026)[0]['H4'], haushalt.actuals(self.s, 2027)[0]['H4']), (3000, 3000))
+        self.assertEqual(self.s.db.execute("SELECT COUNT(*) FROM audit WHERE action='Stornierte Beitragsrechnung neu abgerechnet'").fetchone()[0], 1)
+        self.s.reverse_invoice(self.s.issue_dues(2028, [self.erika], 'Test')[0], 'Test')            # zweimal storniert, zweimal neu
+        self.s.reverse_invoice(self.s.issue_dues(2028, [self.erika], 'Test')[0], 'Test')
+        self.assertEqual(len(self.s.issue_dues(2028, [self.erika], 'Test')), 1)
+
+    def test_festgelegtes_soll_nach_storno_gilt_im_beitragslauf(self):
+        self.s.reverse_invoice(self.rechnung(), 'Test')
+        mk.set_target(self.s, self.erika, 2026, '0', 'Befreiung (Beschluss)', 'Test')
+        neu = self.s.issue_dues([2026, 2027], [self.erika], 'Test')[0]
+        self.assertEqual([r[0] for r in self.s.db.execute('SELECT year FROM lines WHERE invoice_id=?', (neu,))], [2027])
+
+    def test_stornierte_rechnung_von_vor_073(self):
+        alt = self.s.issue_dues(2027, [self.erika], 'Test')[0]
+        with self.s.db:   # wie vor 0.73: ohne Jahr an der Zeile
+            self.s.db.execute("UPDATE invoices SET snapshot=json_remove(snapshot,'$.buchung') WHERE id=?", (alt,))
+            self.s.db.execute('UPDATE lines SET year=NULL WHERE invoice_id=?', (alt,))
+        self.s.reverse_invoice(alt, 'Test')
+        neu = self.s.issue_dues([2027, 2028], [self.erika], 'Test')[0]
+        self.assertEqual(self.s.rows('SELECT year,released_year FROM invoices WHERE id=?', (alt,)), [{'year': None, 'released_year': 2027}])
+        self.assertEqual({i['id']: i['jahre'] for i in self.s.invoices()}, {alt: '2027', neu: '2027/2028'})
+        self.assertEqual(rechnung_pdf.title_of(rechnung_pdf.invoice_data(self.s, alt)), 'Storniert: Beitragsrechnung 2027')
+        self.assertEqual(beitragsjahre.vergeben(self.s)[self.erika], {2027: self.s.rows('SELECT number FROM invoices WHERE id=?', (neu,))[0]['number'],
+                                                                      2028: self.s.rows('SELECT number FROM invoices WHERE id=?', (neu,))[0]['number']})
+
+
 class VerteilenTests(unittest.TestCase):
     def test_aelteste_zuerst_rueck_vom_juengsten(self):
         teile = [(2026, 3000), (2027, 3000)]

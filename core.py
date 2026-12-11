@@ -434,6 +434,7 @@ class Store:
                 if stammdaten.zahlweg(cfg,m['payment_method'])!='rechnung': continue   # SEPA zieht die Mitgliederverwaltung ein
                 d=self.dues_draft(m,years,cfg,today,beitragsjahre.vergeben(self,m['id']).get(m['id'],{}))
                 if d['year'] is None: continue
+                beitragsjahre.freigeben(self,m['id'],d['year'],actor)   # stornierte Rechnung dieses Jahres (ab 0.74)
                 created.append(self._issue('dues',m,d['year'],m['name'],m['address'],m['kv'],today,d['due'],d['lines'],actor,basis=d['basis']))
         return created
 
@@ -512,7 +513,8 @@ class Store:
             (SELECT MAX(time) FROM mailings WHERE invoice_id=i.id AND kind='reminder' AND status='sent') reminded_at,
             (SELECT status FROM mailings WHERE invoice_id=i.id AND kind='reminder' ORDER BY id DESC LIMIT 1) reminder_status,
             COALESCE(json_extract(i.snapshot,'$.pilot'),0) pilot,
-            (SELECT group_concat(year,'/') FROM (SELECT DISTINCT year FROM lines WHERE invoice_id=i.id AND year IS NOT NULL ORDER BY year)) jahre
+            COALESCE((SELECT group_concat(year,'/') FROM (SELECT DISTINCT year FROM lines WHERE invoice_id=i.id AND year IS NOT NULL ORDER BY year)),
+                     CAST(i.released_year AS TEXT)) jahre
             FROM invoices i ORDER BY i.id DESC""")
 
     def reverse_invoice(self,iid,actor):
