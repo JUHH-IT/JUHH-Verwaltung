@@ -596,6 +596,7 @@ class Store:
             year=i['year']
             if alt['kind']=='dues':
                 for l in lines: l['year']=l['year'] or year   # Rechnung von vor 0.73: Jahr der Rechnung an die Zeile
+                year=min(l['year'] for l in lines)   # 0.80: erstes verbliebenes Jahr – sonst belegte die neue ein Jahr, das sie nicht abrechnet
                 __import__('beitragsjahre').freigeben(self,i['member_id'],year,actor)   # UNIQUE(member_id,year,kind) gilt auch für stornierte
             neu=self._issue(alt['kind'],m,year,recipient,address,i['kv'],today,due,lines,actor,email=email or None,basis=snap.get('dues_basis'),
                             ersetzt={'number':i['number'],'issued':i['issued'],'grund':grund})

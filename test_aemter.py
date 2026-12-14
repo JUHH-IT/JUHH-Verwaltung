@@ -181,6 +181,21 @@ class ZugangTests(Basis):
         with self.assertRaisesRegex(ValueError, 'nicht gefunden'):
             rollen.save_user(self.s.db, P('kasse', id=self.kasse, roles=[], mitglied_nummer='JU-99'), 'Erste')
 
+    def test_austritt_beendet_zugang(self):
+        # Befund der Durchsicht 0.80: der Zugang galt nach dem Austritt bis zum Amtsende weiter
+        self.eintragen(self.mid, 'Landesschatzmeister', tag(-30))
+        mitglieder.austritt(self.s, self.mid, tag(1), 'Austritt erklärt', 'Test')              # Austritt morgen: heute noch drin
+        self.assertTrue(self.darf())
+        mitglieder.austritt(self.s, self.mid, tag(0), 'Austritt erklärt', 'Test')              # Austrittstag selbst zählt noch
+        self.assertTrue(self.darf())
+        mitglieder.austritt(self.s, self.mid, tag(-1), 'Austritt erklärt', 'Test')             # seit gestern ausgetreten
+        self.assertFalse(self.darf())
+        person = [u for u in rollen.overview(self.s.db)['users'] if u['name'] == 'kasse'][0]
+        self.assertEqual((person['abgelaufen'], person['mitglied']['left_on']), (True, tag(-1)))
+        self.assertIsNone(zugang.check_login(self.s.db, 'kasse', PASSWORT))                    # keine Anmeldung mehr
+        mitglieder.austritt(self.s, self.mid, '', None, 'Test')                                 # Austritt zurückgenommen
+        self.assertTrue(self.darf())
+
     def test_verwaltung_haengt_nie_am_amt(self):
         with self.assertRaisesRegex(ValueError, 'Verwaltung ändern'):
             rollen.save_user(self.s.db, P('kasse', id=self.kasse, roles=[role_id(self.s.db, 'Administrator')], mitglied_nummer='JU-77'), 'Erste')
