@@ -34,7 +34,8 @@ const fullName = (u) => [u.vorname, u.nachname].filter(Boolean).join(' ');
 const kvName = (code) => (code ? data.kreisverbaende.find((k) => k.code === code)?.name || code : 'Landesebene');
 // Status wie der Server ihn prüft (rollen.GILT): inaktiv, abgelaufen („gültig bis“ vorbei) oder aktiv
 const status = (u) => html`${!u.active ? html`<span class="badge warn">inaktiv</span>` : u.abgelaufen ? html`<span class="badge danger">abgelaufen</span>` : html`<span class="badge ok">aktiv</span>`}${
-  u.mitglied ? html`<span class="sub">${u.amt_bis && u.amt_bis !== '0000-01-01' ? `am Amt bis ${date(u.amt_bis)}` : 'am Amt – kein Amt eingetragen'}</span>` : ''}`;   // 0.71
+  u.mitglied ? html`<span class="sub">${u.amt_bis && u.amt_bis !== '0000-01-01' ? `am Amt bis ${date(u.amt_bis)}` : 'am Amt – kein Amt eingetragen'}${
+    u.mitglied.left_on ? ` · Austritt ${date(u.mitglied.left_on)}` : ''}</span>` : ''}`;   // 0.71; Austritt beendet den Zugang (0.80)
 
 const kc = () => store.auth === 'keycloak';
 const kcStatus = (u) => (u.keycloak_verbunden ? html`<span class="badge ok">verbunden</span>` : html`<span class="badge warn">nicht mit Keycloak verbunden</span>`);

@@ -51,9 +51,12 @@ FREE = 'frei'   # jede angemeldete Person
 
 # Einzige Stelle für „darf hinein“: aktiv und nicht abgelaufen (gueltig_bis = letzter gültiger Tag). Spalten ohne Tabellenpräfix,
 # damit die Bedingung in jede Abfrage auf `users` passt (rights_of, _admins, zugang.check_login, app.user_fingerprint, verwaltung)
-# ab 0.71: ein mit einem Mitglied verknüpfter Zugang endet zusätzlich mit dessen letztem Amt (amt_bis, aemter.zugang_aktualisieren)
+# ab 0.71: ein mit einem Mitglied verknüpfter Zugang endet zusätzlich mit dessen letztem Amt (amt_bis, aemter.zugang_aktualisieren),
+# ab 0.80 spätestens mit dem Austrittstag des Mitglieds – gelesen beim Prüfen, damit jeder Weg zum Austritt (Dialog, Abgleich, Import) zählt
 GILT = ("(active=1 AND (gueltig_bis IS NULL OR gueltig_bis>=date('now','localtime')) "
-        "AND (amt_bis IS NULL OR amt_bis>=date('now','localtime')))")
+        "AND (amt_bis IS NULL OR amt_bis>=date('now','localtime')) "
+        "AND (mitglied_id IS NULL OR NOT EXISTS (SELECT 1 FROM members WHERE members.id=mitglied_id "
+        "AND COALESCE(members.left_on,'')!='' AND members.left_on<date('now','localtime'))))")
 # neue Spalten der Personen (additiv, 0.36); keycloak_id setzt nur die Keycloak-Anbindung, nie die Oberfläche
 USER_COLUMNS = (('active', 'INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1))'), ('vorname', 'TEXT'), ('nachname', 'TEXT'), ('email', 'TEXT'),
                 ('telefon', 'TEXT'), ('funktion', 'TEXT'), ('kreisverband', 'TEXT'), ('gueltig_bis', 'TEXT'),
@@ -279,7 +282,7 @@ def overview(db):
                       'has_password': str(u['password'] or '').startswith('scrypt$'), **{k: u[k] for k in FIELDS},
                       'totp_pflicht': bool(u['totp_pflicht']), 'keycloak_verbunden': bool(u['keycloak_id']),
                       'amt_bis': u['amt_bis'], 'mitglied': (dict(m) if (m := db.execute(
-                          'SELECT id,number,name FROM members WHERE id=?', (u['mitglied_id'],)).fetchone()) else None) if u['mitglied_id'] else None,
+                          'SELECT id,number,name,left_on FROM members WHERE id=?', (u['mitglied_id'],)).fetchone()) else None) if u['mitglied_id'] else None,
                       'roles': [r[0] for r in db.execute('SELECT role_id FROM user_roles WHERE user_id=? ORDER BY role_id', (u['id'],)).fetchall()]})
     # Protokoll der Verwaltung: wer hat wem welche Rolle gegeben, welche Rechte geändert (ohne Passwörter)
     audit = [{'time': a[0], 'actor': a[1], 'action': a[2], 'detail': json.loads(a[3] or '{}')} for a in db.execute(

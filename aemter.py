@@ -5,7 +5,8 @@ hatte“; „wenn jemand 35 wird und noch einen Posten hat, bleibt er bis Beendi
 Entscheidungen 10.12.2026: Ämter sind Stammdaten mit einer üblichen Amtszeit (vorbelegt 2 Jahre); „bis“ leer = „von“ plus diese Amtszeit.
 Ist eine Amtszeit abgelaufen, erscheint ein Hinweis: „Wiedergewählt“ legt die nächste Amtszeit an, „Amt beendet“ schließt sie ab und trägt
 bei 35 oder älter auf Wunsch den Austritt zum Amtsende ein (Satzung § 2 Abs. 2) – nie ohne Klick. Ein Zugang zum Programm kann unter
-Benutzer & Rollen mit einem Mitglied verknüpft werden: er endet mit dessen letztem Amt (`users.amt_bis`, rollen.GILT); „gültig bis“ des
+Benutzer & Rollen mit einem Mitglied verknüpft werden: er endet mit dessen letztem Amt (`users.amt_bis`, rollen.GILT), ab 0.80 spätestens
+mit dem Austrittstag des Mitglieds (rollen.GILT liest `members.left_on`); „gültig bis“ des
 Zugangs bleibt Obergrenze. Personen mit „Verwaltung ändern“ lassen sich nicht verknüpfen, damit Amtsdaten nie den Notzugang sperren.
 """
 from datetime import date, timedelta

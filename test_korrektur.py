@@ -74,6 +74,19 @@ class KorrekturTests(unittest.TestCase):
         self.assertEqual(beitragsjahre.vergeben(self.s)[m], {2026: nummer, 2027: nummer})
         self.assertEqual(self.s.issue_dues([2026, 2027], [m], 'Test'), [])                          # beide Jahre belegt
 
+    def test_erstes_jahr_entfernt_beitragslauf_bleibt_moeglich(self):
+        # Befund der Durchsicht 0.80: Zeile 2026 entfernt (bar bezahlt) – die neue Rechnung darf 2026 nicht mehr belegen
+        m = self.s.member(dict(number='M2', name='Max Mustermann', address='Musterweg 2\n20000 Hamburg', email='max@example.org',
+                               payment_method='R', birth='2000-02-01', joined='2024-01-01', kv='5100'), 'Test')
+        alt = self.s.issue_dues([2026, 2027], [m], 'Test')[0]
+        neu = self.s.correct_invoice(alt, dict(grund='2026 bar bezahlt', recipient='Max Mustermann', address='Musterweg 2\n20000 Hamburg',
+                                               due=self.bald, lines=[dict(index=1, description='Mitgliedsbeitrag 2027', amount='30')]), 'Test')
+        self.assertEqual(self.zeile(neu)['year'], 2027)
+        self.assertEqual(beitragsjahre.vergeben(self.s)[m], {2027: self.zeile(neu)['number']})
+        nachher = self.s.issue_dues([2026], [m], 'Test')                                           # vorher: UNIQUE-Fehler, nichts erstellt
+        self.assertEqual(len(nachher), 1)
+        self.assertEqual(sorted(beitragsjahre.vergeben(self.s)[m]), [2026, 2027])
+
     def test_grenzen(self):
         alt = self.rechnung()
         gut = dict(grund='Anschrift', recipient='Test GmbH', address='Adresse 1', due=self.bald, lines=[dict(index=0, description='X', amount='100')])
