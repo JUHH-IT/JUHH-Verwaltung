@@ -200,6 +200,7 @@ class ServerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
+        cls.vorher = (app.DATA, app.DB, app.BACKUPS)
         app.DATA = Path(cls.tmp.name)
         app.DB = app.DATA / 'finanzen.sqlite3'
         (app.DATA / 'Importe').mkdir()
@@ -224,6 +225,8 @@ class ServerTests(unittest.TestCase):
         cls.server.shutdown()
         cls.server.server_close()
         cls.thread.join()
+        app.DATA, app.DB, app.BACKUPS = cls.vorher
+        app.SESSIONS.clear()
         cls.tmp.cleanup()
 
     def sitzung(self, name=None):

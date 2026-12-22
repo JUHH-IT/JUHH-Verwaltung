@@ -9,7 +9,6 @@ Ab 0.66 (Wunsch Lennert Gust 08.12.2026) hängen zugeordnete Ausgangs- und Einga
 abgeleitet aus der geltenden Zuordnung, nie als Kopie gespeichert – nach einem Storno ist der Beleg wieder weg.
 """
 from datetime import datetime
-
 from pathlib import Path
 
 import belege
@@ -50,9 +49,8 @@ def _jetzt():
 
 def verknuepfte(store, bid=None):
     """Belege, die das Programm selbst zum Kontoumsatz kennt (ab 0.66): zugeordnete Ausgangsrechnungen (eine → ihre PDF, mehrere – etwa
-    eine Sammellastschrift – → eine Sammel-PDF) und Eingangsrechnungen bzw. Auslagenerstattungen mit Datei – ab 0.82 jeder weitere Beleg als
-    eigener Eintrag. Nur die geltende Zuordnung
-    (`payments`/`bill_payments`; Stornos wandern nach `reversed_allocations`). → {Umsatz: [{art, titel, url, rechnungen | bill, attachment}]}"""
+    eine Sammellastschrift – → eine Sammel-PDF) und Eingangsrechnungen bzw. Auslagenerstattungen mit Datei, ab 0.82 auch jeder weitere
+    Beleg als eigener Eintrag. Nur die geltende Zuordnung (`payments`/`bill_payments`; Stornos wandern nach `reversed_allocations`). → {Umsatz: [{art, titel, url, rechnungen | bill, attachment}]}"""
     wo, args = (' WHERE p.bank_id=?', (bid,)) if bid is not None else ('', ())
     out, rechnungen = {}, {}
     for r in store.db.execute(f'SELECT p.bank_id,i.id,i.number FROM payments p JOIN invoices i ON i.id=p.invoice_id{wo} ORDER BY i.number', args):

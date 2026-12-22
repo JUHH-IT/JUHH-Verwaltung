@@ -77,10 +77,10 @@ def bills(store):
     for l in store.rows('SELECT * FROM bill_lines ORDER BY id'):
         lines.setdefault(l['bill_id'], []).append(l)
     pending = pending_in_bank(store)
-    weitere = dict(store.db.execute('SELECT bill_id,COUNT(*) FROM bill_belege GROUP BY bill_id').fetchall())   # belege.py (0.82)
+    weitere = dict(store.db.execute('SELECT bill_id,COUNT(*) FROM bill_belege GROUP BY bill_id').fetchall())
     for r in rows:
         r['lines'] = lines.get(r['id'], [])
-        r['belege'] = (r['attachment'] is not None) + weitere.get(r['id'], 0)   # Hauptbeleg und weitere Belege
+        r['belege'] = (r['attachment'] is not None) + weitere.get(r['id'], 0)   # Hauptbeleg und weitere Belege (belege.py, 0.82)
         r['open'] = _open(r)
         r['in_bank'] = pending.get(r['id']) if r['open'] > 0 else None
     import erstattung
