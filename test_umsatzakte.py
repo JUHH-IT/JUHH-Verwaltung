@@ -16,6 +16,7 @@ import zipfile
 from pathlib import Path
 
 import app
+import belege
 import bereinigung
 import berichte
 import kasse
@@ -56,8 +57,8 @@ class Basis(unittest.TestCase):
 
     def anheften(self, bid, name='Quittung.pdf', raw=PDF):
         """Wie der Server: prüfen, eintragen, Datei in den Belegordner schreiben."""
-        suffix, inhalt = umsatzakte.datei(name, b64(raw))
-        return umsatzakte.anheften(self.s, bid, name, suffix, len(inhalt), 'Lena', lambda rid, nummer, datei: (self.belege / datei).write_bytes(inhalt))
+        suffix, inhalt = belege.datei(name, b64(raw))
+        return belege.anheften(self.s, belege.UMSATZ, bid, name, suffix, len(inhalt), 'Lena', lambda rid, nummer, datei: (self.belege / datei).write_bytes(inhalt))
 
     def zeile(self, bid):
         return [b for b in self.s.snapshot(2026)['bank'] if b['id'] == bid][0]
@@ -131,43 +132,43 @@ class NotizTests(Basis):
 
 class BelegTests(Basis):
     def test_dateiart_und_groesse(self):
-        self.assertEqual(umsatzakte.datei('a.PDF', b64(PDF)), ('.pdf', PDF))
-        self.assertEqual(umsatzakte.datei('foto.jpeg', b64(b'\xff\xd8\xff\xe0 Bild'))[0], '.jpg')
-        self.assertEqual(umsatzakte.datei('scan.png', b64(b'\x89PNG Bild'))[0], '.png')
+        self.assertEqual(belege.datei('a.PDF', b64(PDF)), ('.pdf', PDF))
+        self.assertEqual(belege.datei('foto.jpeg', b64(b'\xff\xd8\xff\xe0 Bild'))[0], '.jpg')
+        self.assertEqual(belege.datei('scan.png', b64(b'\x89PNG Bild'))[0], '.png')
         for name, raw in (('rechnung.xml', b'<Invoice/>'), ('seite.html', b'<html>'), ('makro.docm', b'PK'), ('ohne-endung', PDF), ('a.pdf.exe', PDF),
                           ('getarnt.pdf', b'MZ kein PDF'), ('getarnt.png', PDF), ('zu-gross.pdf', b'%PDF' + b'0' * verbindlichkeiten.MAX_FILE)):
             with self.assertRaises(ValueError, msg=name):
-                umsatzakte.datei(name, b64(raw))
+                belege.datei(name, b64(raw))
         with self.assertRaises(ValueError):
-            umsatzakte.datei('a.pdf', 'kein base64 !')
+            belege.datei('a.pdf', 'kein base64 !')
         xrechnung = b64((Path(__file__).parent / 'tests' / 'beispiel-xrechnung.xml').read_bytes())   # als Eingangsrechnung erlaubt, hier nicht
         self.assertEqual(verbindlichkeiten.check_file('rechnung.xml', xrechnung)[0], '.xml')
         with self.assertRaises(ValueError):
-            umsatzakte.datei('rechnung.xml', xrechnung)
+            belege.datei('rechnung.xml', xrechnung)
 
     def test_anheften_ansehen_entfernen(self):
         bid = self.umsatz()
         eins = self.anheften(bid, 'Quittung Saal.pdf')
         zwei = self.anheften(bid, '../../etc/Foto vom Bon.JPG', b'\xff\xd8\xff Bild')
-        belege = umsatzakte.akte(self.s, bid)['belege']
-        self.assertEqual([(x['id'], x['name'], x['size'], x['von']) for x in belege],
+        angeheftet = umsatzakte.akte(self.s, bid)['belege']
+        self.assertEqual([(x['id'], x['name'], x['size'], x['von']) for x in angeheftet],
                          [(eins, 'Quittung Saal.pdf', len(PDF), 'Lena'), (zwei, 'Foto vom Bon.JPG', 8, 'Lena')])   # nur der Dateiname, kein Pfad
         self.assertEqual(sorted(f.name for f in self.belege.iterdir()), [f'Umsatz-{bid}-{eins}.pdf', f'Umsatz-{bid}-{zwei}.jpg'])
         self.assertEqual(self.zeile(bid)['belege'], 2)
         self.assertNotIn('Quittung Saal', json.dumps(self.zeile(bid)))               # Dateinamen nur auf Abruf
-        b = umsatzakte.beleg(self.s, eins, self.belege)
+        b = belege.beleg(self.s, belege.UMSATZ, eins, self.belege)
         self.assertEqual(b['pfad'].read_bytes(), PDF)
-        self.assertEqual(umsatzakte.entfernen(self.s, eins, self.belege, 'Tom'), bid)
+        self.assertEqual(belege.entfernen(self.s, belege.UMSATZ, eins, self.belege, 'Tom'), bid)
         self.assertEqual([f.name for f in self.belege.iterdir()], [f'Umsatz-{bid}-{zwei}.jpg'])   # die Datei ist wirklich gelöscht
         self.assertEqual([x['id'] for x in umsatzakte.akte(self.s, bid)['belege']], [zwei])
         self.assertEqual(self.protokoll('Kontoumsatz: Beleg angeheftet')[0], {'bank_id': bid, 'beleg': eins, 'datei': 'Quittung Saal.pdf'})
         self.assertEqual(self.protokoll('Kontoumsatz: Beleg entfernt'), [{'bank_id': bid, 'beleg': eins, 'datei': 'Quittung Saal.pdf'}])
         for fremd in (eins, 9999, '1', None, True):                                  # entfernt, unbekannt, keine Kennung
             with self.assertRaises(ValueError):
-                umsatzakte.entfernen(self.s, fremd, self.belege, 'Tom')
+                belege.entfernen(self.s, belege.UMSATZ, fremd, self.belege, 'Tom')
             with self.assertRaises(ValueError):
-                umsatzakte.beleg(self.s, fremd, self.belege)
-        umsatzakte.entfernen(self.s, zwei, self.belege, 'Tom')
+                belege.beleg(self.s, belege.UMSATZ, fremd, self.belege)
+        belege.entfernen(self.s, belege.UMSATZ, zwei, self.belege, 'Tom')
         drei = self.anheften(bid)                                                    # Kennung und Dateiname werden nie neu vergeben
         self.assertGreater(drei, zwei)
 
@@ -177,8 +178,8 @@ class BelegTests(Basis):
         (self.data / 'geheim.pdf').write_bytes(PDF)
         self.s.db.execute("UPDATE umsatz_belege SET attachment='../geheim.pdf' WHERE id=?", (rid,))
         self.s.db.commit()
-        self.assertIsNone(umsatzakte.beleg(self.s, rid, self.belege)['pfad'])        # nur der Dateiname zählt – nichts außerhalb des Ordners
-        umsatzakte.entfernen(self.s, rid, self.belege, 'Tom')                        # der Eintrag geht, die fremde Datei bleibt
+        self.assertIsNone(belege.beleg(self.s, belege.UMSATZ, rid, self.belege)['pfad'])        # nur der Dateiname zählt – nichts außerhalb des Ordners
+        belege.entfernen(self.s, belege.UMSATZ, rid, self.belege, 'Tom')                        # der Eintrag geht, die fremde Datei bleibt
         self.assertTrue((self.data / 'geheim.pdf').exists())
 
     def test_speichern_scheitert_ohne_reste(self):
@@ -187,13 +188,13 @@ class BelegTests(Basis):
         def kaputt(rid, nummer, datei):
             raise ValueError('Platte voll')
         with self.assertRaises(ValueError) as cm:
-            umsatzakte.anheften(self.s, bid, 'a.pdf', '.pdf', 5, 'Lena', kaputt)
+            belege.anheften(self.s, belege.UMSATZ, bid, 'a.pdf', '.pdf', 5, 'Lena', kaputt)
         self.assertIn('nicht gespeichert', str(cm.exception))
         self.assertEqual((umsatzakte.akte(self.s, bid)['belege'], self.protokoll('Kontoumsatz: Beleg angeheftet')), ([], []))
 
     def test_hoechstzahl(self):
         bid = self.umsatz()
-        for _ in range(umsatzakte.MAX_BELEGE):
+        for _ in range(belege.MAX_BELEGE):
             self.anheften(bid)
         with self.assertRaises(ValueError):
             self.anheften(bid)

@@ -21,6 +21,7 @@ import versand
 import sepahinweis
 import verbindlichkeiten
 import umsatzakte
+import belege
 import freigabe
 import lastschrift
 import kvbudget
@@ -95,7 +96,7 @@ def save_receipt(store,table,rid,number,filename,suffix,raw):
     geprüfter Endung, nie ein Pfad.
     Den Namen bekommt erst die vollständige Datei: sie entsteht versteckt (`.teilweise-…`, Spiegel und Sicherungs-ZIP überspringen
     Punkt-Dateien) und wird nach fsync per os.link unter ihren Namen gestellt. Scheitert etwas, bleibt keine Datei zurück und die Zeile
-    verliert ihren Beleg (ValueError – Aufrufer wie umsatzakte.anheften entfernen ihre Zeile); scheitert auch das, nennt die Zeile eine
+    verliert ihren Beleg (ValueError – Aufrufer wie belege.anheften entfernen ihre Zeile); scheitert auch das, nennt die Zeile eine
     fehlende Datei („Beleg fehlt“), nie einen halben Beleg."""
     if not re.fullmatch(r'[A-Z]{1,4}-[0-9]{4}-[0-9]{4,}|Umsatz-[0-9]+-[0-9]+',number) or filename!=number+suffix or suffix not in verbindlichkeiten.FILE_TYPES:
         with store.db: store.db.execute(f'UPDATE {table} SET attachment=NULL WHERE id=?',(rid,))
@@ -822,7 +823,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200,target.read_bytes(),verbindlichkeiten.FILE_TYPES[target.suffix][1],inline=target.name)
                 if path=='/api/umsatz-akte': return self.send(200,umsatzakte.akte(store,int(query['id'][0])))
                 if path=='/api/umsatz-beleg':
-                    b=umsatzakte.beleg(store,int(query['id'][0]),DATA/'Belege')
+                    b=belege.beleg(store,belege.UMSATZ,int(query['id'][0]),DATA/'Belege')
                     if not b['pfad']: raise ValueError('Beleg nicht gefunden.')
                     return self.send(200,b['pfad'].read_bytes(),verbindlichkeiten.FILE_TYPES[b['pfad'].suffix][1],inline=b['pfad'].name)
                 if path=='/api/bill-file':
@@ -1423,10 +1424,10 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/umsatz-beleg':
                 f=data.get('file')
                 if not isinstance(f,dict) or not isinstance(f.get('name'),str) or not isinstance(f.get('content'),str): raise ValueError('Bitte eine Datei auswählen.')
-                suffix,raw=umsatzakte.datei(f['name'],f['content'])
-                result={'id':umsatzakte.anheften(store,data.get('id'),f.get('name',''),suffix,len(raw),actor,
-                                                 lambda rid,nummer,filename: save_receipt(store,'umsatz_belege',rid,nummer,filename,suffix,raw))}
-            elif path=='/api/umsatz-beleg-entfernen': result={'bank_id':umsatzakte.entfernen(store,data.get('id'),DATA/'Belege',actor)}
+                suffix,raw=belege.datei(f['name'],f['content'])
+                result={'id':belege.anheften(store,belege.UMSATZ,data.get('id'),f.get('name',''),suffix,len(raw),actor,
+                                             lambda rid,nummer,filename: save_receipt(store,belege.UMSATZ.tabelle,rid,nummer,filename,suffix,raw))}
+            elif path=='/api/umsatz-beleg-entfernen': result={'bank_id':belege.entfernen(store,belege.UMSATZ,data.get('id'),DATA/'Belege',actor)}
             elif path=='/api/umsatz-ungueltig': workflow.ungueltig(store,int(data['id']),data.get('reason',''),actor)   # 0.55: doppelt importierter Kontoumsatz
             elif path=='/api/umsatz-gueltig': workflow.gueltig(store,int(data['id']),actor)
             elif path=='/api/forget': workflow.forget(store,int(data['id']),actor)
