@@ -29,6 +29,7 @@ class Traeger:
 
 
 UMSATZ = Traeger('umsatz_belege', 'bank_id', 'Umsatz', 'Kontoumsatz', "SELECT id FROM bank WHERE id=? AND ledger='bank'")   # Kassenbelege: bank.attachment
+RECHNUNG = Traeger('bill_belege', 'bill_id', 'Eingang', 'Eingangsrechnung', 'SELECT id FROM bills WHERE id=?')
 
 
 def _jetzt():
@@ -79,6 +80,26 @@ def anheften(store, t, tid, name, suffix, size, actor, speichern):
 def liste(store, t, tid):
     """Angeheftete Belege eines Trägers (Kennung, Name, Größe, wer, wann), älteste zuerst."""
     return store.rows(f'SELECT id,name,size,von,am FROM {t.tabelle} WHERE {t.spalte}=? ORDER BY id', (tid,))
+
+
+def eingangsrechnung(store, bill_id):
+    """Alle Belege einer Eingangsrechnung für das Vorschaufenster: zuerst der Hauptbeleg (`haupt`, ohne Kennung; E-Rechnung als
+    Sichtfassung), dann die weiteren – je mit Adresse zum Ansehen und Art 'pdf', 'bild' oder 'xml'."""
+    pruefen(store, RECHNUNG, bill_id)
+    r = store.db.execute('SELECT id,number,kind,creditor,attachment FROM bills WHERE id=?', (bill_id,)).fetchone()
+    out = []
+    if r['attachment']:
+        art = _art(r['attachment'])
+        out.append({'id': None, 'name': r['attachment'], 'haupt': True, 'url': f'/api/bill-file?id={bill_id}' + ('&view=1' if art == 'xml' else ''), 'art': art})
+    for x in store.rows('SELECT id,name,size,von,am,attachment FROM bill_belege WHERE bill_id=? ORDER BY id', (bill_id,)):
+        art = _art(x.pop('attachment'))   # nicht nach `name`: der ist auf 120 Zeichen gekürzt
+        out.append({**x, 'haupt': False, 'url': f"/api/bill-beleg?id={x['id']}", 'art': art})
+    return {'rechnung': {k: r[k] for k in ('id', 'number', 'kind', 'creditor')}, 'belege': out}
+
+
+def _art(datei):
+    endung = Path(str(datei)).suffix.lower()
+    return 'xml' if endung == '.xml' else 'pdf' if endung == '.pdf' else 'bild'
 
 
 def beleg(store, t, rid, folder):

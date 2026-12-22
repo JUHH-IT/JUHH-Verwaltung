@@ -44,6 +44,9 @@ def init(db):
         amount INTEGER NOT NULL CHECK(amount>0),account TEXT NOT NULL REFERENCES accounts(code),title TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS bill_payments(id INTEGER PRIMARY KEY,bank_id INTEGER NOT NULL REFERENCES bank(id),
         bill_id INTEGER NOT NULL REFERENCES bills(id),amount INTEGER NOT NULL CHECK(amount>0),UNIQUE(bank_id,bill_id));
+    CREATE TABLE IF NOT EXISTS bill_belege(id INTEGER PRIMARY KEY AUTOINCREMENT,bill_id INTEGER NOT NULL REFERENCES bills(id),
+        name TEXT NOT NULL,attachment TEXT,size INTEGER NOT NULL,von TEXT,am TEXT);
+    CREATE INDEX IF NOT EXISTS bill_belege_bill ON bill_belege(bill_id);
     ''')
     from core import ensure_rows
     ensure_rows(db, 'accounts', [LIABILITY])
@@ -72,8 +75,10 @@ def bills(store):
     for l in store.rows('SELECT * FROM bill_lines ORDER BY id'):
         lines.setdefault(l['bill_id'], []).append(l)
     pending = pending_in_bank(store)
+    weitere = dict(store.db.execute('SELECT bill_id,COUNT(*) FROM bill_belege GROUP BY bill_id').fetchall())   # belege.py (0.82)
     for r in rows:
         r['lines'] = lines.get(r['id'], [])
+        r['belege'] = (r['attachment'] is not None) + weitere.get(r['id'], 0)   # Hauptbeleg und weitere Belege
         r['open'] = _open(r)
         r['in_bank'] = pending.get(r['id']) if r['open'] > 0 else None
     import erstattung
