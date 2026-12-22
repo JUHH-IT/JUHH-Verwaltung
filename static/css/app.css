@@ -1420,6 +1420,8 @@ table.blatt-tab tr:focus-visible { outline: 2px solid var(--teal); outline-offse
 .ua-ablage svg { flex: none; }
 .ua-ablage:hover, .ua-ablage.ist-ziel { border-color: var(--navy); color: var(--ink); background: var(--surface-2); }
 .ua-ablage:disabled { opacity: 0.5; cursor: progress; }
+.bill-unten { align-items: start; }
+.bill-belege .ua-belege, .bill-belege .ua-ablage { font-weight: 400; color: var(--ink); }
 
 /* ---------- Vorschaufenster für Belege (vorschau.js, ab 0.82): Kopf, Bühne mit dem Beleg, Leiste mit allen Belegen ---------- */
 dialog#preview.vs[open] { display: flex; flex-direction: column; width: min(1040px, 96vw); height: 92vh; max-height: 92vh; }
