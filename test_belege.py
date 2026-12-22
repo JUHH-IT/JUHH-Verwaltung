@@ -201,6 +201,14 @@ class KassenbelegTests(Basis):
         rid = self.anheften(bid, 'Bon.jpg', JPG, t=belege.KASSE)
         self.assertEqual([(x['id'], x['haupt'], x['art']) for x in belege.alle(self.s, belege.KASSE, bid)['belege']], [(rid, False, 'bild')])
 
+    def test_geparkter_kassenbeleg_kennt_seine_belege(self):
+        """Prüfung 0.81: auf dem Parkkonto zeigt der Buchungsplatz „n Belege“ aus `workflow.details` – nicht „Beleg anheften“."""
+        import workflow
+        bid, _ = self.kassenbeleg()
+        self.anheften(bid, 'Quittung.pdf', t=belege.KASSE)
+        workflow.park(self.s, bid, 'Kontierung klären', 'Test')
+        self.assertEqual([(b['id'], b['belege']) for b in workflow.details(self.s, 2026)['parked']], [(bid, 2)])
+
     def test_nur_an_kassenbelegen(self):
         bid, _ = self.kassenbeleg()
         self.s.db.execute("INSERT INTO bank(booked,amount,name,reference,fingerprint) VALUES(?,-5000,'Saal Muster GmbH','Miete','f1')", (START,))

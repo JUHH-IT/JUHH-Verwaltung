@@ -806,7 +806,7 @@ Local, opt-in booking examples and auditable suspense-account transfers.
 
 Tabellen: `booking_examples`
 
-Tests: test_beitraege.py, test_import.py, test_kasse.py, test_kvbudget.py, test_storno.py, test_umsatz_ungueltig.py, test_umsatzakte.py
+Tests: test_beitraege.py, test_belege.py, test_import.py, test_kasse.py, test_kvbudget.py, test_storno.py, test_umsatz_ungueltig.py, test_umsatzakte.py
 
 - `init(db)`
 - `normalized(value)` – Verwendungszweck ohne wechselnde Teile: Wörter mit Ziffern (Daten, Referenzen, IBAN) werden zu #.

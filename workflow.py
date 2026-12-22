@@ -1,6 +1,7 @@
 """Local, opt-in booking examples and auditable suspense-account transfers."""
 import json,re
 from core import money, bank_source, BANK_SOURCE_SQL
+import kasse
 
 def init(db):
     from core import ensure_rows
@@ -98,5 +99,7 @@ def details(store,year):
         b['fo']={k:led[k] for k in ('available','uncovered','lapsed','next')} if led else None
         b['expenses']=store.rows("SELECT j.id,j.day,j.description,e.account,e.title,e.debit-e.credit amount FROM entries e JOIN journals j ON j.id=e.journal_id JOIN accounts a ON a.code=e.account WHERE e.kv=? AND a.kind='expense' AND COALESCE(j.year,CAST(substr(j.day,1,4) AS INTEGER))=? ORDER BY j.day DESC,j.id DESC",(code,int(year)))
     parked=store.rows("SELECT b.*,e.title reason FROM bank b JOIN journals j ON j.source="+BANK_SOURCE_SQL+" JOIN entries e ON e.journal_id=j.id AND e.account='1370' WHERE b.state='parked' ORDER BY b.booked,b.id")
+    zahl=kasse.belegzahl(store)
+    for b in parked: b['belege']=zahl.get(b['id'],0)   # Knopf „n Belege“ am geparkten Kassenbeleg (0.81)
     examples=store.rows("SELECT e.bank_id,b.name,b.reference,b.amount,b.booked FROM booking_examples e JOIN bank b ON b.id=e.bank_id WHERE b.state='booked' ORDER BY e.bank_id DESC")
     return {'budgets':result,'parked':parked,'examples':examples}
