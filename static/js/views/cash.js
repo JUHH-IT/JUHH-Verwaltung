@@ -10,6 +10,7 @@ import { eur, signed, date, toInput, todayIso } from '../format.js';
 import { store, refresh, ledgerRows, currentKasse, setKasse, kvName, titleLabel } from '../store.js';
 import { pageHead, icon, empty, dialog, safe, toast, table, badge, confirmAction } from '../ui.js';
 import { renderLedger } from './bank.js';
+import { anheften, belegFeld, bindBelegFeld, belegeKnopf, bindBelegeKnoepfe } from '../belege.js';
 
 const today = () => todayIso();   // Ortszeit (nicht UTC)
 const dienst = (k) => k.art === 'dienst';   // Zahlungsdienst (PayPal): zieht selbst vom Bankkonto ein
@@ -18,13 +19,13 @@ const ART = { bar: 'Bargeld', dienst: 'Zahlungsdienst' };
  *  Zahlungsdienst (PayPal) nur von Belegen (kein Geldtransit). */
 const words = (k) => (dienst(k) ? {
   beleg: 'Beleg', bestand: `Bestand ${k.name}`, inNote: 'Einnahmen über dieses Konto', outNote: 'Zahlungen und Gebühren',
-  text: 'z. B. Plakate, Teilnahmebeitrag, Gebühr', file: 'Beleg (z. B. Zahlungsbestätigung, Rechnung)', buch: `Kassenbuch ${k.name}`,
+  text: 'z. B. Plakate, Teilnahmebeitrag, Gebühr', file: 'Belege (z. B. Zahlungsbestätigung, Rechnung)', buch: `Kassenbuch ${k.name}`,
 } : k.id ? {
   beleg: 'Beleg', bestand: `Bestand ${k.name}`, von: 'Umbuchung von der Bank', auf: 'Umbuchung auf die Bank', inNote: 'Belege inkl. Umbuchungen von der Bank',
-  outNote: 'Belege inkl. Umbuchungen auf die Bank', text: 'z. B. Teilnahmebeitrag, Gebühr', file: 'Beleg (z. B. Zahlungsbestätigung, Rechnung)', buch: `Kassenbuch ${k.name}`,
+  outNote: 'Belege inkl. Umbuchungen auf die Bank', text: 'z. B. Teilnahmebeitrag, Gebühr', file: 'Belege (z. B. Zahlungsbestätigung, Rechnung)', buch: `Kassenbuch ${k.name}`,
 } : {
   beleg: 'Kassenbeleg', bestand: 'Kassenbestand', von: 'Abhebung von der Bank', auf: 'Einzahlung auf die Bank', inNote: 'Kassenbelege inkl. Abhebungen',
-  outNote: 'Kassenbelege inkl. Einzahlungen', text: 'z. B. Getränke Stammtisch, Teilnahmebeitrag bar', file: 'Beleg (Quittung, Kassenbon)', buch: 'Kassenbuch',
+  outNote: 'Kassenbelege inkl. Einzahlungen', text: 'z. B. Getränke Stammtisch, Teilnahmebeitrag bar', file: 'Belege (Quittung, Kassenbon)', buch: 'Kassenbuch',
 });
 
 function head() {
@@ -127,8 +128,8 @@ function newDialog() {
       <label class="field">Betrag in Euro<input name="amount" inputmode="decimal" required placeholder="z. B. 12,50" autocomplete="off"></label>
       <label class="field span" data-text>Wofür (Text des Belegs)<input name="text" maxlength="200" autocomplete="off" placeholder="${w.text}"></label>
       <label class="field span">Name (Empfänger bzw. Einzahler)<input name="name" maxlength="200" autocomplete="off" placeholder="optional"></label>
-      <label class="field span">${w.file} als PDF, PNG oder JPG<input name="file" type="file" accept=".pdf,.png,.jpg,.jpeg"></label>
     </div>
+    ${belegFeld(`${w.file} als PDF, PNG oder JPG`)}
     <p class="small muted" data-hint></p>
     <div class="form-actions"><button type="button" class="btn ghost" data-close>Abbrechen</button><button type="submit" class="btn primary">Erfassen</button></div></form>`, { wide: true });
   const form = el.querySelector('#cash-form');
@@ -142,20 +143,28 @@ function newDialog() {
   form.querySelectorAll('[name=kind]').forEach((r) => (r.onchange = hint));
   hint();
   form.querySelector('[data-close]').onclick = () => el.close();
+  const feld = bindBelegFeld(form.querySelector('.beleg-feld'));
+  const submit = form.querySelector('button[type=submit]');
   form.onsubmit = (e) => {
     e.preventDefault();
+    if (submit.disabled) return;
     safe(async () => {
-      const data = { ...Object.fromEntries(new FormData(form)), kasse: k.id };
-      const file = form.file.files[0];
-      delete data.file;
-      if (file) data.file = { name: file.name, content: await fileToBase64(file) };
-      const r = await api('/api/kasse-beleg', data);
-      el.close();
-      const transit = ['withdraw', 'deposit'].includes(data.kind);
-      store.cash.filter = transit ? 'book' : 'open';
-      store.cash.selected = r.id;
-      await refresh();
-      toast(`${k.name}: ${transit ? `${r.number} erfasst und auf Geldtransit 2380 gebucht.` : `${r.number} erfasst – jetzt verbuchen.`}`);
+      submit.disabled = true;   // kein Doppelklick, während die weiteren Belege hochgeladen werden → kein zweiter Kassenbeleg
+      try {
+        const data = { ...Object.fromEntries(new FormData(form)), kasse: k.id };
+        const [haupt, ...weitere] = feld.dateien;   // Hauptbeleg = erste Datei, die übrigen danach einzeln
+        if (haupt) data.file = { name: haupt.name, content: await fileToBase64(haupt) };
+        const r = await api('/api/kasse-beleg', data);
+        if (weitere.length) submit.textContent = 'Belege werden angeheftet …';
+        const fehlt = await anheften('kasse', r.id, weitere);   // scheitert einer, bleibt der Beleg erfasst
+        if (form.isConnected) el.close();   // während des Anheftens geschlossen und neu geöffnet: den neuen Dialog stehen lassen
+        const transit = ['withdraw', 'deposit'].includes(data.kind);
+        store.cash.filter = transit ? 'book' : 'open';
+        store.cash.selected = r.id;
+        await refresh();
+        toast(`${k.name}: ${transit ? `${r.number} erfasst und auf Geldtransit 2380 gebucht.` : `${r.number} erfasst – jetzt verbuchen.`}${fehlt.length
+          ? ` Nicht angeheftet: ${fehlt.join(', ')} – über „Belege“ nachholen.` : ''}`, fehlt.length > 0);
+      } finally { submit.disabled = false; }
     });
   };
 }
@@ -194,7 +203,7 @@ function bookView(box) {
       <p class="small muted">Übertrag 01.01.: ${eur(k.carry)}${k.opening_in_year ? ` · Anfangsbestand ${eur(k.opening_in_year)}` : ''} · Einnahmen ${eur(k.income)} · Ausgaben ${eur(k.expense)} · Bestand ${eur(k.end)}${k.missing_receipt ? ` · ${k.missing_receipt} Ausgaben ohne Belegdatei` : ''}</p>
       ${k.lines.length ? table(['Datum', 'Beleg', 'Text', 'Kontierung', { label: 'Einnahme', className: 'num' }, { label: 'Ausgabe', className: 'num' }, { label: 'Bestand', className: 'num' }],
         k.lines.map((x) => html`<tr class="${x.bank_id ? 'clickable' : ''}" ${x.bank_id ? html`data-cash-row="${x.bank_id}" tabindex="0"` : ''}>
-          <td class="nowrap">${date(x.day)}</td><td class="nowrap">${x.number || html`<span class="muted">${x.label}</span>`}${x.attachment ? html` <a href="/api/kasse-datei?id=${x.bank_id}" target="_blank" rel="noopener" data-vorschau="kassenbuch" data-name="${x.attachment}" title="Beleg ansehen">${icon('eye', 14)}</a>` : ''}</td>
+          <td class="nowrap">${date(x.day)}</td><td class="nowrap kasse-beleg">${x.number || html`<span class="muted">${x.label}</span>`}${x.bank_id ? belegeKnopf('kasse', x.bank_id, x.belege, words(cur).beleg) : ''}</td>
           <td>${x.text || ''}${x.name ? html`<span class="sub">${x.name}</span>` : ''}${STATE[x.state] ? html` ${badge(...STATE[x.state])}` : ''}</td>
           <td class="small">${x.posted.map((p, i) => html`${i ? html`<br>` : ''}${p.account} · ${kvName(p.kv)}${p.title ? ` · ${titleLabel(p.title)}` : ''}`)}</td>
           <td class="num">${x.amount > 0 ? eur(x.amount) : ''}</td><td class="num">${x.amount < 0 ? eur(-x.amount) : ''}</td><td class="num">${eur(x.balance)}</td></tr>`))
@@ -204,11 +213,12 @@ function bookView(box) {
       <p class="small muted">Bestand = Anfangsbestand + Kassenbelege + Buchungen auf ${cur.account} (auch aus dem Kontoauszug). ${dienst(cur)
         ? `${cur.name} zieht jede Zahlung vom Bankkonto ein: Die Abbuchung im Kontoauszug direkt auf Konto ${cur.account} buchen. Bis dahin steht der Bestand im Minus.`
         : `Er darf an keinem Tag negativ sein. ${cur.id ? 'Umbuchung von der bzw. auf die Bank' : 'Abhebung/Einzahlung'}: Kassenbeleg und Kontoumsatz jeweils auf 2380 buchen.`}</p></section>`);
+    bindBelegeKnoepfe(box);
     box.querySelector('[data-cash-csv]').onclick = () => safe(() => download('/api/kasse.csv?' + query, `${words(cur).buch.replaceAll(' ', '-')}${cur.id ? `-${cur.account}` : ''}-${store.year}.csv`));
     box.querySelectorAll('[data-cash-row]').forEach((row) => {
       const open = () => { store.cash.filter = 'all'; store.cash.selected = Number(row.dataset.cashRow); cash(document.getElementById('main')); };
       row.onclick = open;
-      row.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } };
+      row.onkeydown = (e) => { if (e.target === row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); } };
     });
   });
 }

@@ -1422,6 +1422,10 @@ table.blatt-tab tr:focus-visible { outline: 2px solid var(--teal); outline-offse
 .ua-ablage:disabled { opacity: 0.5; cursor: progress; }
 .bill-unten { align-items: start; }
 .beleg-feld .ua-belege, .beleg-feld .ua-ablage { font-weight: 400; color: var(--ink); }   /* Belegfeld beim Erfassen (belege.js) */
+.kasse-beleg .belege-knopf { margin-left: 8px; }   /* Kassenbuch und Buchungsplatz der Kasse: leise neben der Belegnummer, die Zeile bleibt einzeilig */
+.kasse-beleg .belege-knopf .btn { min-height: 28px; margin: -4px 0; padding: 0 8px; border-color: transparent; background: none; font-weight: 500; color: var(--ink-2); }
+.kasse-beleg .belege-knopf .btn.ghost { color: var(--muted); }
+.kasse-beleg .belege-knopf .btn:hover { background: var(--line-2); color: var(--navy); }
 
 /* ---------- Vorschaufenster für Belege (vorschau.js, ab 0.81): Kopf, Bühne mit dem Beleg, Leiste mit allen Belegen ---------- */
 dialog#preview.vs[open] { display: flex; flex-direction: column; width: min(1040px, 96vw); height: 92vh; max-height: 92vh; }
