@@ -444,6 +444,9 @@ def vor_aenderung(store,label,aendern,token=None,nichts=None):
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def send(self,status,data,ctype='application/json; charset=utf-8',cookie=None,attachment=None,inline=None,frame=False):
+        if status>=400 and isinstance(data,dict) and self.headers.get('Sec-Fetch-Dest')=='iframe':   # Vorschaufenster (0.81): Fehler lesbar statt blockiertem Rahmen
+            data=f'<p style="font:14px Helvetica,Arial,sans-serif;padding:16px;color:#a32020">{html_escape(str(data.get("error","Fehler.")))}</p>'
+            ctype='text/html; charset=utf-8';frame=True
         if isinstance(data,(dict,list)): data=json.dumps(data,ensure_ascii=False).encode()
         if isinstance(data,str): data=data.encode('utf-8')
         encoding=None

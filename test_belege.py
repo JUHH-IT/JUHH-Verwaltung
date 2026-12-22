@@ -233,8 +233,8 @@ class ServerTests(unittest.TestCase):
         """Anfragen mit eigener Sitzung; mit Namen angemeldet. → (request, CSRF-Token)"""
         client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
-        def request(path, data=None, csrf=None):
-            headers = {'Origin': self.url, **({'Content-Type': 'application/json'} if data is not None else {}), **({'X-CSRF-Token': csrf} if csrf else {})}
+        def request(path, data=None, csrf=None, kopf=None):
+            headers = {'Origin': self.url, **({'Content-Type': 'application/json'} if data is not None else {}), **({'X-CSRF-Token': csrf} if csrf else {}), **(kopf or {})}
             return client.open(urllib.request.Request(self.url + path, json.dumps(data).encode() if data is not None else None, headers))
         csrf = json.load(request('/api/login', {'name': name, 'password': test_server.PASSWORT}))['csrf'] if name else None
         return request, csrf
@@ -255,6 +255,18 @@ class ServerTests(unittest.TestCase):
             andere = lesen(path).headers
             self.assertEqual(andere['X-Frame-Options'], 'DENY', path)
             self.assertIn("frame-ancestors 'none'", andere['Content-Security-Policy'], path)
+
+    def test_fehler_im_vorschaufenster_lesbar(self):
+        """Fehler (Beleg fehlt, abgemeldet) zeigt das Vorschaufenster als Text statt als blockierten Rahmen – nur für Anfragen eines iframe."""
+        for name, path, status, text in ((None, '/api/bill-beleg?id=1', 401, 'Bitte anmelden.'),
+                                         ('leser.test', '/api/bill-beleg?id=999999', 400, 'Beleg nicht gefunden.')):
+            request, _ = self.sitzung(name)
+            with self.assertRaises(urllib.error.HTTPError) as cm:
+                request(path, kopf={'Sec-Fetch-Dest': 'iframe'})
+            e = cm.exception
+            self.assertEqual((e.code, e.headers['X-Frame-Options'], e.headers['Content-Type']), (status, 'SAMEORIGIN', 'text/html; charset=utf-8'), path)
+            self.assertIn(text, e.read().decode())
+            self.assertEqual(self.fehler(request, path), (status, text), path)   # ohne iframe weiter JSON (und DENY)
 
     def test_wege_und_rechte(self):
         gast, _ = self.sitzung()

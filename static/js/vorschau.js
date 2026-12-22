@@ -71,7 +71,7 @@ export function vorschau(belege, i = 0, { zusatz = '', anheften = null, entferne
 /** Ein Link mit data-vorschau als Eintrag: Name aus data-name (Dateiname, sonst Linktext); Bilder an der Endung erkannt. */
 function ausLink(a) {
   const name = a.dataset.name || a.textContent.trim();
-  return { url: a.getAttribute('href'), name, art: /\.(png|jpe?g)$/i.test(name) ? 'bild' : 'pdf' };
+  return { url: a.getAttribute('href'), name, art: a.dataset.art || (/\.(png|jpe?g)$/i.test(name) ? 'bild' : 'pdf') };
 }
 
 // Erfassen vor allen anderen Klicks: der Link öffnet nur die Vorschau, nicht zusätzlich die Zeile darunter (Kassenbuch).

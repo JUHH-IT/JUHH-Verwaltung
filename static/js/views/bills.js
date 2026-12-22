@@ -227,7 +227,7 @@ function billDialog() {
     try {
       const content = await fileToBase64(file);
       d = await api('/api/einvoice', { file: { name: file.name, content } });
-      dateien = [file, ...dateien.filter((f) => f !== einvoice)];
+      dateien = [file, ...dateien.filter((f) => f !== einvoice && !(f.name === file.name && f.size === file.size))];   // dieselbe Datei nur einmal
       einvoice = file;
       zeigeDateien();
     } catch (err) {
@@ -284,8 +284,10 @@ function billDialog() {
       const r = await api('/api/bill', data);
       if (weitere.length) submit.textContent = 'Belege werden angeheftet …';
       const fehlt = await weitereBelege(r.id, weitere);   // scheitert einer, bleibt die Rechnung erfasst
-      document.getElementById('preview').close();
-      el.close();
+      if (form.isConnected) {   // während des Anheftens geschlossen und neu geöffnet: den neuen Dialog stehen lassen
+        document.getElementById('preview').close();
+        el.close();
+      }
       await refresh();
       toast(`${r.number} erfasst und gebucht.${fehlt.length ? ` Nicht angeheftet: ${fehlt.join(', ')} – über „Belege“ in der Liste nachholen.` : ''}`, fehlt.length > 0);
     } catch (err) {
