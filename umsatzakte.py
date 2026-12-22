@@ -3,7 +3,7 @@
 Eigene Tabellen, damit `bank` bleibt, wie sie ist (`bank.note` trägt weiter den Grund für „ungültig“):
 - `umsatz_notizen`: eine Notiz je Umsatz, mit wer und wann.
 - `umsatz_belege`: beliebig viele Dateien je Umsatz (`Umsatz-<Umsatz>-<Beleg>.<Endung>` in Daten/Belege); Anheften, Ansehen und
-  Entfernen ab 0.82 in belege.py (Träger `belege.UMSATZ`), gemeinsam mit den Belegen der Eingangsrechnungen.
+  Entfernen ab 0.81 in belege.py (Träger `belege.UMSATZ`), gemeinsam mit den Belegen der Eingangsrechnungen.
 Nur Kontoumsätze (`ledger='bank'`); Kassenbelege tragen ihren Beleg in `bank.attachment` (kasse.py).
 Ab 0.66 (Wunsch Lennert Gust 08.12.2026) hängen zugeordnete Ausgangs- und Eingangsrechnungen von selbst am Umsatz (`verknuepfte`):
 abgeleitet aus der geltenden Zuordnung, nie als Kopie gespeichert – nach einem Storno ist der Beleg wieder weg.
@@ -19,7 +19,7 @@ MAX_NOTIZ = 1000
 NOTIZ_KURZ = 120   # so viel der Notiz steht in der Liste (Gesamtdaten); ganz im Umsatz
 _RUNDE = "b.id||CASE WHEN b.reversals>0 THEN '/'||b.reversals ELSE '' END"   # geltende Zuordnungsrunde, wie core.bank_source
 # Ausgabe ohne Beleg: verbuchter Ausgang im Kontoauszug, an dem keine Datei hängt und der keiner Eingangsrechnung mit Datei
-# zugeordnet ist (bei Teilbeträgen genügt eine; ab 0.82 zählen auch ihre weiteren Belege). Offene, geparkte und ungültige Umsätze zählen nicht – sie sind noch nicht verbucht.
+# zugeordnet ist (bei Teilbeträgen genügt eine; ab 0.81 zählen auch ihre weiteren Belege). Offene, geparkte und ungültige Umsätze zählen nicht – sie sind noch nicht verbucht.
 # Ab 0.60 gilt eine Ausnahme: Der Umsatz zählt nicht, wenn die geltende Zuordnungsrunde Buchungszeilen hat und alle auf eigenen
 # Geldkonten liegen (Konto einer Kasse – Bargeld, PayPal … – oder Geldtransit 2380): das ist eine Umbuchung, keine Ausgabe; den Beleg
 # trägt der Kassenbeleg. Sobald ein Teilbetrag woandershin geht, zählt der Umsatz – und ebenso, wenn die Buchung der Runde fehlt:
@@ -49,7 +49,7 @@ def _jetzt():
 
 def verknuepfte(store, bid=None):
     """Belege, die das Programm selbst zum Kontoumsatz kennt (ab 0.66): zugeordnete Ausgangsrechnungen (eine → ihre PDF, mehrere – etwa
-    eine Sammellastschrift – → eine Sammel-PDF) und Eingangsrechnungen bzw. Auslagenerstattungen mit Datei, ab 0.82 auch jeder weitere
+    eine Sammellastschrift – → eine Sammel-PDF) und Eingangsrechnungen bzw. Auslagenerstattungen mit Datei, ab 0.81 auch jeder weitere
     Beleg als eigener Eintrag. Nur die geltende Zuordnung (`payments`/`bill_payments`; Stornos wandern nach `reversed_allocations`). → {Umsatz: [{art, titel, url, rechnungen | bill, attachment}]}"""
     wo, args = (' WHERE p.bank_id=?', (bid,)) if bid is not None else ('', ())
     out, rechnungen = {}, {}

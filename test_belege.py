@@ -1,4 +1,4 @@
-"""Mehrere Belege je Eingangsrechnung und Auslagenerstattung (0.82, REGELN Nr. 57, Wunsch Lennert Gust 22.12.2026): weitere Belege
+"""Mehrere Belege je Eingangsrechnung und Auslagenerstattung (0.81, REGELN Nr. 56, Wunsch Lennert Gust 22.12.2026): weitere Belege
 neben dem Hauptbeleg, Abruf für das Vorschaufenster, Wege des Servers mit Rechten und die Zahl in den Gesamtdaten. Nur erfundene Daten."""
 import base64
 import csv

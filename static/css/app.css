@@ -1423,7 +1423,7 @@ table.blatt-tab tr:focus-visible { outline: 2px solid var(--teal); outline-offse
 .bill-unten { align-items: start; }
 .bill-belege .ua-belege, .bill-belege .ua-ablage { font-weight: 400; color: var(--ink); }
 
-/* ---------- Vorschaufenster für Belege (vorschau.js, ab 0.82): Kopf, Bühne mit dem Beleg, Leiste mit allen Belegen ---------- */
+/* ---------- Vorschaufenster für Belege (vorschau.js, ab 0.81): Kopf, Bühne mit dem Beleg, Leiste mit allen Belegen ---------- */
 dialog#preview.vs[open] { display: flex; flex-direction: column; width: min(1040px, 96vw); height: 92vh; max-height: 92vh; }
 #preview.vs .dialog-head { gap: 8px; padding: 12px 12px 12px 24px; }
 #preview.vs .dialog-head h2 { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }

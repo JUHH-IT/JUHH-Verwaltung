@@ -1,4 +1,4 @@
-"""Angeheftete Belege an Kontoumsätzen (ab 0.58, REGELN Nr. 40) und an Eingangsrechnungen (ab 0.82, REGELN Nr. 57) – ein Register
+"""Angeheftete Belege an Kontoumsätzen (ab 0.58, REGELN Nr. 40) und an Eingangsrechnungen (ab 0.81, REGELN Nr. 56) – ein Register
 der Belegträger statt zweier Kopien (Wunsch Lennert Gust 22.12.2026: mehrere Belege je Eingangsrechnung und Auslagenerstattung).
 
 Jeder Träger hat eine Tabelle derselben Form (`umsatz_belege`, `bill_belege`): beliebig viele Dateien je Träger, höchstens

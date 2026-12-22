@@ -1,4 +1,4 @@
-// Vorschaufenster für Belege (0.82, REGELN Nr. 57, Wunsch Lennert Gust 22.12.2026): PDF im Rahmen, PNG/JPG als Bild, E-Rechnung
+// Vorschaufenster für Belege (0.81, REGELN Nr. 56, Wunsch Lennert Gust 22.12.2026): PDF im Rahmen, PNG/JPG als Bild, E-Rechnung
 // als Sichtfassung (PDF). Jeder Link mit data-vorschau öffnet hier statt in einem neuen Tab; Links mit gleichem Wert bilden eine Reihe
 // (vor/zurück, Pfeiltasten). Das Fenster ist die obere Ebene (#preview, ui.overlay): Esc und Klick daneben schließen es.
 import { html, mount } from './html.js';

@@ -803,7 +803,7 @@ def _audit_entries(store, year, data_dir, notes):
 
     bills = sorted((b for b in verbindlichkeiten.bills(store) if b['issued'][:4] == y), key=lambda b: b['number'])
     weitere = {}
-    for x in store.rows('SELECT * FROM bill_belege ORDER BY id'):   # weitere Belege (belege.py, 0.82)
+    for x in store.rows('SELECT * FROM bill_belege ORDER BY id'):   # weitere Belege (belege.py, 0.81)
         weitere.setdefault(x['bill_id'], []).append(x)
     yield f'Eingangsrechnungen-{y}.csv', _csv([[b['number'], b['issued'], freigabe.KINDS.get(b['kind'], b['kind']), b['creditor'], b['ext_number'],
                                                 b['kv'], _eur(b['total']), _eur(b['paid']), _eur(b['open']), 'storniert' if b['status'] == 'cancelled' else 'erfasst',

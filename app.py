@@ -46,7 +46,7 @@ import geheimnis
 import zugang
 import keycloak
 
-VERSION='0.80'
+VERSION='0.81'
 APP_NAME='JU Hamburg Finanzen'
 ROOT=Path(__file__).resolve().parent
 # Datenordner: --data, Umgebungsvariable JU_FINANZEN_DATEN oder (Altbestand) Daten neben dem Programm.
@@ -467,7 +467,7 @@ class Handler(BaseHTTPRequestHandler):
         if frame:  # E-Mail-Vorschau im Programm: nur einbettbar von hier, ohne Skripte
             self.send_header('X-Frame-Options','SAMEORIGIN')
             self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
-        else:   # Dokumente (inline: PDF, PNG, JPEG) zeigt das Vorschaufenster der Oberfläche im iframe – nur von hier (0.82)
+        else:   # Dokumente (inline: PDF, PNG, JPEG) zeigt das Vorschaufenster der Oberfläche im iframe – nur von hier (0.81)
             self.send_header('X-Frame-Options','SAMEORIGIN' if inline else 'DENY')
             self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self'; frame-src 'self'; frame-ancestors "+("'self'" if inline else "'none'")+"; base-uri 'none'; form-action 'self'")
         if cookie: self.send_header('Set-Cookie',cookie)
@@ -823,7 +823,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Beleg nicht gefunden.')
                     return self.send(200,target.read_bytes(),verbindlichkeiten.FILE_TYPES[target.suffix][1],inline=target.name)
                 if path=='/api/umsatz-akte': return self.send(200,umsatzakte.akte(store,int(query['id'][0])))
-                if path=='/api/bill-belege': return self.send(200,belege.eingangsrechnung(store,int(query['id'][0])))   # Vorschaufenster (0.82)
+                if path=='/api/bill-belege': return self.send(200,belege.eingangsrechnung(store,int(query['id'][0])))   # Vorschaufenster (0.81)
                 if path in ('/api/umsatz-beleg','/api/bill-beleg'):
                     b=belege.beleg(store,belege.UMSATZ if path=='/api/umsatz-beleg' else belege.RECHNUNG,int(query['id'][0]),DATA/'Belege')
                     if not b['pfad']: raise ValueError('Beleg nicht gefunden.')
@@ -1423,7 +1423,7 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/book': store.book(int(data['id']),data['parts'],actor,data.get('learn') is True,data.get('confirm_no_bill') is True)
             elif path=='/api/park': workflow.park(store,int(data['id']),data.get('reason',''),actor)
             elif path=='/api/umsatz-notiz': result={'notiz':umsatzakte.notiz(store,data.get('id'),data.get('text'),actor)}
-            elif path in ('/api/umsatz-beleg','/api/bill-beleg'):   # weitere Belege an Eingangsrechnungen ab 0.82
+            elif path in ('/api/umsatz-beleg','/api/bill-beleg'):   # weitere Belege an Eingangsrechnungen ab 0.81
                 t=belege.UMSATZ if path=='/api/umsatz-beleg' else belege.RECHNUNG;f=data.get('file')
                 if not isinstance(f,dict) or not isinstance(f.get('name'),str) or not isinstance(f.get('content'),str): raise ValueError('Bitte eine Datei auswählen.')
                 suffix,raw=belege.datei(f['name'],f['content'])

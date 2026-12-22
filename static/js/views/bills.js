@@ -50,7 +50,7 @@ const FILTERS = [
   ['all', 'Alle', () => true],
 ];
 
-// ---------------------------------------------------------------- Belege (0.82, REGELN Nr. 57)
+// ---------------------------------------------------------------- Belege (0.81, REGELN Nr. 56)
 
 /** Weitere Belege einzeln anheften; liefert „Name (Grund)“ je Datei, die nicht angeheftet wurde. */
 async function weitereBelege(id, dateien) {

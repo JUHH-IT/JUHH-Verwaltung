@@ -19,7 +19,7 @@ FILE_TYPES = {'.pdf': (b'%PDF', 'application/pdf'), '.png': (b'\x89PNG', 'image/
               '.jpg': (b'\xff\xd8\xff', 'image/jpeg'), '.jpeg': (b'\xff\xd8\xff', 'image/jpeg'),
               '.xml': (b'<', 'application/xml')}  # XML nur als E-Rechnung (XRechnung), geprüft mit erechnung.read
 MAX_FILE = 10_000_000
-# Hat die Eingangsrechnung `x` einen Beleg? Hauptbeleg oder ein weiterer (belege.py, 0.82) – einzige Fassung dieser Regel in SQL
+# Hat die Eingangsrechnung `x` einen Beleg? Hauptbeleg oder ein weiterer (belege.py, 0.81) – einzige Fassung dieser Regel in SQL
 HAT_BELEG = '(x.attachment IS NOT NULL OR EXISTS(SELECT 1 FROM bill_belege g WHERE g.bill_id=x.id))'
 _IBAN_START = re.compile(r'(?<![A-Z0-9])[A-Z]{2}\d{2}')
 IBAN_LENGTHS = {'DE': 22, 'AT': 20, 'CH': 21, 'LI': 21, 'NL': 18, 'BE': 16, 'LU': 20, 'FR': 27, 'IT': 27, 'ES': 24, 'PT': 25,
@@ -80,7 +80,7 @@ def bills(store):
     weitere = dict(store.db.execute('SELECT bill_id,COUNT(*) FROM bill_belege GROUP BY bill_id').fetchall())
     for r in rows:
         r['lines'] = lines.get(r['id'], [])
-        r['belege'] = (r['attachment'] is not None) + weitere.get(r['id'], 0)   # Hauptbeleg und weitere Belege (belege.py, 0.82)
+        r['belege'] = (r['attachment'] is not None) + weitere.get(r['id'], 0)   # Hauptbeleg und weitere Belege (belege.py, 0.81)
         r['open'] = _open(r)
         r['in_bank'] = pending.get(r['id']) if r['open'] > 0 else None
     import erstattung
