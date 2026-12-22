@@ -1,13 +1,13 @@
 // Eingangsrechnungen (Verbindlichkeiten): erfassen, Zahlungsvorschlag mit Überweisungsdaten zum Kopieren, Storno.
 import { api, fileToBase64 } from '../api.js';
 import { html, mount } from '../html.js';
-import { eur, date, parseCents, todayIso, toInput, groesse } from '../format.js';
-import { store, refresh, can, kvName, openBills, daysOverdue } from '../store.js';
+import { eur, date, parseCents, todayIso, toInput } from '../format.js';
+import { store, refresh, kvName, openBills, daysOverdue } from '../store.js';
 import { pageHead, icon, table, empty, badge, dialog, overlay, confirmAction, safe, toast } from '../ui.js';
 import { postenField, bindPosten, postenCodes, setPosten } from '../account-picker.js';
 import { rpjField, bindRpj, rpjKind } from '../rpj-field.js';
 import { reconcileDialog } from './reconcile.js';
-import { vorschau } from '../vorschau.js';
+import { anheften, belegFeld, bindBelegFeld, belegeKnopf, bindBelegeKnoepfe } from '../belege.js';
 
 let filter = 'open';
 const option = (value, label, selected) => html`<option value="${value}" ${selected ? 'selected' : ''}>${label}</option>`;
@@ -49,46 +49,6 @@ const FILTERS = [
   ['cancelled', 'Storniert', (b) => b.status === 'cancelled'],
   ['all', 'Alle', () => true],
 ];
-
-// ---------------------------------------------------------------- Belege (0.81, REGELN Nr. 56)
-
-/** Weitere Belege einzeln anheften; liefert „Name (Grund)“ je Datei, die nicht angeheftet wurde. */
-async function weitereBelege(id, dateien) {
-  const fehlt = [];
-  for (const f of dateien) {
-    try {
-      await api('/api/bill-beleg', { id, file: { name: f.name, content: await fileToBase64(f) } });
-    } catch (e) {
-      fehlt.push(`${f.name} (${e.message})`);
-    }
-  }
-  return fehlt;
-}
-
-const angeheftet = (n, fehlt) => (fehlt.length ? toast(`${n ? `${n} angeheftet. ` : ''}Nicht angeheftet: ${fehlt.join(', ')}.`, true)
-  : toast(n === 1 ? 'Beleg angeheftet.' : `${n} Belege angeheftet.`));
-
-/** Alle Belege einer Eingangsrechnung im Vorschaufenster, ab Beleg i; mit „Buchhaltung schreiben“ hinzufügen und entfernen. */
-async function belegeFenster(id, i = 0) {
-  const { rechnung, belege } = await api(`/api/bill-belege?id=${id}`);
-  const liste = belege.map((x) => ({ ...x, hinweis: x.haupt ? (rechnung.kind === 'refund' ? 'Nachweis' : 'Rechnung') : groesse(x.size) }));
-  const darf = can('buchhaltung', 'schreiben');
-  vorschau(liste, i, {
-    zusatz: `${rechnung.number} · ${rechnung.creditor}`,
-    anheften: darf ? (dateien) => safe(async () => {
-      const fehlt = await weitereBelege(id, dateien);
-      await belegeFenster(id, liste.length);   // der erste neue Beleg
-      await refresh();
-      angeheftet(dateien.length - fehlt.length, fehlt);
-    }) : null,
-    entfernen: darf ? (x) => safe(async () => {
-      await api('/api/bill-beleg-entfernen', { id: x.id });
-      await belegeFenster(id, liste.indexOf(x) - 1);
-      await refresh();
-      toast('Beleg entfernt.');
-    }) : null,
-  });
-}
 
 // ---------------------------------------------------------------- Erfassen
 
@@ -137,10 +97,7 @@ function billDialog() {
     <div id="bill-lines" style="display:flex;flex-direction:column;gap:12px">${lineRow()}</div>
     <div><button type="button" class="link" id="add-bill-line">${icon('plus', 14)} Position</button></div>
     <div class="formgrid bill-unten">
-      <div class="field bill-belege"><span id="file-label">Belege</span>
-        <ul class="ua-belege" id="bill-files"></ul>
-        <button type="button" class="ua-ablage" data-dateien>${icon('clip', 16)}<span>Belege hierher ziehen oder auswählen</span></button>
-        <input type="file" name="file" accept=".pdf,.png,.jpg,.jpeg,.xml" multiple hidden></div>
+      ${belegFeld('Belege', '.pdf,.png,.jpg,.jpeg,.xml')}
       <label class="field">Notiz<input name="note" placeholder="optional"></label>
     </div>
     <p class="notice warn" id="bill-approval-hint" hidden>Fremdrechnung über ${eur(limitCents())}: Vor der Zahlung geben Landesvorsitz und Landesschatzmeister frei (§ 7 Abs. 4) – bis dahin ist sie im Zahlungsvorschlag gesperrt.</p>
@@ -181,7 +138,7 @@ function billDialog() {
     form.creditor.readOnly = refund;  // Erstattung: Kreditor ist der Antragsteller
     form.querySelector('#issued-label').textContent = refund ? 'Datum der Ausgabe (Beleg)' : 'Rechnungsdatum';
     form.querySelector('#due-hint').textContent = refund ? 'leer = 14 Tage nach Antragseingang' : 'leer = 14 Tage nach Rechnungsdatum';
-    form.querySelector('#file-label').textContent = refund ? 'Nachweise (Kassenbeleg, Rechnung – Pflicht)' : 'Belege (PDF, PNG, JPG, E-Rechnung – optional)';
+    form.querySelector('.beleg-feld-titel').textContent = refund ? 'Nachweise (Kassenbeleg, Rechnung – Pflicht)' : 'Belege (PDF, PNG, JPG, E-Rechnung – optional)';
     lateCheck();
     showTotal();
   };
@@ -195,28 +152,9 @@ function billDialog() {
     form.querySelector('#refund-form-link').textContent = m ? `für ${m.name}` : 'leer';
     if (m) form.creditor.value = m.name;
   };
-  // Belege: Liste der gewählten Dateien; die eingelesene E-Rechnung steht vorn. Hauptbeleg wird die XML, sonst die erste Datei.
-  let dateien = [];
+  // Belege: die eingelesene E-Rechnung steht vorn. Hauptbeleg wird die XML, sonst die erste Datei.
+  const feld = bindBelegFeld(form.querySelector('.beleg-feld'));
   let einvoice = null;
-  const dateiListe = form.querySelector('#bill-files');
-  const zeigeDateien = () => {
-    mount(dateiListe, dateien.map((f, n) => html`<li>${icon('file', 16)}<span class="ua-name">${f.name}</span><span class="ua-gr">${groesse(f.size)}</span>
-      <button type="button" class="ua-weg" data-datei-weg="${n}" aria-label="${f.name} entfernen">${icon('close', 16)}</button></li>`));
-    dateiListe.querySelectorAll('[data-datei-weg]').forEach((b) => (b.onclick = () => {
-      if (dateien.splice(Number(b.dataset.dateiWeg), 1)[0] === einvoice) einvoice = null;
-      zeigeDateien();
-    }));
-  };
-  const dazu = (neu) => {
-    dateien.push(...neu.filter((f) => !dateien.some((g) => g.name === f.name && g.size === f.size)));   // dieselbe Datei nur einmal
-    zeigeDateien();
-  };
-  const ablage = form.querySelector('[data-dateien]');
-  ablage.onclick = () => form.file.click();
-  form.file.onchange = () => { dazu([...form.file.files]); form.file.value = ''; };
-  ablage.ondragover = (e) => { e.preventDefault(); ablage.classList.add('ist-ziel'); };
-  ablage.ondragleave = () => ablage.classList.remove('ist-ziel');
-  ablage.ondrop = (e) => { e.preventDefault(); ablage.classList.remove('ist-ziel'); dazu([...e.dataTransfer.files]); };
   kindChanged();
   // E-Rechnung: Angaben vom Server lesen lassen, Formular füllen, Datei als ersten Beleg in die Liste
   form.querySelector('#einvoice-file').onchange = (e) => safe(async () => {
@@ -227,12 +165,11 @@ function billDialog() {
     try {
       const content = await fileToBase64(file);
       d = await api('/api/einvoice', { file: { name: file.name, content } });
-      dateien = [file, ...dateien.filter((f) => f !== einvoice && !(f.name === file.name && f.size === file.size))];   // dieselbe Datei nur einmal
+      feld.vorn(file, einvoice);
       einvoice = file;
-      zeigeDateien();
     } catch (err) {
       e.target.value = '';
-      mount(result, html`<p class="notice warn">Nicht eingelesen: ${err.message}${einvoice ? ` – angehängt bleibt ${einvoice.name}.` : ''}</p>`);
+      mount(result, html`<p class="notice warn">Nicht eingelesen: ${err.message}${feld.dateien.includes(einvoice) ? ` – angehängt bleibt ${einvoice.name}.` : ''}</p>`);
       throw err;
     }
     form.ext_number.value = d.number;
@@ -283,7 +220,7 @@ function billDialog() {
     try {
       const r = await api('/api/bill', data);
       if (weitere.length) submit.textContent = 'Belege werden angeheftet …';
-      const fehlt = await weitereBelege(r.id, weitere);   // scheitert einer, bleibt die Rechnung erfasst
+      const fehlt = await anheften('rechnung', r.id, weitere);   // scheitert einer, bleibt die Rechnung erfasst
       if (form.isConnected) {   // während des Anheftens geschlossen und neu geöffnet: den neuen Dialog stehen lassen
         document.getElementById('preview').close();
         el.close();
@@ -309,9 +246,9 @@ function billDialog() {
         for (const key of ['signed', 'complete', 'authorized', 'no_other']) data[key] = form[key].checked;
       }
       data.lines = [...linesEl.children].map((row) => Object.fromEntries([...row.querySelectorAll('[data-key]')].map((x) => [x.dataset.key, x.value])));
-      const haupt = dateien.find((f) => /\.xml$/i.test(f.name)) || dateien[0];
+      const haupt = feld.dateien.find((f) => /\.xml$/i.test(f.name)) || feld.dateien[0];
       if (haupt) data.file = { name: haupt.name, content: await fileToBase64(haupt) };
-      await send(data, dateien.filter((f) => f !== haupt));
+      await send(data, feld.dateien.filter((f) => f !== haupt));
     });
   };
 }
@@ -520,7 +457,6 @@ export function bills(main) {
   const test = FILTERS.find((f) => f[0] === filter)[2];
   const shown = all.filter(test);
   const open = openBills();
-  const darf = can('buchhaltung', 'schreiben');
   mount(main, html`<div class="page">
     ${pageHead(`${open.length} offen · ${eur(open.reduce((s, b) => s + b.open, 0))}`, 'Eingangsrechnungen', html`
       <button type="button" class="btn" data-reconcile>Abgleich mit Kontoumsätzen</button>
@@ -534,8 +470,7 @@ export function bills(main) {
         <td>${b.creditor}<span class="sub">${b.kind === 'refund' ? `Erstattung${b.refund ? ` · Antrag vom ${date(b.refund.submitted_on)}` : ''} · ` : ''}${kvName(b.kv)} · ${b.lines.map((l) => l.account).join(', ')}</span>
           ${b.refund?.late ? badge('nach drei Monaten', 'warn') : ''}</td><td>${date(b.issued)}</td><td>${date(b.due)}</td>
         <td class="num">${eur(b.total)}</td><td class="num">${b.status === 'cancelled' ? '—' : eur(b.open)}</td><td>${billBadge(b)} ${approvalBadge(b)}</td>
-        <td style="white-space:nowrap">${b.belege ? html`<button type="button" class="btn small" data-belege="${b.id}">${icon('clip', 14)} ${b.belege === 1 ? '1 Beleg' : `${b.belege} Belege`}</button>`
-          : darf ? html`<button type="button" class="btn small ghost" data-anheften="${b.id}">${icon('clip', 14)} Beleg anheften</button>` : ''}
+        <td style="white-space:nowrap">${belegeKnopf('rechnung', b.id, b.belege, b.kind === 'refund' ? 'Nachweis' : 'Rechnung')}
           ${b.status === 'open' && b.approval.required ? html` <button type="button" class="btn small" data-approve="${b.id}">Freigabe</button>` : ''}
           ${b.transferred && b.open > 0 && !b.payment_reversed ? html` <button type="button" class="btn small ghost" data-untransfer="${b.id}">Anweisung zurücknehmen</button>` : ''}
           ${b.payment_reversed && b.open > 0 ? html` <button type="button" class="btn small ghost" data-release="${b.id}">Wieder zur Zahlung freigeben</button>` : ''}
@@ -543,22 +478,13 @@ export function bills(main) {
           ${b.status === 'open' && b.paid === 0 ? html` <button type="button" class="btn small danger" data-cancel-bill="${b.id}">Stornieren</button>` : ''}</td></tr>`))
       : empty('Keine Eingangsrechnungen', 'Eingangsrechnung erfassen – sie erscheint dann in den offenen Posten und im Zahlungsvorschlag.')}</section>
     <p class="small muted">Belegnummern E-JJJJ-nnnnn werden automatisch vergeben. Bezahlt ist eine Eingangsrechnung, sobald die Abbuchung aus dem Kontoauszug zugeordnet ist.</p>
-    <input type="file" data-bill-datei accept=".pdf,.png,.jpg,.jpeg" multiple hidden>
   </div>`);
   main.querySelector('[data-new-bill]').onclick = billDialog;
   main.querySelector('[data-pay]').onclick = () => safe(paymentDialog);
   main.querySelector('[data-reconcile]').onclick = () => safe(reconcileDialog);
   main.querySelector('[data-review]').onclick = () => safe(() => reviewDialog());
   main.querySelectorAll('[data-approve]').forEach((b) => (b.onclick = () => approvalDialog(Number(b.dataset.approve))));
-  main.querySelectorAll('[data-belege]').forEach((b) => (b.onclick = () => safe(() => belegeFenster(Number(b.dataset.belege)))));
-  const datei = main.querySelector('[data-bill-datei]');   // „Beleg anheften“ ohne Beleg: gleich die Dateiauswahl
-  main.querySelectorAll('[data-anheften]').forEach((b) => (b.onclick = () => { datei.dataset.bill = b.dataset.anheften; datei.click(); }));
-  datei.onchange = () => safe(async () => {
-    const dateien = [...datei.files];
-    const fehlt = await weitereBelege(Number(datei.dataset.bill), dateien);
-    await refresh();
-    angeheftet(dateien.length - fehlt.length, fehlt);
-  });
+  bindBelegeKnoepfe(main);
   main.querySelectorAll('[data-filter]').forEach((b) => (b.onclick = () => { filter = b.dataset.filter; bills(main); }));
   main.querySelectorAll('[data-untransfer]').forEach((b) => (b.onclick = () => safe(async () => {
     await api('/api/bill-transferred', { ids: [Number(b.dataset.untransfer)], undo: true });
