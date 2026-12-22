@@ -766,7 +766,9 @@ def _audit_entries(store, year, data_dir, notes):
             notes.append(f'Beleg zur SEPA-Sammelbuchung fehlt: {name}')
 
     import kasse
-    shown = set()
+    shown, weitere_kasse = set(), {}
+    for x in store.rows('SELECT * FROM kasse_belege ORDER BY id'):   # weitere Belege der Kassenbelege (belege.py, 0.81)
+        weitere_kasse.setdefault(x['bank_id'], []).append(x)
     for k in kasse.liste(store):                              # je Kasse ein Kassenbuch; die Bargeldkasse heißt wie seit 0.25
         if not k['start'] or k['start'][:4] > y or not (k['aktiv'] or kasse.bewegt(store, k, y)):   # stillgelegt: nur Jahre mit Bewegungen
             continue
@@ -775,13 +777,18 @@ def _audit_entries(store, year, data_dir, notes):
         who = f" ({k['name']})" if k['id'] else ''
         yield f'{cash_name(k, y)}.csv', kasse.csv(store, year, k)
         yield f'{cash_name(k, y)}.pdf', cash_pdf(store, year, kasse_id=k['id'])
-        for c in store.rows("SELECT bank_ref,attachment FROM bank WHERE ledger='cash' AND kasse=? AND attachment IS NOT NULL AND substr(booked,1,4)=? "
-                            'ORDER BY booked,id', (k['id'], y)):
-            source = _inside(data_dir / 'Belege', c['attachment'])
+        for c in store.rows("SELECT id,bank_ref,attachment FROM bank WHERE ledger='cash' AND kasse=? AND substr(booked,1,4)=? ORDER BY booked,id", (k['id'], y)):
+            source = _inside(data_dir / 'Belege', c['attachment'] or '-')
             if source:
                 yield f"Kassenbelege/{_safe_name(c['attachment'])}", source.read_bytes()
-            else:
+            elif c['attachment']:
                 notes.append(f"Kassenbeleg {c['bank_ref']}: Belegdatei fehlt")
+            for n, x in enumerate(weitere_kasse.get(c['id'], []), 2):   # der Hauptbeleg ist der erste
+                datei = _inside(data_dir / 'Belege', x['attachment'] or '-')
+                if datei:
+                    yield f"Kassenbelege/{c['bank_ref']}-{n}-{_safe_name(Path(x['name']).stem + datei.suffix)}", datei.read_bytes()
+                else:
+                    notes.append(f"Kassenbeleg {c['bank_ref']}: Belegdatei fehlt ({_safe_name(x['name'])})")
         if cash['open'] or cash['parked']:
             notes.append(f"{cash['open'] + cash['parked']} Kassenbelege{who} nicht endgültig verbucht (offen oder Parkkonto)")
         if cash['missing_receipt']:

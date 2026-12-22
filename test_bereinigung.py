@@ -207,14 +207,19 @@ class PurgeTests(unittest.TestCase):
         self.assertIn('vor dem Stichtag', str(cm.exception))
 
     def test_purge_names_cash_receipt_files(self):
-        """Prüfbefund 0.61: Kassenbelege vor dem Stichtag gehen mit – ihre Dateien nennt das Ergebnis zum Löschen von Hand."""
+        """Prüfbefund 0.61: Kassenbelege vor dem Stichtag gehen mit – ihre Dateien nennt das Ergebnis zum Löschen von Hand; ab 0.81 auch
+        die weiteren Belege, und das Protokoll nennt ihre Dateinamen danach nicht mehr."""
+        import belege
         import kasse
         kasse.set_opening(self.s, '2024-03-01', '0', 'Test')                              # Anfangsbestand 0: keine Buchung, die die Bereinigung sperrt
         beleg = kasse.create(self.s, {'kind': 'in', 'amount': '20', 'day': '2024-03-06', 'text': 'Spende Test'}, 'Test', '.pdf')
-        kasse.create(self.s, {'kind': 'in', 'amount': '5', 'day': '2024-03-07', 'text': 'ohne Datei'}, 'Test')
+        ohne = kasse.create(self.s, {'kind': 'in', 'amount': '5', 'day': '2024-03-07', 'text': 'ohne Datei'}, 'Test')
+        weitere = [(k['id'], belege.anheften(self.s, belege.KASSE, k['id'], 'Quittung Muster.pdf', '.pdf', 4, 'Test', lambda *_: None)) for k in (beleg, ohne)]
         result = bereinigung.purge_before(self.s, '2025-01-01', 'Test')
-        self.assertEqual(result['kassenbelege_von_hand_loeschen'], [beleg['filename']])
-        self.assertEqual(self.s.db.execute('SELECT COUNT(*) FROM bank').fetchone()[0], 0)
+        self.assertEqual(sorted(result['kassenbelege_von_hand_loeschen']), sorted([beleg['filename']] + [f'Kasse-{bid}-{rid}.pdf' for bid, rid in weitere]))
+        self.assertEqual(self.s.db.execute('SELECT (SELECT COUNT(*) FROM bank)+(SELECT COUNT(*) FROM kasse_belege)').fetchone()[0], 0)
+        self.assertNotIn('Quittung Muster', ' '.join(r[0] for r in self.s.db.execute('SELECT detail FROM audit')))
+        self.assertEqual(self.s.db.execute('PRAGMA foreign_key_check').fetchall(), [])
 
     def test_blocked_by_other_old_data(self):
         self.bank('2024-12-30', '-1', 'Alt')

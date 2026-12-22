@@ -145,6 +145,8 @@ def purge_before(store, cutoff, actor):
         belege = [r['attachment'] for r in store.db.execute(f'SELECT attachment FROM umsatz_belege WHERE bank_id IN ({marks(ids)})', ids) if r['attachment']]
         store.db.execute(f'DELETE FROM umsatz_belege WHERE bank_id IN ({marks(ids)})', ids)
         kassenbelege = [r['attachment'] for r in store.db.execute(f"SELECT attachment FROM bank WHERE ledger='cash' AND id IN ({marks(ids)})", ids) if r['attachment']]
+        kassenbelege += [r['attachment'] for r in store.db.execute(f'SELECT attachment FROM kasse_belege WHERE bank_id IN ({marks(ids)})', ids) if r['attachment']]
+        store.db.execute(f'DELETE FROM kasse_belege WHERE bank_id IN ({marks(ids)})', ids)   # weitere Belege der Kassenbelege (0.81)
         store.db.execute(f'DELETE FROM bank WHERE id IN ({marks(ids)})', ids)
         plans = 0
         for table in PLAN_TABLES:
@@ -158,7 +160,7 @@ def purge_before(store, cutoff, actor):
                 continue
             if not isinstance(detail, dict):
                 continue
-            if (r['action'].startswith(('Bankumsatz', 'Kontoumsatz')) or 'Lernbeispiel' in r['action'] or r['action'] == 'SEPA-Sammler aufgeteilt') and _about_deleted(detail, deleted) \
+            if (r['action'].startswith(('Bankumsatz', 'Kontoumsatz', 'Kassenbeleg')) or 'Lernbeispiel' in r['action'] or r['action'] == 'SEPA-Sammler aufgeteilt') and _about_deleted(detail, deleted) \
                     or (r['action'] in ('Mitgliedsbeitrag zugeordnet', 'Beitragszuordnung geändert') + CASE_ACTIONS + RPJ_ACTIONS
                         and detail.get('entry') in entry_ids) \
                     or (r['action'].startswith('RPJ-') and isinstance(detail.get('jahr'), int) and detail['jahr'] < int(cutoff[:4])):

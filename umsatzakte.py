@@ -76,7 +76,8 @@ def verknuepfte(store, bid=None):
 
 def ergaenzen(store, rows):
     """Umsätze der Gesamtdaten um das ergänzen, was die Liste der Kontoumsätze zeigt – ohne Dateinamen:
-    `hat_notiz`, `notiz` (die ersten NOTIZ_KURZ Zeichen, ab 0.64 für die Spalte „Notiz“), `belege` (Anzahl, ab 0.66 mit `verknuepfte`), `ohne_beleg` (Regel `OHNE_BELEG`) und bei verbuchten Kontoumsätzen `bezug`
+    `hat_notiz`, `notiz` (die ersten NOTIZ_KURZ Zeichen, ab 0.64 für die Spalte „Notiz“), `belege` (Anzahl, ab 0.66 mit `verknuepfte`; bei
+    Kassenbelegen ab 0.81 `kasse.belegzahl`), `ohne_beleg` (Regel `OHNE_BELEG`) und bei verbuchten Kontoumsätzen `bezug`
     (`{art, titel, zusatz}`: Rechnung bzw. Eingangsrechnung mit Nummer, Beitrag mit Mitglied bzw. Anzahl)."""
     from core import bank_source
     db = store.db
@@ -84,6 +85,7 @@ def ergaenzen(store, rows):
     zahl = {r[0]: r[1] for r in db.execute('SELECT bank_id,COUNT(*) FROM umsatz_belege GROUP BY bank_id')}
     for bid, docs in verknuepfte(store).items():   # ab 0.66 zählen zugeordnete Rechnungen als Beleg mit
         zahl[bid] = zahl.get(bid, 0) + len(docs)
+    zahl.update(kasse.belegzahl(store))   # Kassenbelege (0.81): so viele, wie ihr Vorschaufenster zeigt – ohne verknüpfte Rechnungen
     ohne = {r[0] for r in db.execute(f'SELECT b.id FROM bank b WHERE {OHNE_BELEG}')}
     rechnung, eingang, beitrag = {}, {}, {}
     for r in db.execute('SELECT p.bank_id,i.number,i.recipient FROM payments p JOIN invoices i ON i.id=p.invoice_id ORDER BY p.id'):

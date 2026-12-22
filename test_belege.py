@@ -216,6 +216,40 @@ class KassenbelegTests(Basis):
         self.assertEqual(self.s.db.execute('SELECT (SELECT COUNT(*) FROM kasse_belege)+(SELECT COUNT(*) FROM umsatz_belege)').fetchone()[0], 0)
         self.assertEqual(len(list(self.ordner.iterdir())), 1)
 
+    def test_beleg_fehlt_und_zahl_der_belege(self):
+        """„Ohne Beleg“ ist eine Kassenausgabe erst ohne Hauptbeleg und ohne weitere; Kassenbuch und Buchungsplatz zählen alle Belege."""
+        ohne, _ = self.kassenbeleg(None, '5')
+        nur_weitere, _ = self.kassenbeleg(None, '6')
+        self.anheften(nur_weitere, t=belege.KASSE)
+        drei, _ = self.kassenbeleg('.pdf', '7')
+        self.anheften(drei, t=belege.KASSE)
+        self.anheften(drei, 'Foto.png', PNG, t=belege.KASSE)
+        buch = kasse.book(self.s, YEAR)
+        self.assertEqual(buch['missing_receipt'], 1)
+        zahl = {x['bank_id']: x['belege'] for x in buch['lines'] if x['bank_id']}
+        self.assertEqual([zahl[b] for b in (ohne, nur_weitere, drei)], [0, 1, 3])
+        zeilen = {b['id']: b['belege'] for b in self.s.snapshot(YEAR)['bank']}
+        self.assertEqual([zeilen[b] for b in (ohne, nur_weitere, drei)], [0, 1, 3])
+
+    def test_pruefpaket(self):
+        bid, nummer = self.kassenbeleg()
+        self.anheften(bid, 'Quittung Kiosk.pdf', t=belege.KASSE)
+        weg = self.anheften(bid, 'Bon.jpg', JPG, t=belege.KASSE)
+        (self.ordner / f'Kasse-{bid}-{weg}.jpg').unlink()
+        nur, nummer2 = self.kassenbeleg(None, '6')
+        self.anheften(nur, 'Foto.png', PNG, t=belege.KASSE)
+        self.kassenbeleg(None, '7')
+        out = io.BytesIO()
+        berichte.audit_package(self.s, YEAR, self.ordner.parent, out)
+        z = zipfile.ZipFile(out)
+        dateien = {n.split('/', 1)[1]: z.read(n) for n in z.namelist()}
+        self.assertEqual(sorted(n for n in dateien if n.startswith('Kassenbelege/')),
+                         sorted([f'Kassenbelege/{nummer}.pdf', f'Kassenbelege/{nummer}-2-Quittung Kiosk.pdf', f'Kassenbelege/{nummer2}-2-Foto.png']))
+        self.assertEqual(dateien[f'Kassenbelege/{nummer2}-2-Foto.png'], PNG)
+        _, hinweise = berichte.audit_files(self.s, YEAR, self.ordner.parent)
+        self.assertEqual({h for h in hinweise if 'Kassen' in h and ('fehlt' in h or 'ohne' in h)},
+                         {f'Kassenbeleg {nummer}: Belegdatei fehlt (Bon.jpg)', '1 Kassenausgaben ohne hinterlegten Beleg (Quittung/Kassenbon prüfen)'})
+
 
 class VerbraucherTests(Basis):
     """Überall, wo das Programm fragt, ob eine Eingangsrechnung einen Beleg hat, zählen weitere Belege mit – auch ohne Hauptbeleg."""
@@ -416,6 +450,9 @@ class ServerTests(unittest.TestCase):
         antwort = lesen(f'/api/beleg?art=kasse&id={eins}')
         self.assertEqual((antwort.read(), antwort.headers['Content-Type'], antwort.headers['Content-Disposition'], antwort.headers['X-Frame-Options']),
                          (PNG, 'image/png', f'inline; filename="Kasse-{self.kasse}-{eins}.png"', 'SAMEORIGIN'))
+        zeile = [b for b in json.load(lesen(f'/api/data?year={YEAR}'))['bank'] if b['id'] == self.kasse][0]
+        buch = [x for x in json.load(lesen(f'/api/kasse?year={YEAR}'))['lines'] if x['bank_id'] == self.kasse][0]
+        self.assertEqual((zeile['belege'], buch['belege']), (3, 3))
         for fremd in (self.umsatz, 999999, 'x', None):                               # Kontoumsatz, unbekannt, keine Kennung
             self.assertEqual(self.fehler(schreiben, '/api/beleg', {'art': 'kasse', 'id': fremd, 'file': bon}, csrf)[0], 400, fremd)
         self.assertEqual(self.fehler(lesen, f'/api/belege?art=kasse&id={self.umsatz}'), (400, 'Kassenbeleg nicht gefunden.'))
