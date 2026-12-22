@@ -467,9 +467,9 @@ class Handler(BaseHTTPRequestHandler):
         if frame:  # E-Mail-Vorschau im Programm: nur einbettbar von hier, ohne Skripte
             self.send_header('X-Frame-Options','SAMEORIGIN')
             self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
-        else:
-            self.send_header('X-Frame-Options','DENY')
-            self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        else:   # Dokumente (inline: PDF, PNG, JPEG) zeigt das Vorschaufenster der Oberfläche im iframe – nur von hier (0.82)
+            self.send_header('X-Frame-Options','SAMEORIGIN' if inline else 'DENY')
+            self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self'; frame-src 'self'; frame-ancestors "+("'self'" if inline else "'none'")+"; base-uri 'none'; form-action 'self'")
         if cookie: self.send_header('Set-Cookie',cookie)
         if attachment: self.send_header('Content-Disposition',f'attachment; filename="{attachment}"')
         if inline: self.send_header('Content-Disposition',f'inline; filename="{inline}"')

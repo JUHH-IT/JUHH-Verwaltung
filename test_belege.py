@@ -241,6 +241,18 @@ class ServerTests(unittest.TestCase):
             request(path, data, csrf)
         return cm.exception.code, json.load(cm.exception).get('error', '')
 
+    def test_dokumente_im_vorschaufenster(self):
+        """Das Vorschaufenster bettet Belege als iframe ein: Dokumente (inline) darf nur dieselbe Herkunft einbetten, alles andere niemand."""
+        lesen, _ = self.sitzung('leser.test')
+        dokument = lesen(f'/api/bill-file?id={self.bill}').headers
+        self.assertEqual((dokument['X-Frame-Options'], dokument['Content-Disposition']), ('SAMEORIGIN', f'inline; filename="{self.nummer}.pdf"'))
+        self.assertIn("frame-ancestors 'self'", dokument['Content-Security-Policy'])
+        self.assertIn("script-src 'self'", dokument['Content-Security-Policy'])
+        for path in (f'/api/bill-belege?id={self.bill}', '/'):
+            andere = lesen(path).headers
+            self.assertEqual(andere['X-Frame-Options'], 'DENY', path)
+            self.assertIn("frame-ancestors 'none'", andere['Content-Security-Policy'], path)
+
     def test_wege_und_rechte(self):
         gast, _ = self.sitzung()
         for path in (f'/api/bill-belege?id={self.bill}', '/api/bill-beleg?id=1'):
