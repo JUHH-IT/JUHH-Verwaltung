@@ -4,6 +4,7 @@ import { html, mount } from './html.js';
 import { store, onChange, refresh, go, can, yearBank, currentKasse } from './store.js';
 import { overlay, icon, safe, toast, closeTop } from './ui.js';
 import { dateTime } from './format.js';
+import './vorschau.js';   // Beleg-Links mit data-vorschau öffnen das Vorschaufenster
 import { overview } from './views/overview.js';
 import { bankKeys } from './views/bank.js';
 import { kontoumsaetze, umsatzKeys } from './views/umsaetze.js';

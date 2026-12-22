@@ -25,6 +25,9 @@ export const dateTime = (stamp) => {
   return time ? `${date(day)} · ${time.slice(0, 5)}` : date(day);
 };
 
+/** Dateigröße: 2400000 → „2,3 MB“, 300 → „1 KB“ */
+export const groesse = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
+
 /** „2027-01-30“ → „Sa., 30.01.2027“ (Stichtage: der Wochentag gehört zur Prüfung) */
 export const weekdayDate = (iso) => (iso ? new Date(iso + 'T12:00:00').toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' }) : '—');
 

@@ -92,7 +92,7 @@ function detail(b) {
     <dl class="facts">
       ${iban ? html`<div><dt>IBAN</dt><dd class="mono">${iban}</dd></div>` : ''}
       <div><dt>Quelle</dt><dd>${b.source || '—'}${b.row_no ? ` · Zeile ${b.row_no}` : ''}</dd></div>
-      ${b.ledger === 'cash' ? html`<div><dt>${b.kasse ? 'Beleg' : 'Kassenbeleg'}</dt><dd>${b.bank_ref}${b.attachment ? html` · <a href="/api/kasse-datei?id=${b.id}" target="_blank" rel="noopener">Beleg ansehen</a>` : html` · <span class="muted">ohne Belegdatei</span>`}</dd></div>`
+      ${b.ledger === 'cash' ? html`<div><dt>${b.kasse ? 'Beleg' : 'Kassenbeleg'}</dt><dd>${b.bank_ref}${b.attachment ? html` · <a href="/api/kasse-datei?id=${b.id}" target="_blank" rel="noopener" data-vorschau="kasse-${b.id}" data-name="${b.attachment}">Beleg ansehen</a>` : html` · <span class="muted">ohne Belegdatei</span>`}</dd></div>`
         : html`<div><dt>Bankumsatz</dt><dd>#${b.id}</dd></div>`}
     </dl>
     <p class="reference">${b.reference || '—'}</p>

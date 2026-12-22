@@ -194,7 +194,7 @@ function bookView(box) {
       <p class="small muted">Übertrag 01.01.: ${eur(k.carry)}${k.opening_in_year ? ` · Anfangsbestand ${eur(k.opening_in_year)}` : ''} · Einnahmen ${eur(k.income)} · Ausgaben ${eur(k.expense)} · Bestand ${eur(k.end)}${k.missing_receipt ? ` · ${k.missing_receipt} Ausgaben ohne Belegdatei` : ''}</p>
       ${k.lines.length ? table(['Datum', 'Beleg', 'Text', 'Kontierung', { label: 'Einnahme', className: 'num' }, { label: 'Ausgabe', className: 'num' }, { label: 'Bestand', className: 'num' }],
         k.lines.map((x) => html`<tr class="${x.bank_id ? 'clickable' : ''}" ${x.bank_id ? html`data-cash-row="${x.bank_id}" tabindex="0"` : ''}>
-          <td class="nowrap">${date(x.day)}</td><td class="nowrap">${x.number || html`<span class="muted">${x.label}</span>`}${x.attachment ? html` <a href="/api/kasse-datei?id=${x.bank_id}" target="_blank" rel="noopener" title="Beleg ansehen">${icon('eye', 14)}</a>` : ''}</td>
+          <td class="nowrap">${date(x.day)}</td><td class="nowrap">${x.number || html`<span class="muted">${x.label}</span>`}${x.attachment ? html` <a href="/api/kasse-datei?id=${x.bank_id}" target="_blank" rel="noopener" data-vorschau="kassenbuch" data-name="${x.attachment}" title="Beleg ansehen">${icon('eye', 14)}</a>` : ''}</td>
           <td>${x.text || ''}${x.name ? html`<span class="sub">${x.name}</span>` : ''}${STATE[x.state] ? html` ${badge(...STATE[x.state])}` : ''}</td>
           <td class="small">${x.posted.map((p, i) => html`${i ? html`<br>` : ''}${p.account} · ${kvName(p.kv)}${p.title ? ` · ${titleLabel(p.title)}` : ''}`)}</td>
           <td class="num">${x.amount > 0 ? eur(x.amount) : ''}</td><td class="num">${x.amount < 0 ? eur(-x.amount) : ''}</td><td class="num">${eur(x.balance)}</td></tr>`))

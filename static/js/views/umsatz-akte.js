@@ -6,11 +6,10 @@ import { html, mount } from '../html.js';
 import { can } from '../store.js';
 import { icon, safe, toast, dialog } from '../ui.js';
 import { wann } from './kenntnis.js';
-import { bookingKind } from '../format.js';
+import { bookingKind, groesse } from '../format.js';
 
 /** Name des Zahlungspartners, wie ihn Liste und Maske zeigen. */
 export const umsatzName = (b) => b.name || bookingKind(b.reference) || 'Ohne Zahlungspartner';
-const groesse = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 const notizStand = (n) => (n ? `Gespeichert von ${n.von}, ${wann(n.am)}` : 'Die Notiz speichert sich beim Verlassen des Feldes.');
 
 /** Notiz und Belege des Umsatzes b in box zeigen und pflegen. Der Baustein lädt und aktualisiert sich selbst; die Seite
@@ -37,9 +36,9 @@ export function akteFeld(box, b, { geaendert = () => {}, nachBeleg = async () =>
         <h3 class="ua-titel">Belege</h3>
         ${a.verknuepft.length || a.belege.length ? html`<ul class="ua-belege">${a.verknuepft.map((x) => html`<li>${icon('file', 16)}
           <span class="ua-name" title="${x.titel}, zugeordnet beim Verbuchen">${x.titel}</span><span class="ua-gr">aus dem Programm</span>
-          <a class="blatt-link" href="${x.url}" target="_blank" rel="noopener" aria-label="${x.titel} ansehen">Ansehen</a></li>`)}${a.belege.map((x) => html`<li>${icon('file', 16)}
+          <a class="blatt-link" href="${x.url}" target="_blank" rel="noopener" data-vorschau="umsatz-${b.id}" data-name="${x.titel}" aria-label="${x.titel} ansehen">Ansehen</a></li>`)}${a.belege.map((x) => html`<li>${icon('file', 16)}
           <span class="ua-name" title="${x.name}, angeheftet von ${x.von}, ${wann(x.am)}">${x.name}</span><span class="ua-gr">${groesse(x.size)}</span>
-          <a class="blatt-link" href="/api/umsatz-beleg?id=${x.id}" target="_blank" rel="noopener" aria-label="${x.name} ansehen">Ansehen</a>
+          <a class="blatt-link" href="/api/umsatz-beleg?id=${x.id}" target="_blank" rel="noopener" data-vorschau="umsatz-${b.id}" data-name="${x.name}" aria-label="${x.name} ansehen">Ansehen</a>
           ${darf ? html`<button type="button" class="ua-weg" data-weg="${x.id}" aria-label="${x.name} entfernen">${icon('trash', 16)}</button>` : ''}</li>`)}</ul>`
           : darf ? '' : html`<p class="ua-stand">Kein Beleg angeheftet.</p>`}
         ${darf ? html`<button type="button" class="ua-ablage" data-anheften>${icon('clip', 16)}<span>Beleg anheften: PDF, PNG oder JPG hierher ziehen oder auswählen</span></button>

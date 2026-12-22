@@ -1421,6 +1421,46 @@ table.blatt-tab tr:focus-visible { outline: 2px solid var(--teal); outline-offse
 .ua-ablage:hover, .ua-ablage.ist-ziel { border-color: var(--navy); color: var(--ink); background: var(--surface-2); }
 .ua-ablage:disabled { opacity: 0.5; cursor: progress; }
 
+/* ---------- Vorschaufenster für Belege (vorschau.js, ab 0.82): Kopf, Bühne mit dem Beleg, Leiste mit allen Belegen ---------- */
+dialog#preview.vs[open] { display: flex; flex-direction: column; width: min(1040px, 96vw); height: 92vh; max-height: 92vh; }
+#preview.vs .dialog-head { gap: 8px; padding: 12px 12px 12px 24px; }
+#preview.vs .dialog-head h2 { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
+.vs-name, .vs-zusatz { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vs-zusatz { font-size: 13px; font-weight: 400; color: var(--muted); }
+.vs-aktionen { flex: none; display: flex; align-items: center; gap: 4px; }
+.vs-reihe { display: flex; align-items: center; margin-right: 8px; padding-right: 12px; border-right: 1px solid var(--line); }
+.vs-zaehler { min-width: 64px; font-size: 13px; color: var(--muted); text-align: center; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#preview.vs .dialog-body { flex: 1 1 auto; min-height: 0; max-height: none; padding: 0; gap: 0; overflow: hidden; }
+.vs-buehne { flex: 1 1 auto; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; background: var(--bg); }
+.vs-buehne > * { grid-area: 1 / 1; }
+.vs-buehne > iframe { place-self: stretch; width: 100%; height: 100%; border: 0; }
+.vs-hinweis { max-width: 36em; padding: 24px; font-size: 14px; color: var(--muted); text-align: center; }
+.vs-bild { max-width: calc(100% - 48px); max-height: calc(100% - 48px); object-fit: contain; background: #fff; border-radius: 2px; box-shadow: var(--shadow-float); }
+.vs-leiste { flex: none; display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 12px 0 8px; border-top: 1px solid var(--line); }
+.vs-blaetter { flex: 1 1 auto; min-width: 0; align-self: stretch; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: thin;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent); }   /* am Rand: es geht weiter */
+.vs-blatt { flex: none; display: flex; align-items: center; max-width: 260px; }
+.vs-blatt > [data-vs-zu] { display: flex; flex-direction: column; justify-content: center; align-self: stretch; min-width: 0; padding: 8px 12px; border: 0; border-top: 2px solid transparent;
+  background: none; font: inherit; text-align: left; color: var(--muted); cursor: pointer; transition: color 0.15s var(--ease), border-color 0.15s var(--ease); }
+.vs-blatt > [data-vs-zu]:hover, .vs-blatt > [aria-current="true"] { color: var(--ink); }
+.vs-blatt > [aria-current="true"] { border-top-color: var(--navy); }
+.vs-blatt-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
+.vs-blatt-hinweis { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.vs-knoepfe { flex: none; display: flex; align-items: center; gap: 8px; }
+.vs-frage { flex-wrap: wrap; justify-content: space-between; padding: 8px 12px 8px 24px; }
+.vs-frage p { flex: 1 1 280px; margin: 0; font-size: 14px; color: var(--ink); }
+.vs-frage .vs-knoepfe { margin-left: auto; }
+@media (max-width: 640px) {
+  dialog#preview.vs[open] { width: 100vw; height: 100dvh; max-height: 100dvh; }
+  #preview.vs .dialog-head { flex-wrap: wrap; row-gap: 4px; padding: 8px 8px 8px 16px; }
+  #preview.vs .dialog-head [data-close] { order: 1; }
+  .vs-aktionen { order: 2; flex: 1 1 100%; justify-content: flex-end; }
+  .vs-reihe { margin-right: auto; border-right: 0; padding-right: 0; }
+  .vs-bild { max-width: calc(100% - 32px); max-height: calc(100% - 32px); }
+  .vs-blatt { max-width: 208px; }
+  .vs-frage { padding-left: 16px; }
+}
+
 .vb-zurueck { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 4px -4px; padding: 0; border: 0; background: none; font: inherit; font-size: 14px; color: var(--ink-2); cursor: pointer; }
 .vb-zurueck:hover { color: var(--navy); }
 .vb-tasten { margin: 0; font-size: 14px; color: var(--ink-2); }
