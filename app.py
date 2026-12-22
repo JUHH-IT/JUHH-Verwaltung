@@ -79,7 +79,7 @@ FREI_MIN=64*1024**2    # Reserve nach der größten temporären Kopie unter DATA
 # im Notfall/Wartung auch ohne „Sicherheit ändern“ – bewusst ohne /api/password: ein übernommenes Konto soll die echte Person nicht aussperren
 SPERRE_FREI_POST=('/api/logout','/api/bestaetigen','/api/notfall-an')
 PUBLIC_PATHS=('/api/login',)   # ohne Sitzung erreichbar
-UPLOAD_PATHS=('/api/members-preview','/api/gliederung-vorschau','/api/sepa-vorschau','/api/sepa-begleitzettel','/api/rpj-import-vorschau','/api/einvoice','/api/bill','/api/kasse-beleg','/api/umsatz-beleg','/api/bill-beleg','/api/preview-bank','/api/preview-master','/api/preview-kv-master')
+UPLOAD_PATHS=('/api/members-preview','/api/gliederung-vorschau','/api/sepa-vorschau','/api/sepa-begleitzettel','/api/rpj-import-vorschau','/api/einvoice','/api/bill','/api/kasse-beleg','/api/beleg','/api/preview-bank','/api/preview-master','/api/preview-kv-master')
 MAX_JSON_WERTE=100_000   # Strukturzeichen { [ , je Anfrage: leere Objekte brauchen in json.loads rund 25 Byte je Byte (größte echte Liste ~30 000)
 TAILNET=[ipaddress.ip_network('100.64.0.0/10'),ipaddress.ip_network('fd7a:115c:a1e0::/48')]
 SESSION_HOURS=8        # höchstens so lange gilt eine Anmeldung
@@ -93,13 +93,13 @@ def backups_dir(): return BACKUPS or DATA.parent/'Sicherungen'
 def save_receipt(store,table,rid,number,filename,suffix,raw):
     """Beleg (Eingangsrechnung, Kassenbeleg oder Beleg am Kontoumsatz) in Daten/Belege speichern – nie einen vorhandenen überschreiben.
     Der Dateiname ist immer die vom Programm vergebene Nummer (`E-JJJJ-nnnn`, `<Kürzel der Kasse>-JJJJ-nnnn`, `Umsatz-<Umsatz>-<Beleg>`,
-    `Eingang-<Eingangsrechnung>-<Beleg>`) mit
+    `Eingang-<Eingangsrechnung>-<Beleg>`, `Kasse-<Kassenbeleg>-<Beleg>`) mit
     geprüfter Endung, nie ein Pfad.
     Den Namen bekommt erst die vollständige Datei: sie entsteht versteckt (`.teilweise-…`, Spiegel und Sicherungs-ZIP überspringen
     Punkt-Dateien) und wird nach fsync per os.link unter ihren Namen gestellt. Scheitert etwas, bleibt keine Datei zurück und die Zeile
     verliert ihren Beleg (ValueError – Aufrufer wie belege.anheften entfernen ihre Zeile); scheitert auch das, nennt die Zeile eine
     fehlende Datei („Beleg fehlt“), nie einen halben Beleg."""
-    if not re.fullmatch(r'[A-Z]{1,4}-[0-9]{4}-[0-9]{4,}|(Umsatz|Eingang)-[0-9]+-[0-9]+',number) or filename!=number+suffix or suffix not in verbindlichkeiten.FILE_TYPES:
+    if not re.fullmatch(r'[A-Z]{1,4}-[0-9]{4}-[0-9]{4,}|(Umsatz|Eingang|Kasse)-[0-9]+-[0-9]+',number) or filename!=number+suffix or suffix not in verbindlichkeiten.FILE_TYPES:
         with store.db: store.db.execute(f'UPDATE {table} SET attachment=NULL WHERE id=?',(rid,))
         raise ValueError(f'{number} ist erfasst, der Beleg konnte aber nicht gespeichert werden.')
     def weg(*pfade):
@@ -826,9 +826,9 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Beleg nicht gefunden.')
                     return self.send(200,target.read_bytes(),verbindlichkeiten.FILE_TYPES[target.suffix][1],inline=target.name)
                 if path=='/api/umsatz-akte': return self.send(200,umsatzakte.akte(store,int(query['id'][0])))
-                if path=='/api/bill-belege': return self.send(200,belege.eingangsrechnung(store,int(query['id'][0])))   # Vorschaufenster (0.81)
-                if path in ('/api/umsatz-beleg','/api/bill-beleg'):
-                    b=belege.beleg(store,belege.UMSATZ if path=='/api/umsatz-beleg' else belege.RECHNUNG,int(query['id'][0]),DATA/'Belege')
+                if path=='/api/belege': return self.send(200,belege.alle(store,belege.traeger(query.get('art',[None])[0]),int(query['id'][0])))   # Vorschaufenster (0.81)
+                if path=='/api/beleg':
+                    b=belege.beleg(store,belege.traeger(query.get('art',[None])[0]),int(query['id'][0]),DATA/'Belege')
                     if not b['pfad']: raise ValueError('Beleg nicht gefunden.')
                     return self.send(200,b['pfad'].read_bytes(),verbindlichkeiten.FILE_TYPES[b['pfad'].suffix][1],inline=b['pfad'].name)
                 if path=='/api/bill-file':
@@ -1426,15 +1426,15 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/book': store.book(int(data['id']),data['parts'],actor,data.get('learn') is True,data.get('confirm_no_bill') is True)
             elif path=='/api/park': workflow.park(store,int(data['id']),data.get('reason',''),actor)
             elif path=='/api/umsatz-notiz': result={'notiz':umsatzakte.notiz(store,data.get('id'),data.get('text'),actor)}
-            elif path in ('/api/umsatz-beleg','/api/bill-beleg'):   # weitere Belege an Eingangsrechnungen ab 0.81
-                t=belege.UMSATZ if path=='/api/umsatz-beleg' else belege.RECHNUNG;f=data.get('file')
+            elif path=='/api/beleg':   # weitere Belege an Kontoumsatz, Eingangsrechnung, Kassenbeleg (0.81)
+                t=belege.traeger(data.get('art'));f=data.get('file')
                 if not isinstance(f,dict) or not isinstance(f.get('name'),str) or not isinstance(f.get('content'),str): raise ValueError('Bitte eine Datei auswählen.')
                 suffix,raw=belege.datei(f['name'],f['content'])
                 result={'id':belege.anheften(store,t,data.get('id'),f.get('name',''),suffix,len(raw),actor,
                                              lambda rid,nummer,filename: save_receipt(store,t.tabelle,rid,nummer,filename,suffix,raw))}
-            elif path in ('/api/umsatz-beleg-entfernen','/api/bill-beleg-entfernen'):
-                t=belege.UMSATZ if path=='/api/umsatz-beleg-entfernen' else belege.RECHNUNG
-                result={t.spalte:belege.entfernen(store,t,data.get('id'),DATA/'Belege',actor)}
+            elif path=='/api/beleg-entfernen':
+                t=belege.traeger(data.get('art'))
+                result={'art':t.art,'id':belege.entfernen(store,t,data.get('id'),DATA/'Belege',actor)}
             elif path=='/api/umsatz-ungueltig': workflow.ungueltig(store,int(data['id']),data.get('reason',''),actor)   # 0.55: doppelt importierter Kontoumsatz
             elif path=='/api/umsatz-gueltig': workflow.gueltig(store,int(data['id']),actor)
             elif path=='/api/forget': workflow.forget(store,int(data['id']),actor)

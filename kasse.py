@@ -77,6 +77,10 @@ def init(db):
         db.execute('ALTER TABLE bank ADD COLUMN kasse INTEGER NOT NULL DEFAULT 0')
         changed = True
     db.execute('CREATE INDEX IF NOT EXISTS bank_ledger ON bank(ledger,booked)')
+    # additiv (0.81): weitere Belege eines Kassenbelegs neben bank.attachment (belege.KASSE)
+    db.execute('CREATE TABLE IF NOT EXISTS kasse_belege(id INTEGER PRIMARY KEY AUTOINCREMENT,bank_id INTEGER NOT NULL REFERENCES bank(id),'
+               'name TEXT NOT NULL,attachment TEXT,size INTEGER NOT NULL,von TEXT,am TEXT)')
+    db.execute('CREATE INDEX IF NOT EXISTS kasse_belege_bank ON kasse_belege(bank_id)')
     db.execute('CREATE TABLE IF NOT EXISTS kassen(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE,account TEXT NOT NULL UNIQUE,'
                "prefix TEXT NOT NULL UNIQUE,start TEXT NOT NULL,art TEXT NOT NULL DEFAULT 'bar',aktiv INTEGER NOT NULL DEFAULT 1)")
     have = [c[1] for c in db.execute('PRAGMA table_info(kassen)')]

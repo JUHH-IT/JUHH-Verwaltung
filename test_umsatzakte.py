@@ -480,43 +480,44 @@ class ServerTests(unittest.TestCase):
             return cm.exception.code, json.load(cm.exception).get('error', '')
 
         self.assertEqual(fehler(f'/api/umsatz-akte?id={self.bank}')[0], 401)        # ohne Sitzung nichts
-        self.assertEqual(fehler('/api/umsatz-beleg?id=1')[0], 401)
+        self.assertEqual(fehler('/api/beleg?art=umsatz&id=1')[0], 401)
         csrf = json.load(request('/api/login', {'name': 'Schatzmeisterin Test', 'password': test_server.PASSWORT}))['csrf']
         datei = {'name': 'Rechnung Saal.pdf', 'content': b64(PDF)}
-        for path, data in (('/api/umsatz-notiz', {'id': self.bank, 'text': 'x'}), ('/api/umsatz-beleg', {'id': self.bank, 'file': datei}),
-                           ('/api/umsatz-beleg-entfernen', {'id': 1})):
+        for path, data in (('/api/umsatz-notiz', {'id': self.bank, 'text': 'x'}), ('/api/beleg', {'art': 'umsatz', 'id': self.bank, 'file': datei}),
+                           ('/api/beleg-entfernen', {'art': 'umsatz', 'id': 1})):
             self.assertEqual(fehler(path, data)[0], 403, path)                       # ohne CSRF
         self.assertEqual(json.load(request('/api/umsatz-notiz', {'id': self.bank, 'text': 'Beleg folgt'}, csrf))['notiz']['von'], 'Schatzmeisterin Test')
-        eins = json.load(request('/api/umsatz-beleg', {'id': self.bank, 'file': datei}, csrf))['id']
-        zwei = json.load(request('/api/umsatz-beleg', {'id': self.bank, 'file': {'name': 'bon.png', 'content': b64(b'\x89PNG Bild')}}, csrf))['id']
+        eins = json.load(request('/api/beleg', {'art': 'umsatz', 'id': self.bank, 'file': datei}, csrf))['id']
+        zwei = json.load(request('/api/beleg', {'art': 'umsatz', 'id': self.bank, 'file': {'name': 'bon.png', 'content': b64(b'\x89PNG Bild')}}, csrf))['id']
         akte = json.load(request(f'/api/umsatz-akte?id={self.bank}'))
         self.assertEqual((akte['notiz']['text'], [x['name'] for x in akte['belege']]), ('Beleg folgt', ['Rechnung Saal.pdf', 'bon.png']))
-        antwort = request(f'/api/umsatz-beleg?id={eins}')
+        antwort = request(f'/api/beleg?art=umsatz&id={eins}')
         self.assertEqual((antwort.read(), antwort.headers['Content-Type'], antwort.headers['Content-Disposition']),
                          (PDF, 'application/pdf', f'inline; filename="Umsatz-{self.bank}-{eins}.pdf"'))
         self.assertEqual(antwort.headers['X-Content-Type-Options'], 'nosniff')
-        self.assertEqual(request(f'/api/umsatz-beleg?id={zwei}').headers['Content-Type'], 'image/png')
+        self.assertEqual(request(f'/api/beleg?art=umsatz&id={zwei}').headers['Content-Type'], 'image/png')
+        self.assertEqual([x['name'] for x in json.load(request(f'/api/belege?art=umsatz&id={self.bank}'))['belege']], ['Rechnung Saal.pdf', 'bon.png'])
         self.assertEqual(sorted(f.name for f in (app.DATA / 'Belege').iterdir()), [f'Umsatz-{self.bank}-{eins}.pdf', f'Umsatz-{self.bank}-{zwei}.png'])
         for kaputt in ('text', 7, ['x'], {'name': 7, 'content': 'x'}, {'name': 'a.pdf'}, None):   # früher 500 (Prüfung 0.58)
-            self.assertEqual(fehler('/api/umsatz-beleg', {'id': self.bank, 'file': kaputt}, csrf)[0], 400, kaputt)
+            self.assertEqual(fehler('/api/beleg', {'art': 'umsatz', 'id': self.bank, 'file': kaputt}, csrf)[0], 400, kaputt)
         self.assertEqual(fehler(f'/api/umsatz-akte?id={2 ** 70}')[0], 400)
-        self.assertEqual(fehler(f'/api/umsatz-beleg?id={2 ** 70}')[0], 400)
+        self.assertEqual(fehler(f'/api/beleg?art=umsatz&id={2 ** 70}')[0], 400)
         zeile = [b for b in json.load(request('/api/data?year=2026'))['bank'] if b['id'] == self.bank][0]
         self.assertEqual((zeile['hat_notiz'], zeile['belege']), (True, 2))
         for name, raw, teil in (('a.xml', b'<x/>', 'PDF, PNG oder JPG'), ('a.pdf', b'kein pdf', 'passt nicht'), ('a.exe', PDF, 'PDF, PNG oder JPG')):
-            self.assertIn(teil, fehler('/api/umsatz-beleg', {'id': self.bank, 'file': {'name': name, 'content': b64(raw)}}, csrf)[1])
-        self.assertEqual(fehler('/api/umsatz-beleg', {'id': self.bank, 'file': {'name': 'gross.pdf', 'content': b64(b'%PDF' + b'0' * 10_000_000)}}, csrf),
+            self.assertIn(teil, fehler('/api/beleg', {'art': 'umsatz', 'id': self.bank, 'file': {'name': name, 'content': b64(raw)}}, csrf)[1])
+        self.assertEqual(fehler('/api/beleg', {'art': 'umsatz', 'id': self.bank, 'file': {'name': 'gross.pdf', 'content': b64(b'%PDF' + b'0' * 10_000_000)}}, csrf),
                          (400, 'Beleg ist zu groß (höchstens 10 MB).'))
         for fremd in (self.kasse, 999999, 'x', None):                                # Kassenbeleg, unbekannt, keine Kennung
-            self.assertEqual(fehler('/api/umsatz-beleg', {'id': fremd, 'file': datei}, csrf)[0], 400)
+            self.assertEqual(fehler('/api/beleg', {'art': 'umsatz', 'id': fremd, 'file': datei}, csrf)[0], 400)
             self.assertEqual(fehler('/api/umsatz-notiz', {'id': fremd, 'text': 'x'}, csrf)[0], 400)
         for fremd in (999999, 'x', None, True):                                      # kein Beleg mit dieser Kennung
-            self.assertEqual(fehler('/api/umsatz-beleg-entfernen', {'id': fremd}, csrf)[0], 400)
-        for adresse in (f'/api/umsatz-akte?id={self.kasse}', '/api/umsatz-akte?id=abc', '/api/umsatz-beleg?id=999999', '/api/umsatz-beleg?id=abc'):
+            self.assertEqual(fehler('/api/beleg-entfernen', {'art': 'umsatz', 'id': fremd}, csrf)[0], 400)
+        for adresse in (f'/api/umsatz-akte?id={self.kasse}', '/api/umsatz-akte?id=abc', '/api/beleg?art=umsatz&id=999999', '/api/beleg?art=umsatz&id=abc'):
             self.assertEqual(fehler(adresse)[0], 400, adresse)
         self.assertEqual(sorted(f.name for f in (app.DATA / 'Belege').iterdir()), [f'Umsatz-{self.bank}-{eins}.pdf', f'Umsatz-{self.bank}-{zwei}.png'])   # nichts Abgelehntes abgelegt
-        self.assertEqual(json.load(request('/api/umsatz-beleg-entfernen', {'id': eins}, csrf)), {'bank_id': self.bank})
-        self.assertEqual(fehler(f'/api/umsatz-beleg?id={eins}'), (400, 'Beleg nicht gefunden.'))
+        self.assertEqual(json.load(request('/api/beleg-entfernen', {'art': 'umsatz', 'id': eins}, csrf)), {'art': 'umsatz', 'id': self.bank})
+        self.assertEqual(fehler(f'/api/beleg?art=umsatz&id={eins}'), (400, 'Beleg nicht gefunden.'))
         self.assertEqual([f.name for f in (app.DATA / 'Belege').iterdir()], [f'Umsatz-{self.bank}-{zwei}.png'])
         self.assertEqual(fehler('/api/kontoumsaetze.zip?year=2026')[0], 428)       # ab 0.66: alle Belege eines Zeitraums nur mit Passwortbestätigung
         request('/api/bestaetigen', {'password': test_server.PASSWORT}, csrf)

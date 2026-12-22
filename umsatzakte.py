@@ -4,7 +4,7 @@ Eigene Tabellen, damit `bank` bleibt, wie sie ist (`bank.note` trägt weiter den
 - `umsatz_notizen`: eine Notiz je Umsatz, mit wer und wann.
 - `umsatz_belege`: beliebig viele Dateien je Umsatz (`Umsatz-<Umsatz>-<Beleg>.<Endung>` in Daten/Belege); Anheften, Ansehen und
   Entfernen ab 0.81 in belege.py (Träger `belege.UMSATZ`), gemeinsam mit den Belegen der Eingangsrechnungen.
-Nur Kontoumsätze (`ledger='bank'`); Kassenbelege tragen ihren Beleg in `bank.attachment` (kasse.py).
+Nur Kontoumsätze (`ledger='bank'`); Kassenbelege haben ihren Hauptbeleg in `bank.attachment` und weitere in `kasse_belege` (belege.KASSE).
 Ab 0.66 (Wunsch Lennert Gust 08.12.2026) hängen zugeordnete Ausgangs- und Eingangsrechnungen von selbst am Umsatz (`verknuepfte`):
 abgeleitet aus der geltenden Zuordnung, nie als Kopie gespeichert – nach einem Storno ist der Beleg wieder weg.
 """
@@ -69,7 +69,7 @@ def verknuepfte(store, bid=None):
         if r[4]:
             docs.append({'art': 'eingangsrechnung', 'titel': titel, 'url': f'/api/bill-file?id={r[1]}' + ('&view=1' if r[4].lower().endswith('.xml') else ''),
                          'bill': r[1], 'attachment': r[4]})
-        docs += [{'art': 'eingangsrechnung', 'titel': f'{titel} – {Path(g[2]).stem}', 'url': f'/api/bill-beleg?id={g[1]}', 'bill': r[1], 'attachment': g[3]}
+        docs += [{'art': 'eingangsrechnung', 'titel': f'{titel} – {Path(g[2]).stem}', 'url': f'/api/beleg?art=rechnung&id={g[1]}', 'bill': r[1], 'attachment': g[3]}
                  for g in weitere.get(r[1], [])]   # ohne Endung: im ZIP der Kontoumsätze folgt die Endung der Datei
     return out
 

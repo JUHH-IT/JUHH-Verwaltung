@@ -1,11 +1,14 @@
-"""Angeheftete Belege an Kontoumsätzen (ab 0.58, REGELN Nr. 40) und an Eingangsrechnungen (ab 0.81, REGELN Nr. 56) – ein Register
-der Belegträger statt zweier Kopien (Wunsch Lennert Gust 22.12.2026: mehrere Belege je Eingangsrechnung und Auslagenerstattung).
+"""Angeheftete Belege an Kontoumsätzen (ab 0.58, REGELN Nr. 40), an Eingangsrechnungen und an Kassenbelegen (ab 0.81, REGELN Nr. 56) –
+ein Register der Belegträger statt einer Kopie je Träger (Wunsch Lennert Gust 22.12.2026: mehrere Belege je Eingangsrechnung und
+Auslagenerstattung; Kassenbelege „ja, als Option“).
 
-Jeder Träger hat eine Tabelle derselben Form (`umsatz_belege`, `bill_belege`): beliebig viele Dateien je Träger, höchstens
+Jeder Träger hat eine Tabelle derselben Form (`umsatz_belege`, `bill_belege`, `kasse_belege`): beliebig viele Dateien je Träger, höchstens
 `MAX_BELEGE`. Die Datei liegt in Daten/Belege unter `attachment` (`<Präfix>-<Träger>-<Beleg>.<Endung>`; die Belegnummer wird nie neu
 vergeben, weil die Sicherung vorhandene Dateien nicht überschreibt), `name` ist der Dateiname beim Anheften.
 Geprüft wird die Datei mit `verbindlichkeiten.check_file`, gespeichert von `app.save_receipt` – wie alle Belege. Nur PDF, PNG und JPG:
-die E-Rechnung (XML) bleibt der Beleg, mit dem die Eingangsrechnung erfasst wird (`bills.attachment`, der Hauptbeleg).
+die E-Rechnung (XML) bleibt der Beleg, mit dem die Eingangsrechnung erfasst wird. Der Beleg, mit dem eine Eingangsrechnung bzw. ein
+Kassenbeleg erfasst wird (`bills.attachment`, `bank.attachment`), ist der Hauptbeleg: er steht in keiner dieser Tabellen und wird nie
+entfernt. Ein Kontoumsatz hat keinen. Welcher Träger zu einer Anfrage gehört, sagt allein `traeger`.
 """
 from dataclasses import dataclass
 from datetime import datetime
@@ -19,17 +22,32 @@ ARTEN = ('.pdf', '.png', '.jpg', '.jpeg')
 
 @dataclass(frozen=True)
 class Traeger:
-    """Woran Belege hängen: Tabelle, Spalte mit der Kennung des Trägers, Präfix des Dateinamens, Wort für Protokoll und Meldungen,
-    SQL, das den Träger findet."""
+    """Woran Belege hängen: Art in Anfragen, Tabelle, Spalte mit der Kennung des Trägers, Präfix des Dateinamens, Wort für Protokoll
+    und Meldungen, SQL, das den Träger findet und Titel, Zusatz und Hauptbeleg (Datei oder NULL) für das Vorschaufenster liefert, und
+    die Adresse des Hauptbelegs (`{}` = Kennung des Trägers)."""
+    art: str
     tabelle: str
     spalte: str
     praefix: str
     wort: str
     finden: str
+    haupt: str = ''
 
 
-UMSATZ = Traeger('umsatz_belege', 'bank_id', 'Umsatz', 'Kontoumsatz', "SELECT id FROM bank WHERE id=? AND ledger='bank'")   # Kassenbelege: bank.attachment
-RECHNUNG = Traeger('bill_belege', 'bill_id', 'Eingang', 'Eingangsrechnung', 'SELECT id FROM bills WHERE id=?')
+UMSATZ = Traeger('umsatz', 'umsatz_belege', 'bank_id', 'Umsatz', 'Kontoumsatz',
+                 "SELECT strftime('%d.%m.%Y',booked),COALESCE(name,''),NULL FROM bank WHERE id=? AND ledger='bank'")
+RECHNUNG = Traeger('rechnung', 'bill_belege', 'bill_id', 'Eingang', 'Eingangsrechnung', 'SELECT number,creditor,attachment FROM bills WHERE id=?',
+                   '/api/bill-file?id={}')
+KASSE = Traeger('kasse', 'kasse_belege', 'bank_id', 'Kasse', 'Kassenbeleg',
+                "SELECT bank_ref,COALESCE(name,reference,''),attachment FROM bank WHERE id=? AND ledger='cash'", '/api/kasse-datei?id={}')
+TRAEGER = {t.art: t for t in (UMSATZ, RECHNUNG, KASSE)}
+
+
+def traeger(art):
+    """Träger zur Art einer Anfrage ('umsatz', 'rechnung', 'kasse') – die einzige Übersetzung; jede andere Angabe: ValueError."""
+    if not isinstance(art, str) or art not in TRAEGER:
+        raise ValueError('Ungültige Angaben.')
+    return TRAEGER[art]
 
 
 def _jetzt():
@@ -41,11 +59,13 @@ def _kennung(rid):
 
 
 def pruefen(store, t, tid):
-    """Kennung eines Trägers prüfen: ganze Zahl, die es als Träger gibt – sonst ValueError."""
+    """Kennung eines Trägers prüfen: ganze Zahl, die es als Träger gibt – sonst ValueError. → (Titel, Zusatz, Hauptbeleg) aus `t.finden`"""
     if not _kennung(tid):
         raise ValueError('Ungültige Angaben.')
-    if not store.db.execute(t.finden, (tid,)).fetchone():
+    zeile = store.db.execute(t.finden, (tid,)).fetchone()
+    if not zeile:
         raise ValueError(f'{t.wort} nicht gefunden.')
+    return zeile
 
 
 def datei(name, content_b64):
@@ -82,19 +102,18 @@ def liste(store, t, tid):
     return store.rows(f'SELECT id,name,size,von,am FROM {t.tabelle} WHERE {t.spalte}=? ORDER BY id', (tid,))
 
 
-def eingangsrechnung(store, bill_id):
-    """Alle Belege einer Eingangsrechnung für das Vorschaufenster: zuerst der Hauptbeleg (`haupt`, ohne Kennung; E-Rechnung als
-    Sichtfassung), dann die weiteren – je mit Adresse zum Ansehen und Art 'pdf', 'bild' oder 'xml'."""
-    pruefen(store, RECHNUNG, bill_id)
-    r = store.db.execute('SELECT id,number,kind,creditor,attachment FROM bills WHERE id=?', (bill_id,)).fetchone()
+def alle(store, t, tid):
+    """Alle Belege eines Trägers für das Vorschaufenster: Kopfzeile (`titel`, `zusatz`) und zuerst der Hauptbeleg (`haupt`, ohne
+    Kennung; E-Rechnung als Sichtfassung), dann die weiteren – je mit Adresse zum Ansehen und Art 'pdf', 'bild' oder 'xml'."""
+    titel, zusatz, datei = pruefen(store, t, tid)
     out = []
-    if r['attachment']:
-        art = _art(r['attachment'])
-        out.append({'id': None, 'name': r['attachment'], 'haupt': True, 'url': f'/api/bill-file?id={bill_id}' + ('&view=1' if art == 'xml' else ''), 'art': art})
-    for x in store.rows('SELECT id,name,size,von,am,attachment FROM bill_belege WHERE bill_id=? ORDER BY id', (bill_id,)):
+    if datei:
+        art = _art(datei)
+        out.append({'id': None, 'name': datei, 'haupt': True, 'url': t.haupt.format(tid) + ('&view=1' if art == 'xml' else ''), 'art': art})
+    for x in store.rows(f'SELECT id,name,size,von,am,attachment FROM {t.tabelle} WHERE {t.spalte}=? ORDER BY id', (tid,)):
         art = _art(x.pop('attachment'))   # nicht nach `name`: der ist auf 120 Zeichen gekürzt
-        out.append({**x, 'haupt': False, 'url': f"/api/bill-beleg?id={x['id']}", 'art': art})
-    return {'rechnung': {k: r[k] for k in ('id', 'number', 'kind', 'creditor')}, 'belege': out}
+        out.append({**x, 'haupt': False, 'url': f"/api/beleg?art={t.art}&id={x['id']}", 'art': art})
+    return {'kopf': {'titel': titel, 'zusatz': zusatz}, 'belege': out}
 
 
 def _art(datei):
