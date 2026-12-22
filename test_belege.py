@@ -1,19 +1,26 @@
 """Mehrere Belege je Eingangsrechnung und Auslagenerstattung (0.82, REGELN Nr. 57, Wunsch Lennert Gust 22.12.2026): weitere Belege
 neben dem Hauptbeleg, Abruf für das Vorschaufenster, Wege des Servers mit Rechten und die Zahl in den Gesamtdaten. Nur erfundene Daten."""
 import base64
+import csv
 import http.cookiejar
+import io
 import json
 import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
+import zipfile
 from pathlib import Path
 
 import app
 import belege
+import bereinigung
+import berichte
+import freigabe
 import rollen
 import test_server   # Passwort und schnelles Hashing der Tests
+import umsatzakte
 import verbindlichkeiten
 import zugang
 from core import Store
@@ -124,6 +131,68 @@ class RechnungsbelegTests(Basis):
         for fremd in (9999, 'x', None):
             with self.assertRaises(ValueError):
                 belege.eingangsrechnung(self.s, fremd)
+
+
+class VerbraucherTests(Basis):
+    """Überall, wo das Programm fragt, ob eine Eingangsrechnung einen Beleg hat, zählen weitere Belege mit – auch ohne Hauptbeleg."""
+    def bezahlt(self, bill, betrag, tag='2026-06-01'):
+        raw = f'Datum;Betrag;Name;Verwendungszweck;Bankreferenz\n{tag};-{betrag};Druckerei Muster GmbH;RE-{betrag};u{betrag}\n'.encode()
+        self.s.import_bank(self.s.preview_bank(raw, f'auszug-{betrag}.csv'), [2], 'Test')
+        bid = self.s.db.execute('SELECT MAX(id) FROM bank').fetchone()[0]
+        self.s.book(bid, [{'amount': f'-{betrag}', 'bill_id': bill}], 'Test')
+        return bid
+
+    def test_kontoumsatz_kennt_die_weiteren_belege(self):
+        (haupt, nummer), (nur_weitere, nummer2), (ohne, _) = self.rechnung('40'), self.rechnung('45', None), self.rechnung('50', None)
+        quittung = self.anheften(haupt, 'Quittung Taxi.pdf')
+        bon = self.anheften(nur_weitere, 'Bon.png', PNG)
+        a, b, c = self.bezahlt(haupt, '40'), self.bezahlt(nur_weitere, '45'), self.bezahlt(ohne, '50')
+        self.assertEqual(umsatzakte.akte(self.s, a)['verknuepft'], [
+            {'art': 'eingangsrechnung', 'titel': f'Eingangsrechnung {nummer}', 'url': f'/api/bill-file?id={haupt}'},
+            {'art': 'eingangsrechnung', 'titel': f'Eingangsrechnung {nummer} – Quittung Taxi', 'url': f'/api/bill-beleg?id={quittung}'}])
+        self.assertEqual(umsatzakte.akte(self.s, b)['verknuepft'],
+                         [{'art': 'eingangsrechnung', 'titel': f'Eingangsrechnung {nummer2} – Bon', 'url': f'/api/bill-beleg?id={bon}'}])
+        zeilen = {x['id']: x for x in self.s.snapshot(2026)['bank']}
+        self.assertEqual([(zeilen[i]['belege'], zeilen[i]['ohne_beleg']) for i in (a, b, c)], [(2, False), (1, False), (0, True)])
+        self.assertEqual(umsatzakte.ohne_beleg(self.s, 2026), 1)
+        out = io.BytesIO()                                                           # Kontoumsätze als ZIP nehmen sie mit
+        berichte.umsatz_paket(self.s, 2026, None, self.ordner.parent, out)
+        z = zipfile.ZipFile(out)
+        self.assertEqual(sorted(n.split('/Belege/', 1)[1] for n in z.namelist() if '/Belege/' in n),
+                         [f'2026-06-01_0001-1_Eingangsrechnung {nummer}.pdf', f'2026-06-01_0001-2_Eingangsrechnung {nummer} _ Quittung Taxi.pdf',
+                          f'2026-06-01_0002-1_Eingangsrechnung {nummer2} _ Bon.png'])
+
+    def test_pruefpaket_und_freigabe(self):
+        (haupt, nummer), (nur_weitere, nummer2), (ohne, nummer3) = self.rechnung('40'), self.rechnung('45', None), self.rechnung('50', None)
+        self.anheften(haupt, 'Quittung Taxi.pdf')
+        self.anheften(haupt, 'Foto.png', PNG)
+        weg = self.anheften(nur_weitere, 'Bon.jpg', JPG)
+        self.anheften(nur_weitere, 'Beleg.pdf')
+        (self.ordner / f'Eingang-{nur_weitere}-{weg}.jpg').unlink()
+        out = io.BytesIO()
+        berichte.audit_package(self.s, 2026, self.ordner.parent, out)
+        z = zipfile.ZipFile(out)
+        dateien = {n.split('/', 1)[1]: z.read(n) for n in z.namelist()}
+        self.assertEqual(sorted(n for n in dateien if n.startswith('Belege/')),
+                         [f'Belege/{nummer}-2-Quittung Taxi.pdf', f'Belege/{nummer}-3-Foto.png', f'Belege/{nummer}-{nummer}.pdf', f'Belege/{nummer2}-3-Beleg.pdf'])
+        self.assertEqual(dateien[f'Belege/{nummer}-3-Foto.png'], PNG)
+        spalte = {r[0]: r[10] for r in csv.reader(io.StringIO(dateien['Eingangsrechnungen-2026.csv'].decode('utf-8-sig')), delimiter=';')}
+        self.assertEqual((spalte['Beleg'], spalte[nummer], spalte[nummer2], spalte[nummer3]), ('Belegdatei', f'{nummer}.pdf + 2 weitere', '2 weitere', 'fehlt'))
+        _, hinweise = berichte.audit_files(self.s, 2026, self.ordner.parent)
+        self.assertEqual({h for h in hinweise if 'fehlt' in h and 'Beleg' in h}, {f'Beleg fehlt: {nummer3} (Druckerei Muster GmbH)', f'Belegdatei fehlt: {nummer2} (Bon.jpg)'})
+        bericht = {b['number']: b for b in freigabe.report(self.s, 2026, 2)['bills']}
+        self.assertEqual([(bericht[n]['attachment'], 'Beleg fehlt' in bericht[n]['findings']) for n in (nummer, nummer2, nummer3)],
+                         [(True, False), (True, False), (False, True)])
+
+    def test_bereinigung_loescht_keine_eingangsrechnungen(self):
+        """Die Bereinigung löscht Eingangsrechnungen nie (eine vor dem Stichtag hält sie auf) – ihre weiteren Belege bleiben also stehen."""
+        alt, _ = self.rechnung('40')
+        self.s.db.execute("UPDATE bills SET issued='2024-12-20' WHERE id=?", (alt,))
+        self.s.db.commit()
+        self.anheften(alt)
+        with self.assertRaises(ValueError):
+            bereinigung.purge_before(self.s, '2025-01-01', 'Test')
+        self.assertEqual(len(belege.liste(self.s, belege.RECHNUNG, alt)), 1)
 
 
 class ServerTests(unittest.TestCase):

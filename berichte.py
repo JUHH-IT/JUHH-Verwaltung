@@ -697,6 +697,13 @@ def _inside(folder, name):
     return target if root in target.parents and target.is_file() else None
 
 
+def _belegdatei(b, weitere):
+    """Spalte „Belegdatei“ der Eingangsrechnungen: Hauptbeleg und Zahl der weiteren Belege, sonst „fehlt“."""
+    if not b['attachment']:
+        return f'{weitere} weitere' if weitere else 'fehlt'
+    return b['attachment'] + (f' + {weitere} weitere' if weitere else '')
+
+
 def _audit_entries(store, year, data_dir, notes):
     """Erzeugt (Dateiname, Bytes) für das Paket und ergänzt notes um automatische Prüfhinweise."""
     import erechnung
@@ -795,9 +802,12 @@ def _audit_entries(store, year, data_dir, notes):
             rechnung_pdf.render([rechnung_pdf.invoice_data(store, i['id']) for i in part])
 
     bills = sorted((b for b in verbindlichkeiten.bills(store) if b['issued'][:4] == y), key=lambda b: b['number'])
+    weitere = {}
+    for x in store.rows('SELECT * FROM bill_belege ORDER BY id'):   # weitere Belege (belege.py, 0.82)
+        weitere.setdefault(x['bill_id'], []).append(x)
     yield f'Eingangsrechnungen-{y}.csv', _csv([[b['number'], b['issued'], freigabe.KINDS.get(b['kind'], b['kind']), b['creditor'], b['ext_number'],
                                                 b['kv'], _eur(b['total']), _eur(b['paid']), _eur(b['open']), 'storniert' if b['status'] == 'cancelled' else 'erfasst',
-                                                b['attachment'] or 'fehlt',
+                                                _belegdatei(b, len(weitere.get(b['id'], []))),
                                                 'nicht nötig' if not b['approval']['required'] else 'vollständig' if b['approval']['complete'] else 'fehlt',
                                                 (b['refund'] or {}).get('member', 'Antragsdaten fehlen' if b['kind'] == 'refund' else ''),
                                                 (b['refund'] or {}).get('submitted_on', ''),
@@ -817,8 +827,14 @@ def _audit_entries(store, year, data_dir, notes):
                     yield f"Belege/{b['number']}-Sichtfassung.pdf", erechnung.view_pdf(erechnung.read(content))
                 except ValueError as e:
                     notes.append(f"E-Rechnung {b['number']} nicht lesbar: {e}")
-        else:
+        elif b['attachment'] or b['id'] not in weitere:
             notes.append(f"Beleg fehlt: {b['number']} ({b['creditor']})")
+        for k, x in enumerate(weitere.get(b['id'], []), 2):   # der Hauptbeleg ist der erste
+            datei = _inside(data_dir / 'Belege', x['attachment'] or '-')
+            if datei:
+                yield f"Belege/{b['number']}-{k}-{_safe_name(Path(x['name']).stem + datei.suffix)}", datei.read_bytes()
+            else:
+                notes.append(f"Belegdatei fehlt: {b['number']} ({x['name']})")
         if b['approval']['unapproved_paid']:
             notes.append(f"{b['number']}: ohne vollständige Freigabe angewiesen/bezahlt")
         notes += [f"{b['number']}: {n}" for n in erstattung.findings(b)]

@@ -199,7 +199,7 @@ def _findings(b):
     if b['status'] == 'cancelled':
         return []
     a, found = b['approval'], []
-    if not b['attachment']:
+    if not b['belege']:   # Hauptbeleg und weitere Belege (verbindlichkeiten.bills)
         found.append('Beleg fehlt')
     if a['unapproved_paid']:
         found.append('ohne vollständige Freigabe angewiesen/bezahlt')
@@ -225,7 +225,7 @@ def report(store, year, quarter):
     for b in rows:
         items.append({'id': b['id'], 'number': b['number'], 'issued': b['issued'], 'creditor': b['creditor'], 'ext_number': b['ext_number'],
                       'kind': b['kind'], 'total': b['total'], 'kv': b['kv'], 'titles': sorted({l['title'] for l in b['lines']}),
-                      'state': _state(b), 'cancelled': b['status'] == 'cancelled', 'attachment': bool(b['attachment']),
+                      'state': _state(b), 'cancelled': b['status'] == 'cancelled', 'attachment': bool(b['belege']),
                       'approval': b['approval'], 'findings': _findings(b)})
     live = [i for i in items if not i['cancelled']]
     reviews = _reviews(store, year, quarter)

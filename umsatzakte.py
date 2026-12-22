@@ -10,14 +10,17 @@ abgeleitet aus der geltenden Zuordnung, nie als Kopie gespeichert – nach einem
 """
 from datetime import datetime
 
+from pathlib import Path
+
 import belege
 import kasse
+import verbindlichkeiten
 
 MAX_NOTIZ = 1000
 NOTIZ_KURZ = 120   # so viel der Notiz steht in der Liste (Gesamtdaten); ganz im Umsatz
 _RUNDE = "b.id||CASE WHEN b.reversals>0 THEN '/'||b.reversals ELSE '' END"   # geltende Zuordnungsrunde, wie core.bank_source
 # Ausgabe ohne Beleg: verbuchter Ausgang im Kontoauszug, an dem keine Datei hängt und der keiner Eingangsrechnung mit Datei
-# zugeordnet ist (bei Teilbeträgen genügt eine). Offene, geparkte und ungültige Umsätze zählen nicht – sie sind noch nicht verbucht.
+# zugeordnet ist (bei Teilbeträgen genügt eine; ab 0.82 zählen auch ihre weiteren Belege). Offene, geparkte und ungültige Umsätze zählen nicht – sie sind noch nicht verbucht.
 # Ab 0.60 gilt eine Ausnahme: Der Umsatz zählt nicht, wenn die geltende Zuordnungsrunde Buchungszeilen hat und alle auf eigenen
 # Geldkonten liegen (Konto einer Kasse – Bargeld, PayPal … – oder Geldtransit 2380): das ist eine Umbuchung, keine Ausgabe; den Beleg
 # trägt der Kassenbeleg. Sobald ein Teilbetrag woandershin geht, zählt der Umsatz – und ebenso, wenn die Buchung der Runde fehlt:
@@ -26,7 +29,7 @@ _RUNDE = "b.id||CASE WHEN b.reversals>0 THEN '/'||b.reversals ELSE '' END"   # g
 _ZEILEN = f"FROM journals j JOIN entries e ON e.journal_id=j.id WHERE j.source IN ('bank:'||{_RUNDE},'resolve:'||{_RUNDE})"
 OHNE_BELEG = ("b.ledger='bank' AND b.state='booked' AND b.amount<0 "
               "AND NOT EXISTS(SELECT 1 FROM umsatz_belege u WHERE u.bank_id=b.id) "
-              "AND NOT EXISTS(SELECT 1 FROM bill_payments p JOIN bills x ON x.id=p.bill_id WHERE p.bank_id=b.id AND x.attachment IS NOT NULL) "
+              f"AND NOT EXISTS(SELECT 1 FROM bill_payments p JOIN bills x ON x.id=p.bill_id WHERE p.bank_id=b.id AND {verbindlichkeiten.HAT_BELEG}) "
               f"AND (NOT EXISTS(SELECT 1 {_ZEILEN}) OR EXISTS(SELECT 1 {_ZEILEN} "
               f"AND e.account NOT IN ('1420','1370','{kasse.TRANSIT}','{kasse.ACCOUNT}') AND e.account NOT IN (SELECT account FROM kassen)))")
 
@@ -47,7 +50,8 @@ def _jetzt():
 
 def verknuepfte(store, bid=None):
     """Belege, die das Programm selbst zum Kontoumsatz kennt (ab 0.66): zugeordnete Ausgangsrechnungen (eine → ihre PDF, mehrere – etwa
-    eine Sammellastschrift – → eine Sammel-PDF) und Eingangsrechnungen bzw. Auslagenerstattungen mit Datei. Nur die geltende Zuordnung
+    eine Sammellastschrift – → eine Sammel-PDF) und Eingangsrechnungen bzw. Auslagenerstattungen mit Datei – ab 0.82 jeder weitere Beleg als
+    eigener Eintrag. Nur die geltende Zuordnung
     (`payments`/`bill_payments`; Stornos wandern nach `reversed_allocations`). → {Umsatz: [{art, titel, url, rechnungen | bill, attachment}]}"""
     wo, args = (' WHERE p.bank_id=?', (bid,)) if bid is not None else ('', ())
     out, rechnungen = {}, {}
@@ -57,11 +61,18 @@ def verknuepfte(store, bid=None):
         ids = list(rs)
         out[b] = [{'art': 'rechnung', 'titel': f'Rechnung {rs[ids[0]]}', 'url': f'/api/invoice.pdf?id={ids[0]}', 'rechnungen': ids} if len(ids) == 1
                   else {'art': 'rechnungen', 'titel': f'{len(ids)} Rechnungen', 'url': f"/api/invoices.pdf?ids={','.join(map(str, ids))}", 'rechnungen': ids}]
+    weitere = {}
+    for g in store.db.execute(f'SELECT g.bill_id,g.id,g.name,g.attachment FROM bill_belege g WHERE g.bill_id IN (SELECT p.bill_id FROM bill_payments p{wo}) ORDER BY g.id', args):
+        weitere.setdefault(g[0], []).append(g)
     for r in store.db.execute('SELECT DISTINCT p.bank_id,x.id,x.number,x.kind,x.attachment FROM bill_payments p JOIN bills x ON x.id=p.bill_id'
-                              f"{wo or ' WHERE 1'} AND x.attachment IS NOT NULL ORDER BY x.number", args):
-        out.setdefault(r[0], []).append({'art': 'eingangsrechnung', 'titel': f"{'Auslagenerstattung' if r[3] == 'refund' else 'Eingangsrechnung'} {r[2]}",
-                                         'url': f'/api/bill-file?id={r[1]}' + ('&view=1' if r[4].lower().endswith('.xml') else ''),
-                                         'bill': r[1], 'attachment': r[4]})
+                              f"{wo or ' WHERE 1'} AND {verbindlichkeiten.HAT_BELEG} ORDER BY x.number", args):
+        titel = f"{'Auslagenerstattung' if r[3] == 'refund' else 'Eingangsrechnung'} {r[2]}"
+        docs = out.setdefault(r[0], [])
+        if r[4]:
+            docs.append({'art': 'eingangsrechnung', 'titel': titel, 'url': f'/api/bill-file?id={r[1]}' + ('&view=1' if r[4].lower().endswith('.xml') else ''),
+                         'bill': r[1], 'attachment': r[4]})
+        docs += [{'art': 'eingangsrechnung', 'titel': f'{titel} – {Path(g[2]).stem}', 'url': f'/api/bill-beleg?id={g[1]}', 'bill': r[1], 'attachment': g[3]}
+                 for g in weitere.get(r[1], [])]   # ohne Endung: im ZIP der Kontoumsätze folgt die Endung der Datei
     return out
 
 
