@@ -16,6 +16,7 @@ export function mailBadge(i) {
   if (i.status !== 'issued') return '';
   if (i.pilot) return badge('Vorversion – nicht versenden');
   if (i.last_status === 'unknown') return html`<span class="badge danger" title="${i.last_error || ''}">Zustellung unklar</span>`;
+  if (i.sent_kanal === 'post') return badge('Per Post versendet ' + shortDate(i.sent_at.slice(0, 10)), 'ok');
   if (i.sent_at) return html`${badge('Versendet ' + shortDate(i.sent_at.slice(0, 10)), 'ok')}${versandArt(i)}`;
   if (i.last_error) return html`<span class="badge danger" title="${i.last_error}">Fehler beim Versand</span>`;
   if (!i.mail_to) return badge('Keine E-Mail');
@@ -51,7 +52,7 @@ export function afterIssue(ids, what) {
   const withMail = invoices.filter((i) => i.mail_to && i.total > 0).length;
   const free = invoices.filter((i) => i.total === 0).length;
   const el = dialog(`${ids.length} ${what} erstellt`, html`
-    <p>Die Rechnungen sind festgeschrieben und gebucht. ${withMail} von ${ids.length} können per E-Mail versendet werden${ids.length - withMail - free ? '; die übrigen bitte drucken und per Post schicken' : ''}.${free ? ` ${free} beitragsfreie Rechnung(en) werden nicht verschickt.` : ''}</p>
+    <p>Die Rechnungen sind festgeschrieben und gebucht. ${withMail} von ${ids.length} können per E-Mail versendet werden${ids.length - withMail - free ? '; die übrigen stehen unter „Druck & Post“ bereit' : ''}.${free ? ` ${free} beitragsfreie Rechnung(en) werden nicht verschickt.` : ''}</p>
     <div class="form-actions"><button type="button" class="btn ghost" data-close-result>Später</button>${printLink(ids)}
       ${withMail ? html`<button type="button" class="btn primary" data-send>${icon('mail', 16)} Per E-Mail versenden …</button>` : ''}</div>`);
   el.querySelector('[data-close-result]').onclick = () => el.close();
@@ -147,6 +148,7 @@ export async function reminderDialog(resend = false, keep = null) {
   // beim Umschalten die bisherige Auswahl behalten – neu freigegebene Zeilen werden nicht automatisch gewählt
   const chosen = keep ? new Set([...keep].filter((id) => items.some((r) => r.id === id && !r.reason)))
     : new Set(items.filter((r) => !r.reason).map((r) => r.id));
+  const kanal = (id) => (store.data.invoices.find((i) => i.id === id)?.sent_kanal === 'post' ? 'per Post' : 'per E-Mail');
   const stale = !data.last_import || (Date.now() - new Date(data.last_import).getTime()) / 86400000 > 7;
   const render = () => {
     const selected = items.filter((r) => chosen.has(r.id) && !r.reason);
@@ -163,7 +165,7 @@ export async function reminderDialog(resend = false, keep = null) {
           <td><strong style="font-weight:600">${r.number}</strong><span class="sub">${r.kind === 'dues' ? 'Beitrag' : 'Rechnung'}</span></td>
           <td>${r.recipient}<span class="sub">${r.to || 'keine E-Mail'}</span></td>
           <td>${date(r.due)}<span class="sub">seit ${r.overdue} Tagen</span></td><td class="num">${eur(r.open)}</td>
-          <td>${r.level > 1 ? `${r.level - 1}× erinnert · ${shortDate(r.last_reminder)}` : '—'}<span class="sub">${r.mailed ? `Rechnung per E-Mail ${shortDate(r.mailed)}` : 'Rechnung nicht per E-Mail'}</span></td>
+          <td>${r.level > 1 ? `${r.level - 1}× erinnert · ${shortDate(r.last_reminder)}` : '—'}<span class="sub">${r.mailed ? `Rechnung ${kanal(r.id)} ${shortDate(r.mailed)}` : 'Rechnung nicht per E-Mail'}</span></td>
           <td>${r.reason ? html`<span class="small muted">${r.reason}</span>` : badge(`${r.level}. Erinnerung bereit`, 'ok')}</td>
           <td><button type="button" class="btn small ghost" data-look="${r.id}">${icon('eye', 14)} Vorschau</button></td></tr>`))
         : empty('Keine überfälligen Rechnungen', 'Alle fälligen Rechnungen sind bezahlt.')}

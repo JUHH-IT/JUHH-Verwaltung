@@ -2,7 +2,7 @@
 import { api } from '../api.js';
 import { html, mount } from '../html.js';
 import { eur, date } from '../format.js';
-import { store, refresh } from '../store.js';
+import { store, refresh, go, can } from '../store.js';
 import { pageHead, icon, table, empty, badge, dialog, confirmAction, safe, mailPreview, toast } from '../ui.js';
 import { createDialog } from './invoice-create.js';
 import { sendDialog, mailBadge, printLink, afterIssue, erechnungHinweis } from './mailing.js';
@@ -220,6 +220,7 @@ export function invoices(main) {
   const shown = all.filter(test);
   for (const id of [...selected]) if (!store.data.invoices.some((i) => i.id === id)) selected.delete(id);
   const picked = store.data.invoices.filter((i) => selected.has(i.id));
+  const perPost = filter === 'unsent' ? shown.filter((i) => !i.mail_to && i.paid === 0).length : 0;
   mount(main, html`<div class="page">
     ${pageHead('Alle Jahre · offene Rechnungen bleiben sichtbar', 'Rechnungen', html`<button type="button" class="btn" data-dues>Beitragslauf</button>
       <button type="button" class="btn" data-send>${icon('mail', 16)} E-Mail-Versand</button>
@@ -233,6 +234,8 @@ export function invoices(main) {
     ${picked.length ? html`<div class="bulkbar"><strong>${picked.length} ausgewählt</strong>
       <button type="button" class="link" data-clear>Auswahl aufheben</button>${printLink(picked.map((i) => i.id), 'Drucken')}
       <button type="button" class="btn primary" data-send-picked>${icon('mail', 16)} Per E-Mail senden …</button></div>` : ''}
+    ${perPost ? html`<p class="notice" data-druck-hinweis>${perPost === 1 ? '1 Rechnung ohne E-Mail-Adresse wartet' : `${perPost} Rechnungen ohne E-Mail-Adresse warten`}
+      unter ${can('druck') ? html`<button type="button" class="link" data-go-druck>„Druck & Post“</button>` : '„Druck & Post“'} auf den Postversand.</p>` : ''}
     <section class="panel" style="padding:6px 12px">${shown.length ? table([html`<input type="checkbox" data-all aria-label="Alle angezeigten auswählen" ${shown.every((i) => selected.has(i.id)) ? 'checked' : ''}>`, 'Nummer', 'Empfänger', 'Fällig', { label: 'Betrag', className: 'num' }, { label: 'Offen', className: 'num' }, 'Status', 'Versand', ''],
       shown.map((i) => html`<tr><td><input type="checkbox" data-pick="${i.id}" ${selected.has(i.id) ? 'checked' : ''} aria-label="${i.number} auswählen"></td>
         <td class="nowrap"><strong style="font-weight:600">${i.number}</strong><span class="sub">${i.kind === 'dues' ? 'Beitrag ' + (i.jahre || i.year) : 'Rechnung'}</span></td>
@@ -254,6 +257,7 @@ export function invoices(main) {
   if (sendPicked) sendPicked.onclick = () => safe(() => sendDialog([...selected]));
   const clear = main.querySelector('[data-clear]');
   if (clear) clear.onclick = () => { selected.clear(); again(); };
+  main.querySelector('[data-go-druck]')?.addEventListener('click', () => go('druck'));
   main.querySelectorAll('[data-filter]').forEach((b) => (b.onclick = () => { filter = b.dataset.filter; again(); }));
   const feld = main.querySelector('#rechnung-suche');
   feld.oninput = () => {   // Liste neu aufbauen, Feld behält Fokus und Cursor
