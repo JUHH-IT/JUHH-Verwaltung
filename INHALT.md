@@ -81,6 +81,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 - `static/js/views/budgets.js`: budgets → /api/cash-donation, /api/donations, /api/haushalt-import, /api/haushalt-plan, /api/haushalt-reference, /api/haushalt.pdf, /api/kv-close
 - `static/js/views/cash.js`: cash → /api/kasse, /api/kasse-aktiv, /api/kasse-anfang, /api/kasse-beleg, /api/kasse-loeschen, /api/kasse-neu, /api/kasse-umbenennen, /api/kasse-ungueltig, /api/kasse.csv, /api/kasse.pdf
 - `static/js/views/doppelte.js`: doppelteDialog → /api/doppelte, /api/kein-duplikat, /api/zusammenfuehren, /api/zusammenfuehren-vorschau
+- `static/js/views/druck.js`: druck → /api/druck, /api/druck-versendet, /api/druck-zuruecknehmen, /api/druck.pdf
 - `static/js/views/dues.js`: dues → /api/beitraege-offen, /api/beitraege-vorschlaege, /api/beitrag-zuordnen, /api/klaerfall-melden
 - `static/js/views/imports.js`: importDialog, learningDialog, masterDialog → /api/forget, /api/import-bank, /api/import-master, /api/preview-bank, /api/preview-master
 - `static/js/views/invoice-create.js`: createDialog → /api/preview.pdf, /api/series, /api/series-preview
