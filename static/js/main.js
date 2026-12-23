@@ -100,7 +100,7 @@ function renderShell() {
   const cashOpen = store.data?.cash?.open || 0;
   const rpjOpen = store.data?.rpj?.open || 0;
   const counts = { bank: [openCount, 'nicht verbucht'], cash: [cashOpen, 'offen'], rpj: [rpjOpen, 'ohne Zuordnung'], cases: [store.data?.cases?.active || 0, 'zu klären'], kenntnis: [store.data?.kenntnis?.punkte || 0, 'zur Kenntnis'],
-    dues: [store.data?.dues_open_all || 0, 'ohne Mitglied'], druck: [store.data?.druck?.offen || 0, 'zu drucken'] };
+    dues: [store.data?.dues_open_all || 0, 'ohne Mitglied'], druck: [store.data?.druck.offen || 0, 'zu drucken'] };
   mount(root, html`<div class="shell">
     <header class="topbar">
       <button type="button" class="btn ghost icon-btn" id="menu-toggle" aria-label="Menü" aria-controls="sidebar" aria-expanded="false">${icon('menu', 22)}</button>

@@ -76,7 +76,7 @@ function tasks() {
   const today = todayIso();
   const active = d.members.filter((m) => !m.left_on || m.left_on > today);
 
-  if (d.druck?.offen) add('dr', 'Briefe per Post', 'ohne E-Mail-Adresse – drucken, kuvertieren und als versendet vermerken', d.druck.offen, 'warn', ['druck']);
+  if (d.druck.offen) add('dr', 'Briefe per Post', 'drucken, kuvertieren und als versendet vermerken', d.druck.offen, 'warn', ['druck']);
 
   // ---- Mitgliederverwaltung
   const c = d.cases;
