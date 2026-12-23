@@ -437,6 +437,8 @@ try {
   await page.click('#modal [data-issue]');
   await page.waitForFunction(() => (document.querySelector('#modal h2')?.textContent || '').includes('erstellt'), null, { timeout: 8000 });
   check((await page.locator('#modal h2').textContent()).includes('2 Rechnungen erstellt'), 'Rechnungen festgeschrieben');
+  check(await page.locator('#modal [data-zu-druck]').count() === 1 && await page.locator('#modal a[href^="/api/invoices.pdf"]').count() === 0,
+    'Nach dem Festschreiben: „Zu Druck & Post“ statt Sammel-PDF');
   await page.click('#modal [data-close-result]');
   check((await page.locator('main tbody').textContent()).includes('Nicht versendet'), 'Versandstatus in der Liste');
   const [pdf] = await Promise.all([page.waitForEvent('popup'), page.locator('main a:has-text("PDF")').first().click()]);
@@ -485,15 +487,31 @@ try {
   check((await page.locator(`main tbody tr:has-text("${altNummer}")`).textContent()).includes('Storniert') && mails().length === 3,
     'Korrigierte Rechnung steht als storniert in der Liste, nichts von selbst versendet');
 
+  // Druck & Post (0.82): dazu ein gesperrter Posten (Anschrift ohne PLZ und Ort) – Zahl im Menü und Hinweis zählen ihn beide nicht
+  execFileSync('python3', ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(repo)}); from core import Store
+s = Store(${JSON.stringify(join(base, 'Daten', 'finanzen.sqlite3'))})
+s.issue_series({'kv': 'LV', 'due': '', 'member_ids': [], 'recipients': [{'name': 'Gast Ohne Ort', 'address': 'Teichweg 3', 'email': ''}], 'lines': [{'description': 'Druckprobe', 'amount': '10', 'account': '8504'}]}, 'Test')
+s.db.close()`]);
+  await page.reload();
+  await page.waitForSelector('[data-page=invoices]');
+  await page.click('[data-page=invoices]');
   await page.click('[data-filter=unsent]');
-  check((await page.locator('main [data-druck-hinweis]').textContent()).includes('1 Rechnung ohne E-Mail-Adresse wartet')
-    && (await page.locator('.nav [data-page=druck] .count').textContent()).trim() === '1', 'Druck & Post: Hinweis unter „Nicht versendet“ und Zahl im Menü');
+  check((await page.locator('main [data-druck-hinweis]').textContent()).includes('1 Brief wartet')
+    && (await page.locator('.nav [data-page=druck] .count').textContent()).trim() === '1', 'Druck & Post: Hinweis unter „Nicht versendet“ und Zahl im Menü gleich, ohne den gesperrten');
   await page.click('main [data-go-druck]');
   await page.waitForSelector('main [data-art=rechnung] [data-wahl]');
-  const postNummer = (await page.locator('main [data-art=rechnung] tbody tr strong').first().textContent()).trim();
-  check((await page.locator('#dr-rechnung').textContent()).trim() === '1 Rechnung zu drucken' && await page.locator('main [data-wahl]:checked').count() === 1,
-    'Druck & Post: Rechnung ohne E-Mail-Adresse steht bereit und ist ausgewählt');
+  const postNummer = (await page.locator('main [data-art=rechnung] tbody tr:has([data-wahl]:enabled) strong').textContent()).trim();
+  check((await page.locator('#dr-rechnung').textContent()).trim() === '1 Rechnung zu drucken, 1 gesperrt' && await page.locator('main [data-wahl]:checked').count() === 1
+    && (await page.locator('main [data-art=rechnung] tbody tr:has([data-wahl]:disabled)').textContent()).includes('Anschrift unvollständig'),
+  'Druck & Post: Rechnung ohne E-Mail-Adresse ausgewählt, gesperrte mit Grund');
   await shot('18d-druck-post');
+  await page.click('main [data-vermerken]');
+  check((await page.locator('#modal [data-ungedruckt]').textContent()).includes('Nicht in diesem Fenster gedruckt: 1 Rechnung'), 'Druck & Post: Vermerken ohne Druck warnt');
+  await page.click('#modal [data-vermerk] button[type=submit]');
+  check(await page.locator('#modal [data-vermerk]').isVisible() && !(await page.locator('#modal [name=gegeben]').evaluate((c) => c.validity.valid)),
+    'Druck & Post: ohne Häkchen „zur Post gegeben“ kein Vermerk');
+  await shot('18e-druck-vermerken-ungedruckt');
+  await page.click('#modal [data-abbrechen]');
   await page.click('main [data-drucken]');
   check(await page.locator('#preview.vs[open] iframe').waitFor({ timeout: 8000 }).then(() => true, () => false)
     && /^\/api\/druck\.pdf\?art=rechnung&ids=\d+#/.test(await page.locator('#preview iframe').getAttribute('src')), 'Druck & Post: Drucken öffnet die Sammel-PDF im Vorschaufenster');
@@ -501,7 +519,8 @@ try {
   check(druckPdf.ok() && (await druckPdf.body()).subarray(0, 4).toString() === '%PDF', 'Druck & Post: Sammel-PDF');
   await page.keyboard.press('Escape');
   await page.click('main [data-vermerken]');
-  check(await page.locator('#modal input[name=am]').getAttribute('max') === await page.locator('#modal input[name=am]').inputValue(), 'Druck & Post: Datum heute, nicht in der Zukunft');
+  check(await page.locator('#modal [data-ungedruckt], #modal [name=gegeben]').count() === 0
+    && await page.locator('#modal input[name=am]').getAttribute('max') === await page.locator('#modal input[name=am]').inputValue(), 'Druck & Post: gedruckt – ohne Warnung, Datum heute');
   await shot('18e-druck-vermerken');
   await page.click('#modal [data-vermerk] button[type=submit]');
   check((await toast()) === '1 Rechnung als per Post versendet vermerkt.' && await page.locator('.nav [data-page=druck] .count').count() === 0, 'Druck & Post: als per Post versendet vermerkt');
