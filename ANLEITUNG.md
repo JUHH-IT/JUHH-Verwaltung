@@ -42,7 +42,7 @@ Einrichtung und Verwaltung stehen in `SERVER.md`.
 - **Benutzer & Rollen (ab 0.34):** Unter **Verwaltung → Benutzer & Rollen** legt die Verwaltung Personen an, vergibt Rollen
   und stellt ein, was jede Rolle darf.
   - Bereiche: Mitgliederverwaltung, Buchhaltung, Verband (Haushalt, Budgets, RPJ), Auswertung, Einstellungen, Sicherung,
-    Benutzer, Sicherheit (ab 0.35). Je Bereich: kein Zugriff, lesen oder ändern.
+    Benutzer, Sicherheit (ab 0.35), Druck & Post (ab 0.82). Je Bereich: kein Zugriff, lesen oder ändern.
   - Anfangsbestand: Schatzmeister, Landesmitgliederbeauftragter, Landesgeschäftsführer, Landesvorsitzender, Administrator.
     Rollen lassen sich ändern, ergänzen und – wenn niemand sie mehr hat – löschen. Eine Person kann mehrere Rollen haben.
   - Jede Person sieht nur die Seiten ihrer Bereiche; der Server prüft jede Anfrage zusätzlich selbst. Die
@@ -157,6 +157,7 @@ Einrichtung und Verwaltung stehen in `SERVER.md`.
 Links die Seitenleiste mit Haushaltsjahr und den Bereichen (ab 0.31 nach Aufgaben geordnet); Zahlen an einem Punkt zeigen, was dort offen ist.
 
 - **Start** (ab 0.57 ein Blatt wie das Cockpit): Oben steht in einem Satz, wie viele Aufgaben offen sind. Gezählt werden die Zeilen mit einem Punkt (orange = offen, rot = dringend, z. B. eine überfällige Quartalsprüfung). Darunter Einnahmen und Ausgaben des Jahres mit ihrem Anteil am Plan, offene Forderungen und Verbindlichkeiten (nur mit Buchhaltung). Links die **Aufgaben** je Bereich in der Reihenfolge des Menüs – Mitgliederverwaltung, Buchhaltung, Kreisverbände und Haushalt –, rechts die **Termine** mit festem Datum (Beitragsrechnungen versenden, Verfall der KV-Budgets) und der Zustand der **Verwaltung** (letzte Sicherung, Adressdaten, Schalter „Beitragsanteil automatisch“). Jede Zeile führt in die Liste dazu. Zeilen ohne Punkt sind zur Übersicht da. Jede Person sieht nur ihre Bereiche. Oben Monatsbericht und Kassenprüfer-Paket.
+- **Druck & Post (ab 0.82):** Rechnungen ohne E-Mail-Adresse drucken und als per Post versendet vermerken (siehe „Druck & Post“).
 
 **Mitgliederverwaltung**
 - **Überblick (ab 0.43):** Arbeitsplatz der Mitgliederbeauftragten – Kennzahlen, „Zu tun“ (jede Zeile öffnet die passende Liste), Termine und die Kreisverbände mit Vollständigkeit der Daten (siehe „Mitglieder – Überblick, Listen und Akte“).
@@ -475,7 +476,7 @@ Es gibt zwei Arten, beide mit **automatisch fortlaufenden Nummern** je Kalenderj
 
 Serienrechnungen ab 0.62: höchstens 50 Positionen je Rechnung und 10 000 Positionen je Serie (Rechnungen × Positionen, z. B. 2000 × 5) – größere Serien aufteilen.
 
-**E-Mail-Versand:** In der Rechnungsliste Rechnungen auswählen und **Per E-Mail senden** oder **E-Mail-Versand** öffnen. Je Rechnung gibt es eine Vorschau (Augen-Symbol); **Testmail an mich** schickt die E-Mail zu einer Rechnung nur an die eigene Absenderadresse (zu einer echten Rechnung nur mit Buchhaltung, zu einem Beitragsentwurf zusätzlich mit Mitgliederverwaltung). Ändern sich Mitglieder-E-Mail, Bcc oder Antwortadresse während eines Versands, gilt das ab der nächsten E-Mail. Nach der Bestätigung läuft der Versand im Hintergrund mit Fortschrittsanzeige; er kann abgebrochen werden. Jede E-Mail enthält einen persönlichen Text, einen Kasten mit Rechnungsnummer, Betrag, Fälligkeit und IBAN (bzw. den Angaben zur Lastschrift) und die Rechnung als PDF. Ab 0.67 ist sie feiner gesetzt: kein blauer Kopfbalken mehr, unten eine feine blaue Linie mit dem Logo und der Anschrift; im Kasten ist nur der zu zahlende Betrag hervorgehoben. Das Logo steckt in der E-Mail selbst und wird nicht aus dem Internet geladen. Die Rechnungs-PDF bleibt unverändert. Jede versendete oder fehlgeschlagene E-Mail wird protokolliert (Spalte „Versand“); bereits versendete Rechnungen werden nur auf ausdrücklichen Wunsch erneut verschickt. Empfänger ohne E-Mail-Adresse werden übersprungen und sind zum Drucken markiert; bezahlte, beitragsfreie und stornierte Rechnungen werden nie per E-Mail verschickt. Nach einem Anmeldefehler oder zwei Verbindungsfehlern hintereinander stoppt der Versand; eine E-Mail wird nie automatisch ein zweites Mal übertragen. Bricht die Verbindung genau während der Übertragung ab, steht die Rechnung auf **„Zustellung unklar“** – dann im Postfach (Kopie) nachsehen und nur bei Bedarf bewusst erneut senden. Wird der Server während eines Versands neu gestartet (z. B. für ein Update), hält er den Versand nach der aktuellen E-Mail an; das steht im Protokoll. E-Mail-Adressen mit Umlauten werden nicht unterstützt. PDFs nutzen die eingebettete Schrift Liberation Sans – Namen mit Sonderzeichen (z. B. Ş, ı, Ł, ő) erscheinen vollständig. Hinweis: Versendete E-Mails landen nicht automatisch im Ordner „Gesendet“ des Postfachs – dafür die eigene Adresse als Kopie (Bcc) eintragen.
+**E-Mail-Versand:** In der Rechnungsliste Rechnungen auswählen und **Per E-Mail senden** oder **E-Mail-Versand** öffnen. Je Rechnung gibt es eine Vorschau (Augen-Symbol); **Testmail an mich** schickt die E-Mail zu einer Rechnung nur an die eigene Absenderadresse (zu einer echten Rechnung nur mit Buchhaltung, zu einem Beitragsentwurf zusätzlich mit Mitgliederverwaltung). Ändern sich Mitglieder-E-Mail, Bcc oder Antwortadresse während eines Versands, gilt das ab der nächsten E-Mail. Nach der Bestätigung läuft der Versand im Hintergrund mit Fortschrittsanzeige; er kann abgebrochen werden. Jede E-Mail enthält einen persönlichen Text, einen Kasten mit Rechnungsnummer, Betrag, Fälligkeit und IBAN (bzw. den Angaben zur Lastschrift) und die Rechnung als PDF. Ab 0.67 ist sie feiner gesetzt: kein blauer Kopfbalken mehr, unten eine feine blaue Linie mit dem Logo und der Anschrift; im Kasten ist nur der zu zahlende Betrag hervorgehoben. Das Logo steckt in der E-Mail selbst und wird nicht aus dem Internet geladen. Die Rechnungs-PDF bleibt unverändert. Jede versendete oder fehlgeschlagene E-Mail wird protokolliert (Spalte „Versand“); bereits versendete Rechnungen werden nur auf ausdrücklichen Wunsch erneut verschickt. Empfänger ohne E-Mail-Adresse werden übersprungen; ihre Rechnungen stehen unter **Druck & Post** (ab 0.82); bezahlte, beitragsfreie und stornierte Rechnungen werden nie per E-Mail verschickt. Nach einem Anmeldefehler oder zwei Verbindungsfehlern hintereinander stoppt der Versand; eine E-Mail wird nie automatisch ein zweites Mal übertragen. Bricht die Verbindung genau während der Übertragung ab, steht die Rechnung auf **„Zustellung unklar“** – dann im Postfach (Kopie) nachsehen und nur bei Bedarf bewusst erneut senden. Wird der Server während eines Versands neu gestartet (z. B. für ein Update), hält er den Versand nach der aktuellen E-Mail an; das steht im Protokoll. E-Mail-Adressen mit Umlauten werden nicht unterstützt. PDFs nutzen die eingebettete Schrift Liberation Sans – Namen mit Sonderzeichen (z. B. Ş, ı, Ł, ő) erscheinen vollständig. Hinweis: Versendete E-Mails landen nicht automatisch im Ordner „Gesendet“ des Postfachs – dafür die eigene Adresse als Kopie (Bcc) eintragen.
 
 **Strato-Postfach einrichten:** Einstellungen → E-Mail-Versand: Server `smtp.strato.de`, Verschlüsselung SSL/TLS, Port 465 (alternativ STARTTLS mit Port 587), Benutzername = vollständige E-Mail-Adresse, Absenderadresse = dieselbe Adresse. Passwort eingeben und „Auf dem Server speichern“ anhaken. Das Passwort liegt dann in einer nur für das Programm lesbaren Datei auf dem Server, nie in der Datenbank oder in Sicherungen. Danach „Verbindung prüfen“ und „Testmail an mich senden“.
 
@@ -495,6 +496,33 @@ Ist der Schalter an, ist jede Rechnung, die per E-Mail hinausgeht oder einzeln g
 - Es ist keine XRechnung: Behörden, die eine Leitweg-ID verlangen, können damit nicht beliefert werden.
 
 Rechnungen sind nach Festschreibung unveränderlich. Storno nur ohne Zahlungszuordnung; stornierte Rechnungen bleiben mit Nummer sichtbar. Eine geänderte E-Mail-Adresse am Mitglied gilt auch für noch nicht versendete Rechnungen.
+
+## Druck & Post (ab 0.82)
+
+Rechnungen ohne E-Mail-Adresse gehen per Post raus. Unter **Druck & Post** (im Menü direkt nach Start) stehen sie gesammelt:
+drucken, kuvertieren, als versendet vermerken. Die Zahl im Menü nennt, wie viele zu drucken sind.
+
+- **Recht zuweisen:** Verwaltung → Benutzer & Rollen → Rolle bearbeiten → Bereich **Druck & Post**. „lesen“ zeigt die Liste
+  (Empfänger, Anschrift, Betrag) und erlaubt das Drucken, „ändern“ zusätzlich Vermerken und Zurücknehmen. Für eine Person,
+  die nur den Postversand macht, eine eigene Rolle mit nur diesem Bereich anlegen (z. B. „Postversand“): Sie sieht dann nur
+  diese Briefe, keine Buchhaltung und keine Mitgliederliste. Neue Datenbanken geben dem Schatzmeister „ändern“; in einer
+  bestehenden trägt die Verwaltung das Recht selbst ein.
+- **Was dort steht:** festgeschriebene, unbezahlte Rechnungen über 0 €, die noch nicht versendet sind und deren Empfänger
+  keine E-Mail-Adresse hat. **Gesperrt** (sichtbar, nicht wählbar) sind Rechnungen an Mitglieder mit Postausschluss und
+  Rechnungen, deren Anschrift keine Zeile mit Postleitzahl und Ort hat. Die Anschrift ändert die Buchhaltung über
+  **Rechnungen → Korrigieren**.
+- **Drucken:** Alle druckbaren sind ausgewählt, einzelne lassen sich abwählen. **Drucken (n)** öffnet die gewählten als eine
+  PDF im Vorschaufenster; gedruckt wird über das Drucker-Symbol der PDF-Ansicht oder über **In neuem Tab**. Einseitig
+  drucken und in einen **Fensterumschlag DIN lang** stecken: Die Anschrift steht im Fenster. **Ansehen** zeigt eine einzelne
+  Rechnung, die Pfeiltasten blättern durch alle.
+- **Als versendet vermerken (n) …:** nach dem Kuvertieren. Im Dialog den Tag eintragen, an dem die Briefe zur Post gingen
+  (heute oder früher, nicht vor dem Rechnungsdatum). Danach gelten die Rechnungen überall als versendet: Sie stehen nicht
+  mehr unter „Nicht versendet“, die Rechnungsliste zeigt „Per Post versendet“ mit Datum, und bei Lastschrift zählt der Tag
+  als Vorabankündigung. Im E-Mail-Protokoll des Kassenprüfer-Pakets steht der Weg „Post“.
+- **Versendet:** die Rechnungen der letzten 90 Tage, die per Post rausgingen, mit Tag und Person. **Zurücknehmen** (mit
+  Rückfrage) stellt eine Rechnung zurück unter „Offen“, etwa wenn ein Brief doch liegen blieb. Das geht nur, solange für sie
+  keine Lastschriftdatei erstellt und keine Zahlungserinnerung versendet ist.
+- Unter **Rechnungen → Nicht versendet** steht, wie viele Rechnungen ohne E-Mail-Adresse auf den Postversand warten.
 
 ## Eingangsrechnungen, Zahlungsvorschlag und Abgleich
 
