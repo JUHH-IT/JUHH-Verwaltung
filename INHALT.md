@@ -733,7 +733,7 @@ Tests: test_core.py, test_lastschrift.py, test_mitgliedbank.py, test_sepadatei.p
 - `debit_snapshot(store, cfg, member, due, issued)` – Vorabankündigung für die Rechnung (wird mit der Rechnung festgeschrieben) oder None ohne aktives Mandat.
 - `debit_state(store, invoice_id)` – 'pending' (in einer Lastschriftdatei), 'returned' (zuletzt zurückgegeben) oder None.
 - `earliest(today=…)` – Frühestes Einzugsdatum für eine heute erstellte Datei (Vorlage bis einen Bankarbeitstag vorher).
-- `notified_on(store, invoice_id)` – Versand der Vorabankündigung: erste erfolgreich versendete Rechnungs-E-Mail oder eingetragener Postversand.
+- `notified_on(store, invoice_id)` – Versand der Vorabankündigung: erster Versand der Rechnung (E-Mail oder ab 0.82 Druck & Post) oder eingetragener Postversand.
 - `info(store, inv, today=…)` – Lastschriftstand einer Rechnung mit Vorabankündigung – oder None ohne Lastschrift.
 - `payable_by(inv)` – Zahlungsfrist für PDF und E-Mail: Fälligkeit – oder die feste neue Frist, wenn die Lastschrift entfallen ist
 - `record_notice(store, invoice_id, sent_on, actor)` – Postversand der Rechnung mit Vorabankündigung eintragen (für Mitglieder ohne E-Mail) – nur solange sie noch

@@ -79,6 +79,9 @@ class Store:
         if 'erechnung' not in cols('mailings'):
             # ab 0.59: leer ('') = die Rechnung ging als E-Rechnung hinaus, sonst der Grund für die normale PDF; NULL = nicht erfasst (vor 0.59, Erinnerung, keine PDF erstellt)
             self.db.execute('ALTER TABLE mailings ADD COLUMN erechnung TEXT');self.db.commit()
+        if 'kanal' not in cols('mailings'):
+            # ab 0.82: Weg des Versands – E-Mail oder Post (als per Post versendet vermerkt, druck.py)
+            self.db.execute("ALTER TABLE mailings ADD COLUMN kanal TEXT NOT NULL DEFAULT 'mail' CHECK(kanal IN ('mail','post'))");self.db.commit()
         import gliederung
         gliederung.init(self.db)   # Ortsverbände und Nummer der Mitgliederverwaltung je Kreisverband (0.27)
         import mitglieder
@@ -517,6 +520,7 @@ class Store:
             COALESCE(NULLIF(i.email,''),(SELECT m.email FROM members m WHERE m.id=i.member_id),'') mail_to,
             (SELECT MAX(time) FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent') sent_at,
             (SELECT erechnung FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent' ORDER BY id DESC LIMIT 1) sent_erechnung,
+            (SELECT kanal FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent' ORDER BY id DESC LIMIT 1) sent_kanal,
             (SELECT error FROM mailings WHERE invoice_id=i.id AND kind='invoice' ORDER BY id DESC LIMIT 1) last_error,
             (SELECT status FROM mailings WHERE invoice_id=i.id AND kind='invoice' ORDER BY id DESC LIMIT 1) last_status,
             (SELECT COUNT(*) FROM mailings WHERE invoice_id=i.id AND kind='reminder' AND status='sent') reminders,

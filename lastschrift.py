@@ -249,7 +249,7 @@ def earliest(today=None):
 
 
 def notified_on(store, invoice_id):
-    """Versand der Vorabankündigung: erste erfolgreich versendete Rechnungs-E-Mail oder eingetragener Postversand."""
+    """Versand der Vorabankündigung: erster Versand der Rechnung (E-Mail oder ab 0.82 Druck & Post) oder eingetragener Postversand."""
     mail = store.db.execute("SELECT MIN(substr(time,1,10)) FROM mailings WHERE invoice_id=? AND kind='invoice' AND status='sent'",
                             (invoice_id,)).fetchone()[0]
     post = store.db.execute('SELECT sent_on FROM debit_notices WHERE invoice_id=?', (invoice_id,)).fetchone()

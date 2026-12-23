@@ -2,7 +2,8 @@
 
 Ablauf: Vorschau → Testmail an die eigene Adresse → Versandauftrag im Hintergrund. Jede versendete
 oder fehlgeschlagene Nachricht wird in der Tabelle mailings protokolliert (kind: Rechnung oder
-Zahlungserinnerung); bereits versendete Rechnungen werden nur auf ausdrücklichen Wunsch erneut verschickt.
+Zahlungserinnerung); dort steht ab 0.82 auch der Postversand (kanal 'post', druck.py). Bereits versendete Rechnungen –
+per E-Mail oder Post – werden nur auf ausdrücklichen Wunsch erneut verschickt.
 Zahlungserinnerungen nur für überfällige, offene Rechnungen ohne Zahlungseingang im Kontoauszug und mit
 Abstand zur letzten Erinnerung (Stammdaten).
 """
@@ -449,7 +450,7 @@ def reminders(store, ids=None, resend=False, today=None):
     """Überfällige offene Rechnungen mit Erinnerungsstand; reason None = Erinnerung kann jetzt raus.
 
     ids=None: alle überfälligen offenen Rechnungen (Übersicht). resend=True übergeht nur „letzte Erinnerung zu
-    kurz her“, „Zustellung unklar“ und „Rechnung nie per E-Mail versendet“ – nie bezahlte, stornierte oder im
+    kurz her“, „Zustellung unklar“ und „Rechnung nie versendet“ – nie bezahlte, stornierte oder im
     Kontoauszug vermutlich schon bezahlte Rechnungen. Als Versuch zählt auch eine unklar zugestellte Nachricht."""
     import lastschrift
     import verbindlichkeiten
@@ -496,7 +497,7 @@ def reminders(store, ids=None, resend=False, today=None):
                   else f'noch nicht lange genug überfällig (Erinnerung ab {german_date(earliest)})' if today < earliest
                   else 'ungültige E-Mail-Adresse' if invalid
                   else 'keine E-Mail-Adresse – Erinnerung per Post' if not to
-                  else 'Rechnung wurde nie per E-Mail versendet – erst die Rechnung senden' if not mailed and not resend
+                  else 'Rechnung wurde nie versendet – erst die Rechnung senden' if not mailed and not resend
                   else 'Zustellung der letzten Erinnerung unklar – erst im Postfach prüfen' if tried and tried[-1]['status'] == 'unknown' and not resend
                   else f'letzte Erinnerung am {german_date(last_sent)} (nächste ab {german_date(next_after_gap)})' if next_after_gap and today < next_after_gap and not resend
                   else None)
