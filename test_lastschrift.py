@@ -384,8 +384,9 @@ class ReviewTests(Base):
         iid = self.dues(mid, notify=False)
         announced = json.loads(self.inv(iid)['snapshot'])['debit']['date']
         late = (date.fromisoformat(announced) - timedelta(days=10)).isoformat()            # Versand 10 statt 14 Tage vorher
-        with self.s.db:
-            self.s.db.execute("INSERT INTO debit_notices(invoice_id,sent_on,created) VALUES(?,?,'x')", (iid, late))
+        with self.s.db:                                                                     # Postversand (ab 0.82 eine Zeile in mailings)
+            self.s.db.execute("INSERT INTO mailings(invoice_id,time,recipient,subject,status,kind,kanal) VALUES(?,?,'Post','x','sent','invoice','post')",
+                              (iid, late + 'T12:00:00'))
         d = l.info(self.s, self.inv(iid), today=late)
         self.assertEqual((d['state'], d['late']), ('ready', True))
         self.assertEqual(d['date'], l.business_day((date.fromisoformat(late) + timedelta(days=14)).isoformat()))   # volle Frist ab Versand

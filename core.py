@@ -111,6 +111,7 @@ class Store:
         freigabe.init(self.db)
         import lastschrift
         lastschrift.init(self.db)
+        __import__('druck').init(self.db)   # Postversand aus dem Lastschrift-Dialog einmalig nach mailings (0.82; nach lastschrift.init)
         import kvbudget
         kvbudget.init(self.db)
         import erstattung
@@ -516,11 +517,12 @@ class Store:
         return self.issue_series(payload,actor)[0]
 
     def invoices(self):
+        # sent_erechnung und sent_kanal aus derselben Zeile wie sent_at (übernommener Postversand kann eine ältere Zeit tragen)
         return self.rows("""SELECT i.*,COALESCE((SELECT SUM(p.amount) FROM payments p JOIN bank b ON b.id=p.bank_id WHERE p.invoice_id=i.id AND b.state='booked'),0) paid,
             COALESCE(NULLIF(i.email,''),(SELECT m.email FROM members m WHERE m.id=i.member_id),'') mail_to,
             (SELECT MAX(time) FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent') sent_at,
-            (SELECT erechnung FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent' ORDER BY id DESC LIMIT 1) sent_erechnung,
-            (SELECT kanal FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent' ORDER BY id DESC LIMIT 1) sent_kanal,
+            (SELECT erechnung FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent' ORDER BY time DESC,id DESC LIMIT 1) sent_erechnung,
+            (SELECT kanal FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent' ORDER BY time DESC,id DESC LIMIT 1) sent_kanal,
             (SELECT error FROM mailings WHERE invoice_id=i.id AND kind='invoice' ORDER BY id DESC LIMIT 1) last_error,
             (SELECT status FROM mailings WHERE invoice_id=i.id AND kind='invoice' ORDER BY id DESC LIMIT 1) last_status,
             (SELECT COUNT(*) FROM mailings WHERE invoice_id=i.id AND kind='reminder' AND status='sent') reminders,

@@ -3,9 +3,11 @@
 Ein Register der Druckarten (`ARTEN`); heute nur `rechnung` (Rechnungen ohne E-Mail-Adresse). Eine weitere Art bekommt einen
 Eintrag im Register mit denselben Funktionen, nie eine Verzweigung außerhalb. Welche Art zu einer Anfrage gehört, sagt allein `art`.
 
-Der Postversand einer Rechnung ist eine Zeile in `mailings` mit `kanal='post'`: damit gilt sie überall als versendet
-(`sent_at`, Wartezeit der Zahlungserinnerungen, `lastschrift.notified_on`, Doppelversand-Sperre in `versand.plan`).
+Der Postversand einer Rechnung ist eine Zeile in `mailings` mit `kanal='post'` (`postzeile`, auch aus dem Lastschrift-Dialog): damit
+gilt sie überall als versendet (`sent_at`, Wartezeit der Zahlungserinnerungen, `lastschrift.notified_on`, Doppelversand-Sperre in
+`versand.plan`).
 """
+import json
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -19,13 +21,11 @@ ERLEDIGT_MAX = 200
 PLZ_ORT = re.compile(r'\d{5}\s+\S')
 
 _VON = 'FROM invoices i LEFT JOIN members m ON m.id=i.member_id'
-# Postausgang: EINE Bedingung für Liste, Zahl, PDF und Vermerken. Keine E-Mail-Adresse wie `mail_to` in Store.invoices; eine
-# eingetragene Vorabankündigung per Post (lastschrift.record_notice) heißt: die Rechnung ist schon mit der Post hinaus
+# Postausgang: EINE Bedingung für Liste, Zahl, PDF und Vermerken. Keine E-Mail-Adresse wie `mail_to` in Store.invoices
 OFFEN = ("i.status='issued' AND NOT COALESCE(json_extract(i.snapshot,'$.pilot'),0) AND i.total>0 "
          "AND COALESCE((SELECT SUM(p.amount) FROM payments p JOIN bank b ON b.id=p.bank_id WHERE p.invoice_id=i.id AND b.state='booked'),0)=0 "
          "AND COALESCE(NULLIF(i.email,''),m.email,'')='' "
-         "AND NOT EXISTS (SELECT 1 FROM mailings ml WHERE ml.invoice_id=i.id AND ml.kind='invoice' AND ml.status IN ('sent','unknown')) "
-         "AND NOT EXISTS (SELECT 1 FROM debit_notices n WHERE n.invoice_id=i.id)")
+         "AND NOT EXISTS (SELECT 1 FROM mailings ml WHERE ml.invoice_id=i.id AND ml.kind='invoice' AND ml.status IN ('sent','unknown'))")
 # Zurücknehmen nur, solange nichts auf dem Versanddatum aufbaut: Vorabankündigung einer Lastschrift in einer Datei, Zahlungserinnerung
 KANN = ("(NOT EXISTS (SELECT 1 FROM debits d WHERE d.invoice_id=i.id AND d.status!='cancelled') "
         "AND NOT EXISTS (SELECT 1 FROM mailings r WHERE r.invoice_id=i.id AND r.kind='reminder' AND r.status IN ('sent','unknown')))")
@@ -118,9 +118,7 @@ def _rechnungen_vermerken(store, ids, am, actor):
             if tag < r['issued']:
                 raise ValueError(f"{r['number']}: Zur Post gegeben am liegt vor dem Rechnungsdatum.")
         for iid in ids:
-            r = offen[iid]
-            store.db.execute("INSERT INTO mailings(invoice_id,time,recipient,subject,status,actor,kind,kanal) VALUES(?,?,?,?,'sent',?,'invoice','post')",
-                             (iid, zeit, f"Post: {r['recipient']}, {', '.join(_anschrift(r))}", f"Rechnung {r['number']} per Post", actor))
+            postzeile(store.db, offen[iid], zeit, actor)
         store.audit(actor, 'Per Post versendet', {'art': 'rechnung', 'anzahl': len(ids), 'am': tag, 'nummern': [offen[i]['number'] for i in ids]})
     return {'vermerkt': len(ids)}
 
@@ -142,6 +140,34 @@ def _rechnungen_zuruecknehmen(store, iid, actor):
 
 def _rechnungen_anzahl(store):
     return sum(1 for r in _offene(store) if not _sperre(r))
+
+
+def postzeile(db, inv, zeit, actor):
+    """Postversand einer Rechnung als Zeile in `mailings` (kanal 'post') – Druck & Post und Lastschrift-Dialog schreiben dieselbe."""
+    db.execute("INSERT INTO mailings(invoice_id,time,recipient,subject,status,actor,kind,kanal) VALUES(?,?,?,?,'sent',?,'invoice','post')",
+               (inv['id'], zeit, f"Post: {inv['recipient']}, {', '.join(_anschrift(inv))}", f"Rechnung {inv['number']} per Post", actor))
+
+
+UEBERNOMMEN = 'druck_debit_notices_uebernommen'   # Merker in settings
+
+
+def init(db):
+    """Einmalig (Merker in settings): Postversand aus dem Lastschrift-Dialog bis 0.81 (`debit_notices`) als Postzeile übernehmen.
+    Danach liest niemand mehr `debit_notices` (Tabelle bleibt); ein später zurückgenommener Postversand kommt nicht wieder."""
+    if db.execute('SELECT 1 FROM settings WHERE key=?', (UEBERNOMMEN,)).fetchone():
+        return
+    jetzt = datetime.now().isoformat(timespec='seconds')
+    with db:
+        if not db.execute('INSERT OR IGNORE INTO settings VALUES(?,?)', (UEBERNOMMEN, jetzt)).rowcount:
+            return                                    # gleichzeitiger Start war schneller
+        rows = db.execute("SELECT i.id,i.number,i.recipient,i.address,n.sent_on,n.actor FROM debit_notices n JOIN invoices i ON i.id=n.invoice_id "
+                          "WHERE NOT EXISTS (SELECT 1 FROM mailings ml WHERE ml.invoice_id=i.id AND ml.kind='invoice' AND ml.kanal='post') "
+                          "ORDER BY n.sent_on,i.id").fetchall()
+        for r in rows:
+            postzeile(db, r, r['sent_on'] + 'T12:00:00', r['actor'])
+        if rows:
+            db.execute('INSERT INTO audit(time,actor,action,detail) VALUES(?,?,?,?)',
+                       (jetzt, 'Programm', 'Postversand aus dem Lastschrift-Dialog übernommen', json.dumps({'anzahl': len(rows)})))
 
 
 RECHNUNG = Art('rechnung', 'Rechnungen ohne E-Mail', ('Rechnung', 'Rechnungen'), _rechnungen_offen, _rechnungen_erledigt, _rechnungen_pdf,

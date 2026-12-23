@@ -1,10 +1,14 @@
 """Druck & Post (0.82, REGELN Nr. 57) – Rechnungen ohne E-Mail-Adresse drucken und als per Post versendet vermerken; nur erfundene Daten."""
+import io
 import json
+import sqlite3
 import tempfile
 import unittest
 import urllib.request
+from contextlib import closing, redirect_stdout
 from datetime import date, timedelta
 from pathlib import Path
+from unittest import mock
 
 import app
 import berichte
@@ -73,9 +77,6 @@ class PostausgangTests(Basis):
         self.s.reverse_invoice(beitrag(self.s, 'M6'), 'Test')
         self.versandzeile(beitrag(self.s, 'M7'))
         self.versandzeile(beitrag(self.s, 'M8'), 'unknown')
-        angekuendigt = beitrag(self.s, 'M9')
-        with self.s.db:                                                                # Postversand schon im Lastschriftdialog eingetragen
-            self.s.db.execute("INSERT INTO debit_notices(invoice_id,sent_on,created) VALUES(?,?,'x')", (angekuendigt, heute))
         self.assertEqual([p['id'] for p in self.offen()], [ohne, fehlgeschlagen])
         self.assertEqual((druck.anzahl(self.s), self.s.snapshot(2026)['druck']), (2, {'offen': 2}))
 
@@ -188,6 +189,73 @@ class VermerkenTests(Basis):
         with self.assertRaisesRegex(ValueError, 'nicht mehr zurücknehmbar'):
             druck.RECHNUNG.zuruecknehmen(self.s, iid, 'Test')
         self.assertEqual(lastschrift.notified_on(self.s, iid), heute)
+
+
+class LastschriftDialogTests(Basis):
+    """Postversand aus dem Lastschrift-Dialog ist ab 0.82 dieselbe Zeile in `mailings` wie Druck & Post."""
+    def test_postversand_eintragen_schreibt_die_postzeile(self):
+        mid = mitglied(self.s, 'M1')
+        lastschrift.create_mandate(self.s, mid, {'iban': 'DE02120300000000202051', 'signed_on': '2025-03-01'}, 'Test')
+        iid = self.s.issue_dues(2027, [mid], 'Test')[0]
+        lastschrift.record_notice(self.s, iid, heute, 'Lena')
+        zeile = self.s.db.execute('SELECT time,recipient,subject,status,kind,kanal,actor FROM mailings WHERE invoice_id=?', (iid,)).fetchone()
+        self.assertEqual(tuple(zeile), (heute + 'T12:00:00', 'Post: Erika M1, Musterweg 1, 20095 Hamburg', f'Rechnung {self.nummer(iid)} per Post',
+                                        'sent', 'invoice', 'post', 'Lena'))
+        self.assertEqual(self.s.db.execute('SELECT COUNT(*) FROM debit_notices').fetchone()[0], 0)
+        self.assertEqual((self.offen(), [p['id'] for p in self.erledigt()], lastschrift.notified_on(self.s, iid)), ([], [iid], heute))
+        self.assertEqual(self.protokoll('Vorabankündigung per Post eingetragen'), [{'invoice': self.nummer(iid), 'sent_on': heute}])
+
+    def test_einmalige_uebernahme_aus_debit_notices(self):
+        aktion = 'Postversand aus dem Lastschrift-Dialog übernommen'
+        self.assertEqual(self.protokoll(aktion), [])                                   # nichts zu übernehmen: kein Eintrag
+        a, b, c = beitrag(self.s, 'M1'), beitrag(self.s, 'M2'), beitrag(self.s, 'M3')
+        druck.art('rechnung').vermerken(self.s, [c], None, 'Test')
+        with self.s.db:                                                                # Stand einer Datenbank aus 0.81
+            for iid in (a, c):
+                self.s.db.execute("INSERT INTO debit_notices(invoice_id,sent_on,actor,created) VALUES(?,?,'Lena','x')", (iid, vor(5)))
+            self.s.db.execute('DELETE FROM settings WHERE key=?', (druck.UEBERNOMMEN,))
+        self.neu_oeffnen()
+        self.assertEqual([tuple(r) for r in self.s.db.execute("SELECT invoice_id,actor FROM mailings WHERE kanal='post' ORDER BY id")], [(c, 'Test'), (a, 'Lena')])
+        self.assertEqual(self.s.db.execute("SELECT time FROM mailings WHERE invoice_id=?", (a,)).fetchone()[0], vor(5) + 'T12:00:00')
+        self.assertEqual(self.protokoll(aktion), [{'anzahl': 1}])
+        self.assertEqual(([p['id'] for p in self.offen()], lastschrift.notified_on(self.s, a)), ([b], vor(5)))
+        druck.art('rechnung').zuruecknehmen(self.s, a, 'Test')                         # später zurückgenommen: kommt nicht wieder
+        self.neu_oeffnen()
+        self.assertEqual(([p['id'] for p in self.offen()], self.protokoll(aktion)), ([a, b], [{'anzahl': 1}]))
+        self.assertEqual(self.s.db.execute('SELECT COUNT(*) FROM debit_notices').fetchone()[0], 2)   # Tabelle bleibt
+
+    def neu_oeffnen(self):
+        self.s = Store(Path(self.tmp.name) / 't.db')
+        self.addCleanup(self.s.db.close)
+
+
+class VersionswechselTests(unittest.TestCase):
+    def test_sicherung_vor_der_uebernahme(self):
+        """app.main sichert beim Versionswechsel, bevor Store() den Postversand aus debit_notices übernimmt."""
+        def posten(pfad):
+            with closing(sqlite3.connect(pfad)) as con:
+                return con.execute("SELECT COUNT(*) FROM mailings WHERE kanal='post'").fetchone()[0]
+        with tempfile.TemporaryDirectory() as tmp, redirect_stdout(io.StringIO()):
+            daten = Path(tmp) / 'Daten'
+            daten.mkdir()
+            s = Store(daten / 'finanzen.sqlite3')
+            try:
+                s.save_settings(EINSTELLUNGEN, 'Test')
+                iid = beitrag(s, 'M1')
+                with s.db:
+                    s.db.execute("INSERT INTO debit_notices(invoice_id,sent_on,actor,created) VALUES(?,?,'Lena','x')", (iid, heute))
+                    s.db.execute('DELETE FROM settings WHERE key=?', (druck.UEBERNOMMEN,))
+            finally:
+                s.db.close()
+            (daten / '.version').write_text('0.81', encoding='utf-8')
+            saved = (app.DATA, app.DB, app.BACKUPS, app.ADDRESSES, app.THROTTLE, app.KEYCLOAK, app.KC_ADMIN)
+            try:
+                with mock.patch.object(app, 'LocalServer', side_effect=OSError):           # endet vor dem Serverstart
+                    self.assertEqual(app.main(['--data', str(daten), '--backups', f'{tmp}/Sicherungen']), 2)
+            finally:
+                app.DATA, app.DB, app.BACKUPS, app.ADDRESSES, app.THROTTLE, app.KEYCLOAK, app.KC_ADMIN = saved
+            sicherung, = (Path(tmp) / 'Sicherungen' / 'Vor Änderungen').glob(f'vor-version-{app.VERSION}-*.sqlite3')
+            self.assertEqual((posten(sicherung), posten(daten / 'finanzen.sqlite3')), (0, 1))
 
 
 class ZuruecknehmenTests(Basis):
