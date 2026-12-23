@@ -15,9 +15,9 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 
 **Benutzer und Rollen ändern:** `POST /api/benutzer-abgleichen` ⚠, `POST /api/benutzer-app-zuruecksetzen` ⚠, `POST /api/benutzer-startpasswort` ⚠, `POST /api/benutzer` ⚠, `POST /api/rolle-loeschen` ⚠, `POST /api/rolle` ⚠
 
-**Buchhaltung lesen:** `GET /api/abgleich`, `GET /api/beitraege-offen`, `GET /api/bill-file`, `GET /api/bill-qr.svg`, `GET /api/bill-transfers`, `GET /api/donations`, `GET /api/dues-preview`, `GET /api/invoice.pdf`, `GET /api/invoices.pdf`, `GET /api/journal.csv`, `GET /api/kasse-datei`, `GET /api/kasse.csv`, `GET /api/kasse.pdf`, `GET /api/kasse`, `GET /api/konten`, `GET /api/konto.csv`, `GET /api/konto`, `GET /api/kontoumsaetze.zip` ⚠, `GET /api/mail-preview`, `GET /api/mail-status`, `GET /api/mandate.pdf`, `GET /api/matches`, `GET /api/member-account.pdf`, `GET /api/member-dues`, `GET /api/mitgliederkonten.csv`, `GET /api/monatsbericht.pdf`, `GET /api/op-liste.csv`, `GET /api/op-liste.pdf`, `GET /api/op-liste`, `GET /api/op-listen.zip` ⚠, `GET /api/preview.pdf`, `GET /api/pruefpaket.zip` ⚠, `GET /api/quarter-review.pdf`, `GET /api/quarter-review`, `GET /api/rechnung-korrektur`, `GET /api/refund-form.pdf`, `GET /api/reminders`, `GET /api/sepa-hinweis-vorschau`, `GET /api/sepa-hinweis`, `GET /api/sepa`, `GET /api/suggestions`, `GET /api/umsatz-akte`, `GET /api/umsatz-beleg`
+**Buchhaltung lesen:** `GET /api/abgleich`, `GET /api/beitraege-offen`, `GET /api/beleg`, `GET /api/belege`, `GET /api/bill-file`, `GET /api/bill-qr.svg`, `GET /api/bill-transfers`, `GET /api/donations`, `GET /api/dues-preview`, `GET /api/invoice.pdf`, `GET /api/invoices.pdf`, `GET /api/journal.csv`, `GET /api/kasse-datei`, `GET /api/kasse.csv`, `GET /api/kasse.pdf`, `GET /api/kasse`, `GET /api/konten`, `GET /api/konto.csv`, `GET /api/konto`, `GET /api/kontoumsaetze.zip` ⚠, `GET /api/mail-preview`, `GET /api/mail-status`, `GET /api/mandate.pdf`, `GET /api/matches`, `GET /api/member-account.pdf`, `GET /api/member-dues`, `GET /api/mitgliederkonten.csv`, `GET /api/monatsbericht.pdf`, `GET /api/op-liste.csv`, `GET /api/op-liste.pdf`, `GET /api/op-liste`, `GET /api/op-listen.zip` ⚠, `GET /api/preview.pdf`, `GET /api/pruefpaket.zip` ⚠, `GET /api/quarter-review.pdf`, `GET /api/quarter-review`, `GET /api/rechnung-korrektur`, `GET /api/refund-form.pdf`, `GET /api/reminders`, `GET /api/sepa-hinweis-vorschau`, `GET /api/sepa-hinweis`, `GET /api/sepa`, `GET /api/suggestions`, `GET /api/umsatz-akte`
 
-**Buchhaltung ändern:** `GET /api/sepa.xml` ⚠, `POST /api/abgleich`, `POST /api/beitraege-vorschlaege`, `POST /api/beitrag-zuordnen`, `POST /api/bill-approval-revoke`, `POST /api/bill-approve`, `POST /api/bill-cancel`, `POST /api/bill-release`, `POST /api/bill-transferred`, `POST /api/bill-writeoff`, `POST /api/bill`, `POST /api/book`, `POST /api/cancel-invoice`, `POST /api/debit-notice`, `POST /api/dues-ausnahme`, `POST /api/dues`, `POST /api/einvoice`, `POST /api/forget`, `POST /api/import-bank`, `POST /api/import-master`, `POST /api/invoice`, `POST /api/kasse-aktiv`, `POST /api/kasse-anfang`, `POST /api/kasse-beleg`, `POST /api/kasse-loeschen` ⚠, `POST /api/kasse-neu`, `POST /api/kasse-umbenennen`, `POST /api/kasse-ungueltig`, `POST /api/klaerfall-melden`, `POST /api/mail-cancel`, `POST /api/mail-send`, `POST /api/mandate-revoke`, `POST /api/mandate`, `POST /api/member-target`, `POST /api/park`, `POST /api/preview-bank`, `POST /api/preview-master`, `POST /api/quarter-review`, `POST /api/rechnung-korrigieren`, `POST /api/reverse-bank`, `POST /api/sepa-aufteilen`, `POST /api/sepa-batch-status`, `POST /api/sepa-batch`, `POST /api/sepa-begleitzettel`, `POST /api/sepa-debit-reject`, `POST /api/sepa-debit-remove`, `POST /api/sepa-hinweis-test`, `POST /api/sepa-mandat-vergessen` ⚠, `POST /api/sepa-vorschau`, `POST /api/series-preview`, `POST /api/series`, `POST /api/umsatz-beleg-entfernen`, `POST /api/umsatz-beleg`, `POST /api/umsatz-gueltig`, `POST /api/umsatz-notiz`, `POST /api/umsatz-ungueltig`
+**Buchhaltung ändern:** `GET /api/sepa.xml` ⚠, `POST /api/abgleich`, `POST /api/beitraege-vorschlaege`, `POST /api/beitrag-zuordnen`, `POST /api/beleg-entfernen`, `POST /api/beleg`, `POST /api/bill-approval-revoke`, `POST /api/bill-approve`, `POST /api/bill-cancel`, `POST /api/bill-release`, `POST /api/bill-transferred`, `POST /api/bill-writeoff`, `POST /api/bill`, `POST /api/book`, `POST /api/cancel-invoice`, `POST /api/debit-notice`, `POST /api/dues-ausnahme`, `POST /api/dues`, `POST /api/einvoice`, `POST /api/forget`, `POST /api/import-bank`, `POST /api/import-master`, `POST /api/invoice`, `POST /api/kasse-aktiv`, `POST /api/kasse-anfang`, `POST /api/kasse-beleg`, `POST /api/kasse-loeschen` ⚠, `POST /api/kasse-neu`, `POST /api/kasse-umbenennen`, `POST /api/kasse-ungueltig`, `POST /api/klaerfall-melden`, `POST /api/mail-cancel`, `POST /api/mail-send`, `POST /api/mandate-revoke`, `POST /api/mandate`, `POST /api/member-target`, `POST /api/park`, `POST /api/preview-bank`, `POST /api/preview-master`, `POST /api/quarter-review`, `POST /api/rechnung-korrigieren`, `POST /api/reverse-bank`, `POST /api/sepa-aufteilen`, `POST /api/sepa-batch-status`, `POST /api/sepa-batch`, `POST /api/sepa-begleitzettel`, `POST /api/sepa-debit-reject`, `POST /api/sepa-debit-remove`, `POST /api/sepa-hinweis-test`, `POST /api/sepa-mandat-vergessen` ⚠, `POST /api/sepa-vorschau`, `POST /api/series-preview`, `POST /api/series`, `POST /api/umsatz-gueltig`, `POST /api/umsatz-notiz`, `POST /api/umsatz-ungueltig`
 
 **Einstellungen ändern:** `POST /api/amt-loeschen`, `POST /api/amt`, `POST /api/mail-check`, `POST /api/mail-forget`, `POST /api/mail-password` ⚠, `POST /api/mail-test`, `POST /api/settings` ⚠
 
@@ -54,9 +54,10 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 - `static/js/account-picker.js`: accountField, bindAccountPickers, bindPosten, isBalance, openPicker, postenCodes, postenComplete, postenField, setPosten, titleFor
 - `static/js/adressdaten.js`: addressCredit, addressState, addressSummary, loadAddressData, loadedText → /api/adressen-laden, /api/adressen-status
 - `static/js/api.js`: api, download, fileToBase64, onConfirm, onLocked, onUnauthorized, setCsrf → /api/login, /api/status
+- `static/js/belege.js`: angeheftet, anheften, belegFeld, belegeFenster, belegeKnopf, bindBelegFeld, bindBelegeKnoepfe → /api/beleg, /api/beleg-entfernen, /api/belege
 - `static/js/darstellung-start.js`
 - `static/js/darstellung.js`: bindDarstellung, darstellung, darstellungDialog, darstellungWahl, setDarstellung
-- `static/js/format.js`: bookingKind, date, dateTime, eur, findIban, parseCents, plain, shortDate, signed, toInput, todayIso, weekdayDate
+- `static/js/format.js`: bookingKind, date, dateTime, eur, findIban, groesse, parseCents, plain, shortDate, signed, toInput, todayIso, weekdayDate
 - `static/js/gliederung.js`: bindKvOv, kvLabel, kvOvFields, memberKvs, ovById, ovLabel, ovsOf, setKvOv
 - `static/js/html.js`: esc, html, mount, raw
 - `static/js/main.js` → /api/bestaetigen, /api/keycloak, /api/login, /api/logout, /api/stand, /api/status
@@ -69,12 +70,12 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 - `static/js/views/aemter.js`: aemterBinden, aemterKarte, aemterStammdaten, aemterStammdatenBinden, amtStand, amtsendeBinden, amtsendeHinweis → /api/amt, /api/amt-loeschen, /api/amtszeit, /api/amtszeit-abschluss, /api/amtszeit-loeschen
 - `static/js/views/austritte.js`: austritteDialog → /api/austritte-uebernehmen, /api/austritte-vorschau
 - `static/js/views/auswertung.js`: aussageBestand, aussageBindung, aussageDichte, aussageGliederung, aussageStruktur, auswertung, flaecheKm2, klassen, skala, stufe, vorn → /api/auswertung, /api/auswertung.csv, /api/auswertung.pdf, /api/karte, /api/karte-gebiete
-- `static/js/views/bank.js`: bankKeys, parkForm, renderLedger, reversedNote, roundSources, useLedger, voidBankDialog → /api/kasse-datei, /api/park, /api/reverse-bank, /api/umsatz-gueltig, /api/umsatz-ungueltig
+- `static/js/views/bank.js`: bankKeys, parkForm, renderLedger, reversedNote, roundSources, useLedger, voidBankDialog → /api/park, /api/reverse-bank, /api/umsatz-gueltig, /api/umsatz-ungueltig
 - `static/js/views/benutzer.js`: benutzer → /api/benutzer, /api/benutzer-abgleichen, /api/benutzer-app-zuruecksetzen, /api/benutzer-startpasswort, /api/rolle, /api/rolle-loeschen
-- `static/js/views/bills.js`: approvalBadge, billBadge, bills, paymentDialog, reviewDialog → /api/bill, /api/bill-approval-revoke, /api/bill-approve, /api/bill-cancel, /api/bill-file, /api/bill-qr.svg, /api/bill-release, /api/bill-transferred, /api/bill-transfers, /api/bill-writeoff, /api/einvoice, /api/quarter-review, /api/quarter-review.pdf, /api/refund-form.pdf
+- `static/js/views/bills.js`: approvalBadge, billBadge, bills, paymentDialog, reviewDialog → /api/bill, /api/bill-approval-revoke, /api/bill-approve, /api/bill-cancel, /api/bill-qr.svg, /api/bill-release, /api/bill-transferred, /api/bill-transfers, /api/bill-writeoff, /api/einvoice, /api/quarter-review, /api/quarter-review.pdf, /api/refund-form.pdf
 - `static/js/views/booking.js`: bookingEditor → /api/book, /api/matches, /api/suggestions
 - `static/js/views/budgets.js`: budgets → /api/cash-donation, /api/donations, /api/haushalt-import, /api/haushalt-plan, /api/haushalt-reference, /api/haushalt.pdf, /api/kv-close
-- `static/js/views/cash.js`: cash → /api/kasse, /api/kasse-aktiv, /api/kasse-anfang, /api/kasse-beleg, /api/kasse-datei, /api/kasse-loeschen, /api/kasse-neu, /api/kasse-umbenennen, /api/kasse-ungueltig, /api/kasse.csv, /api/kasse.pdf
+- `static/js/views/cash.js`: cash → /api/kasse, /api/kasse-aktiv, /api/kasse-anfang, /api/kasse-beleg, /api/kasse-loeschen, /api/kasse-neu, /api/kasse-umbenennen, /api/kasse-ungueltig, /api/kasse.csv, /api/kasse.pdf
 - `static/js/views/doppelte.js`: doppelteDialog → /api/doppelte, /api/kein-duplikat, /api/zusammenfuehren, /api/zusammenfuehren-vorschau
 - `static/js/views/dues.js`: dues → /api/beitraege-offen, /api/beitraege-vorschlaege, /api/beitrag-zuordnen, /api/klaerfall-melden
 - `static/js/views/imports.js`: importDialog, learningDialog, masterDialog → /api/forget, /api/import-bank, /api/import-master, /api/preview-bank, /api/preview-master
@@ -100,9 +101,10 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 - `static/js/views/settings.js`: settings → /api/backup, /api/gliederung-import, /api/gliederung-vorschau, /api/keycloak, /api/kv-nummern, /api/mail-check, /api/mail-forget, /api/mail-password, /api/mail-status, /api/mail-test, /api/mandate.pdf, /api/ortsverband, /api/ortsverband-loeschen, /api/ortsverband-status, /api/ov-gebiet, /api/ov-gebiete, /api/password, /api/preview.pdf, /api/settings
 - `static/js/views/sicherheit.js`: sicherheit → /api/dateipruefung, /api/notfall-an, /api/notfall-aus, /api/schutz, /api/schutz-einstellungen, /api/schutz-freigeben, /api/schutz-liste-laden, /api/schutz-mitschnitt, /api/schutz-sperren, /api/sicherheit, /api/sicherheit-ereignisse, /api/sicherheit-ereignisse.csv, /api/sicherheit-verwaltung, /api/sitzung-beenden, /api/sperre-aufheben, /api/wartung
 - `static/js/views/umsaetze.js`: kontoumsaetze, umsatzKeys → /api/kontoumsaetze.zip, /api/reverse-bank, /api/umsatz-gueltig
-- `static/js/views/umsatz-akte.js`: akteFeld, umsatzName → /api/umsatz-akte, /api/umsatz-beleg, /api/umsatz-beleg-entfernen, /api/umsatz-notiz
+- `static/js/views/umsatz-akte.js`: akteFeld, umsatzName → /api/beleg, /api/beleg-entfernen, /api/umsatz-akte, /api/umsatz-notiz
 - `static/js/views/verbuchen.js`: verbuchen, verbuchenKeys
 - `static/js/views/wahlrecht.js`: wahlrecht → /api/wahlrecht, /api/wahlrecht.csv, /api/wahlrecht.pdf
+- `static/js/vorschau.js`: vorschau
 
 ## Kern
 
@@ -110,7 +112,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 
 JU Hamburg Finanzen – local authenticated pilot server.
 
-Tests: test_austritte.py, test_doppelte.py, test_http.py, test_karte.py, test_keycloak_app.py, test_mitgliederverwaltung.py, test_rechnungen.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_static.py, test_uebernahme.py, test_umsatzakte.py, test_zugferd.py
+Tests: test_austritte.py, test_belege.py, test_doppelte.py, test_http.py, test_karte.py, test_keycloak_app.py, test_mitgliederverwaltung.py, test_rechnungen.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_static.py, test_uebernahme.py, test_umsatzakte.py, test_zugferd.py
 
 - `backups_dir()`
 - `save_receipt(store, table, rid, number, filename, suffix, raw)` – Beleg (Eingangsrechnung, Kassenbeleg oder Beleg am Kontoumsatz) in Daten/Belege speichern – nie einen vorhandenen überschreiben.
@@ -206,7 +208,7 @@ Local JU Hamburg finance pilot. All currency values are integer cents.
 
 Tabellen: `accounts`, `audit`, `bank`, `budgets`, `entries`, `imports`, `invoices`, `journals`, `kv`, `lines`, `mailings`, `members`, `payments`, `reversed_allocations`, `settings`, `users`
 
-Tests: test_aemter.py, test_austritte.py, test_auswertung.py, test_beitraege.py, test_beitragsjahre.py, test_bereinigung.py, test_berichte.py, test_core.py, test_doppelte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_gliederung.py, test_haushaltsposten.py, test_http.py, test_import.py, test_karte.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_konten.py, test_korrektur.py, test_kvabgleich.py, test_kvbudget.py, test_lastschrift.py, test_mahnung.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_opliste.py, test_ovabgleich.py, test_pdfschrift.py, test_pruefung.py, test_rechnungen.py, test_regelwerk.py, test_rollen.py, test_rpj.py, test_schutz.py, test_sepadatei.py, test_sepahinweis.py, test_server.py, test_sicherheit.py, test_storno.py, test_uebernahme.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_verbindlichkeiten.py, test_wahlrecht.py, test_zugferd.py
+Tests: test_aemter.py, test_austritte.py, test_auswertung.py, test_beitraege.py, test_beitragsjahre.py, test_belege.py, test_bereinigung.py, test_berichte.py, test_core.py, test_doppelte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_gliederung.py, test_haushaltsposten.py, test_http.py, test_import.py, test_karte.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_konten.py, test_korrektur.py, test_kvabgleich.py, test_kvbudget.py, test_lastschrift.py, test_mahnung.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_opliste.py, test_ovabgleich.py, test_pdfschrift.py, test_pruefung.py, test_rechnungen.py, test_regelwerk.py, test_rollen.py, test_rpj.py, test_schutz.py, test_sepadatei.py, test_sepahinweis.py, test_server.py, test_sicherheit.py, test_storno.py, test_uebernahme.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_verbindlichkeiten.py, test_wahlrecht.py, test_zugferd.py
 
 - `bank_source(kind, b)` – Journal-Quelle eines Bankumsatzes je Zuordnungsrunde: bank:7, nach dem ersten Storno bank:7/1 usw.
 - `ensure_rows(db, table, rows)` – Grunddaten (Bereiche, Konten) anlegen, falls sie fehlen. Erst lesen: Store() entsteht je Anfrage, ein INSERT OR IGNORE
@@ -804,7 +806,7 @@ Local, opt-in booking examples and auditable suspense-account transfers.
 
 Tabellen: `booking_examples`
 
-Tests: test_beitraege.py, test_import.py, test_kasse.py, test_kvbudget.py, test_storno.py, test_umsatz_ungueltig.py, test_umsatzakte.py
+Tests: test_beitraege.py, test_belege.py, test_import.py, test_kasse.py, test_kvbudget.py, test_storno.py, test_umsatz_ungueltig.py, test_umsatzakte.py
 
 - `init(db)`
 - `normalized(value)` – Verwendungszweck ohne wechselnde Teile: Wörter mit Ziffern (Daten, Referenzen, IBAN) werden zu #.
@@ -823,7 +825,7 @@ Notiz und angeheftete Belege am Kontoumsatz (ab 0.58, REGELN Nr. 40, Wunsch Lenn
 
 Tabellen: `umsatz_belege`, `umsatz_notizen`
 
-Tests: test_umsatzakte.py
+Tests: test_belege.py, test_umsatzakte.py
 
 - `init(db)`
 - `verknuepfte(store, bid=…)` – Belege, die das Programm selbst zum Kontoumsatz kennt (ab 0.66): zugeordnete Ausgangsrechnungen (eine → ihre PDF, mehrere – etwa
@@ -832,19 +834,31 @@ Tests: test_umsatzakte.py
 - `ohne_beleg(store, year)` – Anzahl verbuchter Ausgaben eines Jahres ohne Beleg (Regel `OHNE_BELEG`) – für das Prüfpaket.
 - `akte(store, bid)` – Notiz (Text, wer, wann), angeheftete Belege (Kennung, Name, Größe, wer, wann) und ab 0.66 die verknüpften Rechnungen (Art, Titel,
 - `notiz(store, bid, text, actor)` – Notiz zum Kontoumsatz speichern (leer = löschen) – im Protokoll ohne den Text. → gespeicherte Notiz oder None.
-- `datei(name, content_b64)` – Belegdatei prüfen wie alle Belege (`verbindlichkeiten.check_file`), aber ohne E-Rechnung: nur PDF, PNG, JPG. → (Endung, Bytes)
-- `anheften(store, bid, name, suffix, size, actor, speichern)` – Beleg am Kontoumsatz eintragen und die Datei über `speichern(Kennung, Nummer, Dateiname)` ablegen lassen
-- `beleg(store, rid, folder)` – Angehefteter Beleg mit dem Pfad seiner Datei in `folder` (Daten/Belege) – `pfad` ist None, wenn die Datei fehlt oder nicht
-- `entfernen(store, rid, folder, actor)` – Beleg vom Kontoumsatz entfernen: erst die Datei in `folder` wirklich löschen, dann den Eintrag; steht im Protokoll.
 - `fuer_jahr(store, year)` – Notizen und Belege der Kontoumsätze eines Jahres für das Prüfpaket: `{Umsatz: {'notiz': Text, 'belege': [Zeilen]}}`.
+
+### belege.py
+
+Angeheftete Belege an Kontoumsätzen (ab 0.58, REGELN Nr. 40), an Eingangsrechnungen und an Kassenbelegen (ab 0.81, REGELN Nr. 56) –
+
+Tests: test_belege.py, test_bereinigung.py, test_umsatzakte.py
+
+- Klasse `Traeger` – Woran Belege hängen: Art in Anfragen, Tabelle, Spalte mit der Kennung des Trägers, Präfix des Dateinamens, Wort für Protokoll
+- `traeger(art)` – Träger zur Art einer Anfrage ('umsatz', 'rechnung', 'kasse') – die einzige Übersetzung; jede andere Angabe: ValueError.
+- `pruefen(store, t, tid)` – Kennung eines Trägers prüfen: ganze Zahl, die es als Träger gibt – sonst ValueError. → (Titel, Zusatz, Hauptbeleg) aus `t.finden`
+- `datei(name, content_b64)` – Belegdatei prüfen wie alle Belege (`verbindlichkeiten.check_file`), aber ohne E-Rechnung: nur PDF, PNG, JPG. → (Endung, Bytes)
+- `anheften(store, t, tid, name, suffix, size, actor, speichern)` – Beleg am Träger eintragen und die Datei über `speichern(Kennung, Nummer, Dateiname)` ablegen lassen
+- `liste(store, t, tid)` – Angeheftete Belege eines Trägers (Kennung, Name, Größe, wer, wann), älteste zuerst.
+- `alle(store, t, tid)` – Alle Belege eines Trägers für das Vorschaufenster: Kopfzeile (`titel`, `zusatz`) und zuerst der Hauptbeleg (`haupt`, ohne
+- `beleg(store, t, rid, folder)` – Angehefteter Beleg mit dem Pfad seiner Datei in `folder` (Daten/Belege) – `pfad` ist None, wenn die Datei fehlt oder nicht
+- `entfernen(store, t, rid, folder, actor)` – Beleg vom Träger entfernen: erst die Datei in `folder` wirklich löschen, dann den Eintrag; steht im Protokoll. → Kennung des Trägers
 
 ### kasse.py
 
 Kassenbuch (Bargeld) – Kassenbelege werden wie Bankumsätze verbucht.
 
-Tabellen: `kassen`
+Tabellen: `kasse_belege`, `kassen`
 
-Tests: test_bereinigung.py, test_kasse.py, test_klaerfaelle.py, test_rpj.py, test_umsatz_ungueltig.py, test_umsatzakte.py
+Tests: test_belege.py, test_bereinigung.py, test_kasse.py, test_klaerfaelle.py, test_rpj.py, test_umsatz_ungueltig.py, test_umsatzakte.py
 
 - Klasse `Kasse` – Eintrag einer Kasse – entsteht nur in `liste`. Daten einer Anfrage (JSON) sind nie von diesem Typ.
 - `init(db)`
@@ -873,6 +887,7 @@ Tests: test_bereinigung.py, test_kasse.py, test_klaerfaelle.py, test_rpj.py, tes
 - `summary(store)` – Kurzüberblick für die Oberfläche: je Kasse Beginn, Bestand heute, offene Belege, Anfangsbestand, ihre offenen Posten im
 - `transit_open(store, until=…)` – Saldo des Durchlaufkontos 2380 am Ende eines Tages – nur eine Zahl: gegenläufige offene Posten heben sich darin auf.
 - `transit(store, until=…)` – Offene Posten des Geldtransits 2380 am Ende eines Tages – zugeordnet, nicht saldiert. Ein Posten ist ein Beleg einer Kasse
+- `belegzahl(store)` – Zahl der Belege je Kassenbeleg: Hauptbeleg (`bank.attachment`) und weitere (`kasse_belege`, belege.KASSE). → {Kennung: Zahl}
 - `book(store, year, kasse=…)` – Kassenbuch einer Kasse für ein Jahr: Übertrag, Bewegungen mit Beleg, Kontierung und Bestand; ungültige Belege nur zur
 - `balance_today(store, kasse=…)`
 - `is_transit(b)` – Geldtransit (Abhebung/Einzahlung bzw. Umbuchung) – braucht keinen eigenen Beleg; die Gegenseite steht im Kontoauszug.
@@ -882,9 +897,9 @@ Tests: test_bereinigung.py, test_kasse.py, test_klaerfaelle.py, test_rpj.py, tes
 
 Eingangsrechnungen (Verbindlichkeiten), Zahlungsvorschlag und Abgleich mit Kontoumsätzen.
 
-Tabellen: `bill_lines`, `bill_payments`, `bills`
+Tabellen: `bill_belege`, `bill_lines`, `bill_payments`, `bills`
 
-Tests: test_berichte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_haushaltsposten.py, test_http.py, test_kasse.py, test_lastschrift.py, test_pruefung.py, test_rollen.py, test_rpj.py, test_storno.py, test_uebernahme.py, test_umsatzakte.py, test_verbindlichkeiten.py
+Tests: test_belege.py, test_berichte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_haushaltsposten.py, test_http.py, test_kasse.py, test_lastschrift.py, test_pruefung.py, test_rollen.py, test_rpj.py, test_storno.py, test_uebernahme.py, test_umsatzakte.py, test_verbindlichkeiten.py
 
 - `invoice_numbers(text)` – Rechnungsnummern in beliebiger Schreibweise, normalisiert auf B-JJJJ-nnnnn.
 - `init(db)`
@@ -948,7 +963,7 @@ Freigabe und Prüfung von Eingangsrechnungen nach der Finanzordnung der JU Hambu
 
 Tabellen: `bill_approvals`, `bill_reviews`
 
-Tests: test_berichte.py, test_erstattung.py, test_freigabe.py
+Tests: test_belege.py, test_berichte.py, test_erstattung.py, test_freigabe.py
 
 - `init(db)`
 - `limit(store)` – Grenze für neu erfasste Eingangsrechnungen (Stammdaten).
@@ -972,7 +987,7 @@ Tests: test_berichte.py, test_erstattung.py, test_freigabe.py
 
 Berichte: Monatsbericht für den Landesvorstand (PDF) und Kassenprüfer-Paket (ZIP, Satzung § 19 Abs. 2).
 
-Tests: test_beitraege.py, test_berichte.py, test_erechnung.py, test_http.py, test_kasse.py, test_mitgliederkonto.py, test_rpj.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_zugferd.py
+Tests: test_beitraege.py, test_belege.py, test_berichte.py, test_erechnung.py, test_http.py, test_kasse.py, test_mitgliederkonto.py, test_rpj.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_zugferd.py
 
 - `balance(store, account, until=…)` – Saldo Soll − Haben eines Kontos bis einschließlich until (Buchungsdatum).
 - `report_day(month=…, data_start=…, today=…)` – Stichtag des Monatsberichts: Monatsende des Monats JJJJ-MM, im laufenden Monat heute; ohne Monat heute.
@@ -1212,7 +1227,7 @@ Tests: test_bereinigung.py, test_rpj.py, test_tabellen.py
 
 Anmeldung mit Benutzername und Passwort im Serverbetrieb (Ubuntu-Server hinter Tailscale).
 
-Tests: test_aemter.py, test_austritte.py, test_http.py, test_keycloak_app.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_uebernahme.py, test_umsatzakte.py, test_zugferd.py
+Tests: test_aemter.py, test_austritte.py, test_belege.py, test_http.py, test_keycloak_app.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_uebernahme.py, test_umsatzakte.py, test_zugferd.py
 
 - `check_new(password)` – Anforderungen an ein neues Passwort; Fehlermeldung als ValueError.
 - `hash_password(password)`
@@ -1237,7 +1252,7 @@ Rollen und Rechte im Serverbetrieb (ab 0.34).
 
 Tabellen: `roles`, `user_roles`
 
-Tests: test_aemter.py, test_auswertung.py, test_core.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_mitgliedbank.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_umsatz_ungueltig.py
+Tests: test_aemter.py, test_auswertung.py, test_belege.py, test_core.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_mitgliedbank.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_umsatz_ungueltig.py
 
 - `required(method, path)` – Nötiges Recht für eine Adresse; unbekannte Adressen verlangen „Verwaltung schreiben“.
 - `allowed(rights, need)`
@@ -1385,7 +1400,7 @@ Tests: test_http.py, test_sicherung.py
 
 Endgültiges Löschen von Daten vor einem Stichtag (Anweisung Lennert Gust 29.10.2026: „die 2024er Daten
 
-Tests: test_beitraege.py, test_bereinigung.py, test_kvbudget.py, test_mitgliederkonto.py, test_umsatzakte.py
+Tests: test_beitraege.py, test_belege.py, test_bereinigung.py, test_kvbudget.py, test_mitgliederkonto.py, test_umsatzakte.py
 
 - `check(store, cutoff)` – Was gelöscht würde – und was die Bereinigung verhindert.
 - `purge_before(store, cutoff, actor)` – Löscht Bankumsätze vor dem Stichtag samt Buchungen, bereinigt das Protokoll, setzt den Datenbeginn.

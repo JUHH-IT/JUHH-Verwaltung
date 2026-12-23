@@ -37,12 +37,12 @@ export function closeTop() {
   return true;
 }
 
-/** Zweite Ebene über einem offenen Dialog (z. B. Vorschau). */
-export function overlay(title, content, { wide = true } = {}) {
+/** Zweite Ebene über einem offenen Dialog (z. B. Vorschau). kopf: weitere Knöpfe vor „Schließen“. */
+export function overlay(title, content, { wide = true, kopf = '' } = {}) {
   const el = document.getElementById('preview');
   rescueToast(el);
   el.className = wide ? 'wide' : '';
-  mount(el, html`<div class="dialog-head"><h2 id="preview-title">${title}</h2>
+  mount(el, html`<div class="dialog-head"><h2 id="preview-title">${title}</h2>${kopf}
     <button type="button" class="btn ghost icon-btn" data-close aria-label="Schließen">${icon('close')}</button></div>
     <div class="dialog-body">${content}</div>`);
   el.querySelectorAll('[data-close]').forEach((b) => (b.onclick = () => el.close()));

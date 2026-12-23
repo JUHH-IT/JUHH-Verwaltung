@@ -2,27 +2,24 @@
 
 Eigene Tabellen, damit `bank` bleibt, wie sie ist (`bank.note` trägt weiter den Grund für „ungültig“):
 - `umsatz_notizen`: eine Notiz je Umsatz, mit wer und wann.
-- `umsatz_belege`: beliebig viele Dateien je Umsatz. Die Datei liegt in Daten/Belege unter `attachment`
-  (`Umsatz-<Umsatz>-<Beleg>.<Endung>`; die Belegnummer wird nie neu vergeben, weil die Sicherung vorhandene Dateien
-  nicht überschreibt), `name` ist der Dateiname beim Anheften.
-Geprüft wird die Datei mit `verbindlichkeiten.check_file`, gespeichert von `app.save_receipt` – wie alle Belege.
-Nur Kontoumsätze (`ledger='bank'`); Kassenbelege tragen ihren Beleg in `bank.attachment` (kasse.py).
+- `umsatz_belege`: beliebig viele Dateien je Umsatz (`Umsatz-<Umsatz>-<Beleg>.<Endung>` in Daten/Belege); Anheften, Ansehen und
+  Entfernen ab 0.81 in belege.py (Träger `belege.UMSATZ`), gemeinsam mit den Belegen der Eingangsrechnungen.
+Nur Kontoumsätze (`ledger='bank'`); Kassenbelege haben ihren Hauptbeleg in `bank.attachment` und weitere in `kasse_belege` (belege.KASSE).
 Ab 0.66 (Wunsch Lennert Gust 08.12.2026) hängen zugeordnete Ausgangs- und Eingangsrechnungen von selbst am Umsatz (`verknuepfte`):
 abgeleitet aus der geltenden Zuordnung, nie als Kopie gespeichert – nach einem Storno ist der Beleg wieder weg.
 """
 from datetime import datetime
 from pathlib import Path
 
+import belege
 import kasse
 import verbindlichkeiten
 
 MAX_NOTIZ = 1000
 NOTIZ_KURZ = 120   # so viel der Notiz steht in der Liste (Gesamtdaten); ganz im Umsatz
-MAX_BELEGE = 20   # je Umsatz
-ARTEN = ('.pdf', '.png', '.jpg', '.jpeg')
 _RUNDE = "b.id||CASE WHEN b.reversals>0 THEN '/'||b.reversals ELSE '' END"   # geltende Zuordnungsrunde, wie core.bank_source
 # Ausgabe ohne Beleg: verbuchter Ausgang im Kontoauszug, an dem keine Datei hängt und der keiner Eingangsrechnung mit Datei
-# zugeordnet ist (bei Teilbeträgen genügt eine). Offene, geparkte und ungültige Umsätze zählen nicht – sie sind noch nicht verbucht.
+# zugeordnet ist (bei Teilbeträgen genügt eine; ab 0.81 zählen auch ihre weiteren Belege). Offene, geparkte und ungültige Umsätze zählen nicht – sie sind noch nicht verbucht.
 # Ab 0.60 gilt eine Ausnahme: Der Umsatz zählt nicht, wenn die geltende Zuordnungsrunde Buchungszeilen hat und alle auf eigenen
 # Geldkonten liegen (Konto einer Kasse – Bargeld, PayPal … – oder Geldtransit 2380): das ist eine Umbuchung, keine Ausgabe; den Beleg
 # trägt der Kassenbeleg. Sobald ein Teilbetrag woandershin geht, zählt der Umsatz – und ebenso, wenn die Buchung der Runde fehlt:
@@ -31,7 +28,7 @@ _RUNDE = "b.id||CASE WHEN b.reversals>0 THEN '/'||b.reversals ELSE '' END"   # g
 _ZEILEN = f"FROM journals j JOIN entries e ON e.journal_id=j.id WHERE j.source IN ('bank:'||{_RUNDE},'resolve:'||{_RUNDE})"
 OHNE_BELEG = ("b.ledger='bank' AND b.state='booked' AND b.amount<0 "
               "AND NOT EXISTS(SELECT 1 FROM umsatz_belege u WHERE u.bank_id=b.id) "
-              "AND NOT EXISTS(SELECT 1 FROM bill_payments p JOIN bills x ON x.id=p.bill_id WHERE p.bank_id=b.id AND x.attachment IS NOT NULL) "
+              f"AND NOT EXISTS(SELECT 1 FROM bill_payments p JOIN bills x ON x.id=p.bill_id WHERE p.bank_id=b.id AND {verbindlichkeiten.HAT_BELEG}) "
               f"AND (NOT EXISTS(SELECT 1 {_ZEILEN}) OR EXISTS(SELECT 1 {_ZEILEN} "
               f"AND e.account NOT IN ('1420','1370','{kasse.TRANSIT}','{kasse.ACCOUNT}') AND e.account NOT IN (SELECT account FROM kassen)))")
 
@@ -50,19 +47,10 @@ def _jetzt():
     return datetime.now().isoformat(timespec='seconds')
 
 
-def _umsatz(store, bid):
-    if not isinstance(bid, int) or isinstance(bid, bool) or not 0 < bid < 2 ** 62:   # auch zu große Zahlen: sonst Fehler der Datenbank statt Meldung
-        raise ValueError('Ungültige Angaben.')
-    b = store.db.execute("SELECT id FROM bank WHERE id=? AND ledger='bank'", (bid,)).fetchone()
-    if not b:
-        raise ValueError('Kontoumsatz nicht gefunden.')
-    return b
-
-
 def verknuepfte(store, bid=None):
     """Belege, die das Programm selbst zum Kontoumsatz kennt (ab 0.66): zugeordnete Ausgangsrechnungen (eine → ihre PDF, mehrere – etwa
-    eine Sammellastschrift – → eine Sammel-PDF) und Eingangsrechnungen bzw. Auslagenerstattungen mit Datei. Nur die geltende Zuordnung
-    (`payments`/`bill_payments`; Stornos wandern nach `reversed_allocations`). → {Umsatz: [{art, titel, url, rechnungen | bill, attachment}]}"""
+    eine Sammellastschrift – → eine Sammel-PDF) und Eingangsrechnungen bzw. Auslagenerstattungen mit Datei, ab 0.81 auch jeder weitere
+    Beleg als eigener Eintrag. Nur die geltende Zuordnung (`payments`/`bill_payments`; Stornos wandern nach `reversed_allocations`). → {Umsatz: [{art, titel, url, rechnungen | bill, attachment}]}"""
     wo, args = (' WHERE p.bank_id=?', (bid,)) if bid is not None else ('', ())
     out, rechnungen = {}, {}
     for r in store.db.execute(f'SELECT p.bank_id,i.id,i.number FROM payments p JOIN invoices i ON i.id=p.invoice_id{wo} ORDER BY i.number', args):
@@ -71,24 +59,33 @@ def verknuepfte(store, bid=None):
         ids = list(rs)
         out[b] = [{'art': 'rechnung', 'titel': f'Rechnung {rs[ids[0]]}', 'url': f'/api/invoice.pdf?id={ids[0]}', 'rechnungen': ids} if len(ids) == 1
                   else {'art': 'rechnungen', 'titel': f'{len(ids)} Rechnungen', 'url': f"/api/invoices.pdf?ids={','.join(map(str, ids))}", 'rechnungen': ids}]
+    weitere = {}
+    for g in store.db.execute(f'SELECT g.bill_id,g.id,g.name,g.attachment FROM bill_belege g WHERE g.bill_id IN (SELECT p.bill_id FROM bill_payments p{wo}) ORDER BY g.id', args):
+        weitere.setdefault(g[0], []).append(g)
     for r in store.db.execute('SELECT DISTINCT p.bank_id,x.id,x.number,x.kind,x.attachment FROM bill_payments p JOIN bills x ON x.id=p.bill_id'
-                              f"{wo or ' WHERE 1'} AND x.attachment IS NOT NULL ORDER BY x.number", args):
-        out.setdefault(r[0], []).append({'art': 'eingangsrechnung', 'titel': f"{'Auslagenerstattung' if r[3] == 'refund' else 'Eingangsrechnung'} {r[2]}",
-                                         'url': f'/api/bill-file?id={r[1]}' + ('&view=1' if r[4].lower().endswith('.xml') else ''),
-                                         'bill': r[1], 'attachment': r[4]})
+                              f"{wo or ' WHERE 1'} AND {verbindlichkeiten.HAT_BELEG} ORDER BY x.number", args):
+        titel = f"{'Auslagenerstattung' if r[3] == 'refund' else 'Eingangsrechnung'} {r[2]}"
+        docs = out.setdefault(r[0], [])
+        if r[4]:
+            docs.append({'art': 'eingangsrechnung', 'titel': titel, 'url': f'/api/bill-file?id={r[1]}' + ('&view=1' if r[4].lower().endswith('.xml') else ''),
+                         'bill': r[1], 'attachment': r[4]})
+        docs += [{'art': 'eingangsrechnung', 'titel': f'{titel} – {Path(g[2]).stem}', 'url': f'/api/beleg?art=rechnung&id={g[1]}', 'bill': r[1], 'attachment': g[3]}
+                 for g in weitere.get(r[1], [])]   # ohne Endung: im ZIP der Kontoumsätze folgt die Endung der Datei
     return out
 
 
 def ergaenzen(store, rows):
     """Umsätze der Gesamtdaten um das ergänzen, was die Liste der Kontoumsätze zeigt – ohne Dateinamen:
-    `hat_notiz`, `notiz` (die ersten NOTIZ_KURZ Zeichen, ab 0.64 für die Spalte „Notiz“), `belege` (Anzahl, ab 0.66 mit `verknuepfte`), `ohne_beleg` (Regel `OHNE_BELEG`) und bei verbuchten Kontoumsätzen `bezug`
+    `hat_notiz`, `notiz` (die ersten NOTIZ_KURZ Zeichen, ab 0.64 für die Spalte „Notiz“), `belege` (Anzahl, ab 0.66 mit `verknuepfte`; bei
+    Kassenbelegen ab 0.81 `kasse.belegzahl`), `ohne_beleg` (Regel `OHNE_BELEG`) und bei verbuchten Kontoumsätzen `bezug`
     (`{art, titel, zusatz}`: Rechnung bzw. Eingangsrechnung mit Nummer, Beitrag mit Mitglied bzw. Anzahl)."""
     from core import bank_source
     db = store.db
     notiz = {r[0]: r[1] for r in db.execute('SELECT bank_id,substr(text,1,?) FROM umsatz_notizen', (NOTIZ_KURZ,))}
-    belege = {r[0]: r[1] for r in db.execute('SELECT bank_id,COUNT(*) FROM umsatz_belege GROUP BY bank_id')}
+    zahl = {r[0]: r[1] for r in db.execute('SELECT bank_id,COUNT(*) FROM umsatz_belege GROUP BY bank_id')}
     for bid, docs in verknuepfte(store).items():   # ab 0.66 zählen zugeordnete Rechnungen als Beleg mit
-        belege[bid] = belege.get(bid, 0) + len(docs)
+        zahl[bid] = zahl.get(bid, 0) + len(docs)
+    zahl.update(kasse.belegzahl(store))   # Kassenbelege (0.81): so viele, wie ihr Vorschaufenster zeigt – ohne verknüpfte Rechnungen
     ohne = {r[0] for r in db.execute(f'SELECT b.id FROM bank b WHERE {OHNE_BELEG}')}
     rechnung, eingang, beitrag = {}, {}, {}
     for r in db.execute('SELECT p.bank_id,i.number,i.recipient FROM payments p JOIN invoices i ON i.id=p.invoice_id ORDER BY p.id'):
@@ -105,7 +102,7 @@ def ergaenzen(store, rows):
                 'zusatz': treffer[0][1] if len(treffer) == 1 else ', '.join(t[0] for t in treffer)}
 
     for b in rows:
-        b.update(hat_notiz=b['id'] in notiz, notiz=notiz.get(b['id'], ''), belege=belege.get(b['id'], 0), ohne_beleg=b['id'] in ohne)
+        b.update(hat_notiz=b['id'] in notiz, notiz=notiz.get(b['id'], ''), belege=zahl.get(b['id'], 0), ohne_beleg=b['id'] in ohne)
         if b['state'] != 'booked' or b['ledger'] != 'bank':
             continue
         namen = [n for kind in ('bank', 'resolve') for n in beitrag.get(bank_source(kind, b), [])]   # nur die geltende Zuordnungsrunde
@@ -132,16 +129,16 @@ def ohne_beleg(store, year):
 def akte(store, bid):
     """Notiz (Text, wer, wann), angeheftete Belege (Kennung, Name, Größe, wer, wann) und ab 0.66 die verknüpften Rechnungen (Art, Titel,
     Adresse zum Ansehen) eines Kontoumsatzes – Abruf für die Oberfläche."""
-    _umsatz(store, bid)
+    belege.pruefen(store, belege.UMSATZ, bid)
     n = store.db.execute('SELECT text,von,am FROM umsatz_notizen WHERE bank_id=?', (bid,)).fetchone()
     return {'notiz': dict(n) if n else None,
-            'belege': store.rows('SELECT id,name,size,von,am FROM umsatz_belege WHERE bank_id=? ORDER BY id', (bid,)),
+            'belege': belege.liste(store, belege.UMSATZ, bid),
             'verknuepft': [{k: d[k] for k in ('art', 'titel', 'url')} for d in verknuepfte(store, bid).get(bid, [])]}
 
 
 def notiz(store, bid, text, actor):
     """Notiz zum Kontoumsatz speichern (leer = löschen) – im Protokoll ohne den Text. → gespeicherte Notiz oder None."""
-    _umsatz(store, bid)
+    belege.pruefen(store, belege.UMSATZ, bid)
     if not isinstance(text, str):
         raise ValueError('Ungültige Angaben.')
     text = ''.join(c for c in text.replace('\r\n', '\n') if c == '\n' or (c.isprintable() and c not in '\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069')).strip()   # keine Steuer- und Richtungszeichen (stehen sonst im Prüfpaket)
@@ -157,61 +154,6 @@ def notiz(store, bid, text, actor):
                 store.db.execute('DELETE FROM umsatz_notizen WHERE bank_id=?', (bid,))
             store.audit(actor, 'Kontoumsatz: Notiz geändert', {'bank_id': bid, 'leer': not text})
     return akte(store, bid)['notiz']
-
-
-def datei(name, content_b64):
-    """Belegdatei prüfen wie alle Belege (`verbindlichkeiten.check_file`), aber ohne E-Rechnung: nur PDF, PNG, JPG. → (Endung, Bytes)"""
-    if not str(name).lower().endswith(ARTEN):
-        raise ValueError('Beleg bitte als PDF, PNG oder JPG anheften.')
-    return verbindlichkeiten.check_file(name, content_b64)
-
-
-def anheften(store, bid, name, suffix, size, actor, speichern):
-    """Beleg am Kontoumsatz eintragen und die Datei über `speichern(Kennung, Nummer, Dateiname)` ablegen lassen
-    (app.save_receipt; scheitert das Speichern, bleibt kein Eintrag zurück). → Kennung des Belegs."""
-    _umsatz(store, bid)
-    if store.db.execute('SELECT COUNT(*) FROM umsatz_belege WHERE bank_id=?', (bid,)).fetchone()[0] >= MAX_BELEGE:
-        raise ValueError(f'Höchstens {MAX_BELEGE} Belege je Umsatz.')
-    name = ''.join(c for c in Path(str(name).replace('\\', '/')).name if c.isprintable())[:120] or 'Beleg' + suffix
-    with store.db:
-        rid = store.db.execute('INSERT INTO umsatz_belege(bank_id,name,size,von,am) VALUES(?,?,?,?,?)', (bid, name, size, actor, _jetzt())).lastrowid
-        nummer = f'Umsatz-{bid}-{rid}'
-        store.db.execute('UPDATE umsatz_belege SET attachment=? WHERE id=?', (nummer + suffix, rid))
-    try:
-        speichern(rid, nummer, nummer + suffix)
-    except ValueError:
-        with store.db:
-            store.db.execute('DELETE FROM umsatz_belege WHERE id=?', (rid,))
-        raise ValueError('Der Beleg konnte nicht gespeichert werden. Bitte erneut versuchen.') from None
-    with store.db:
-        store.audit(actor, 'Kontoumsatz: Beleg angeheftet', {'bank_id': bid, 'beleg': rid, 'datei': name})
-    return rid
-
-
-def beleg(store, rid, folder):
-    """Angehefteter Beleg mit dem Pfad seiner Datei in `folder` (Daten/Belege) – `pfad` ist None, wenn die Datei fehlt oder nicht
-    dorthin gehört. Unbekannte Kennung: ValueError."""
-    b = store.db.execute('SELECT * FROM umsatz_belege WHERE id=?', (rid,)).fetchone() if isinstance(rid, int) and not isinstance(rid, bool) and 0 < rid < 2 ** 62 else None
-    if not b:
-        raise ValueError('Beleg nicht gefunden.')
-    root = Path(folder).resolve()
-    target = (root / Path(str(b['attachment'] or '-')).name).resolve()
-    ok = root in target.parents and target.is_file() and target.suffix in ARTEN
-    return {**dict(b), 'pfad': target if ok else None}
-
-
-def entfernen(store, rid, folder, actor):
-    """Beleg vom Kontoumsatz entfernen: erst die Datei in `folder` wirklich löschen, dann den Eintrag; steht im Protokoll."""
-    b = beleg(store, rid, folder)
-    try:
-        if b['pfad']:
-            b['pfad'].unlink()
-    except OSError:
-        raise ValueError('Die Belegdatei ließ sich nicht löschen. Der Beleg bleibt angeheftet.') from None
-    with store.db:
-        store.db.execute('DELETE FROM umsatz_belege WHERE id=?', (rid,))
-        store.audit(actor, 'Kontoumsatz: Beleg entfernt', {'bank_id': b['bank_id'], 'beleg': rid, 'datei': b['name']})
-    return b['bank_id']
 
 
 def fuer_jahr(store, year):

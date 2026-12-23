@@ -21,6 +21,7 @@ import versand
 import sepahinweis
 import verbindlichkeiten
 import umsatzakte
+import belege
 import freigabe
 import lastschrift
 import kvbudget
@@ -45,7 +46,7 @@ import geheimnis
 import zugang
 import keycloak
 
-VERSION='0.80'
+VERSION='0.81'
 APP_NAME='JU Hamburg Finanzen'
 ROOT=Path(__file__).resolve().parent
 # Datenordner: --data, Umgebungsvariable JU_FINANZEN_DATEN oder (Altbestand) Daten neben dem Programm.
@@ -78,7 +79,7 @@ FREI_MIN=64*1024**2    # Reserve nach der größten temporären Kopie unter DATA
 # im Notfall/Wartung auch ohne „Sicherheit ändern“ – bewusst ohne /api/password: ein übernommenes Konto soll die echte Person nicht aussperren
 SPERRE_FREI_POST=('/api/logout','/api/bestaetigen','/api/notfall-an')
 PUBLIC_PATHS=('/api/login',)   # ohne Sitzung erreichbar
-UPLOAD_PATHS=('/api/members-preview','/api/gliederung-vorschau','/api/sepa-vorschau','/api/sepa-begleitzettel','/api/rpj-import-vorschau','/api/einvoice','/api/bill','/api/kasse-beleg','/api/umsatz-beleg','/api/preview-bank','/api/preview-master','/api/preview-kv-master')
+UPLOAD_PATHS=('/api/members-preview','/api/gliederung-vorschau','/api/sepa-vorschau','/api/sepa-begleitzettel','/api/rpj-import-vorschau','/api/einvoice','/api/bill','/api/kasse-beleg','/api/beleg','/api/preview-bank','/api/preview-master','/api/preview-kv-master')
 MAX_JSON_WERTE=100_000   # Strukturzeichen { [ , je Anfrage: leere Objekte brauchen in json.loads rund 25 Byte je Byte (größte echte Liste ~30 000)
 TAILNET=[ipaddress.ip_network('100.64.0.0/10'),ipaddress.ip_network('fd7a:115c:a1e0::/48')]
 SESSION_HOURS=8        # höchstens so lange gilt eine Anmeldung
@@ -91,13 +92,14 @@ def backups_dir(): return BACKUPS or DATA.parent/'Sicherungen'
 
 def save_receipt(store,table,rid,number,filename,suffix,raw):
     """Beleg (Eingangsrechnung, Kassenbeleg oder Beleg am Kontoumsatz) in Daten/Belege speichern – nie einen vorhandenen überschreiben.
-    Der Dateiname ist immer die vom Programm vergebene Nummer (`E-JJJJ-nnnn`, `<Kürzel der Kasse>-JJJJ-nnnn`, `Umsatz-<Umsatz>-<Beleg>`) mit
+    Der Dateiname ist immer die vom Programm vergebene Nummer (`E-JJJJ-nnnn`, `<Kürzel der Kasse>-JJJJ-nnnn`, `Umsatz-<Umsatz>-<Beleg>`,
+    `Eingang-<Eingangsrechnung>-<Beleg>`, `Kasse-<Kassenbeleg>-<Beleg>`) mit
     geprüfter Endung, nie ein Pfad.
     Den Namen bekommt erst die vollständige Datei: sie entsteht versteckt (`.teilweise-…`, Spiegel und Sicherungs-ZIP überspringen
     Punkt-Dateien) und wird nach fsync per os.link unter ihren Namen gestellt. Scheitert etwas, bleibt keine Datei zurück und die Zeile
-    verliert ihren Beleg (ValueError – Aufrufer wie umsatzakte.anheften entfernen ihre Zeile); scheitert auch das, nennt die Zeile eine
+    verliert ihren Beleg (ValueError – Aufrufer wie belege.anheften entfernen ihre Zeile); scheitert auch das, nennt die Zeile eine
     fehlende Datei („Beleg fehlt“), nie einen halben Beleg."""
-    if not re.fullmatch(r'[A-Z]{1,4}-[0-9]{4}-[0-9]{4,}|Umsatz-[0-9]+-[0-9]+',number) or filename!=number+suffix or suffix not in verbindlichkeiten.FILE_TYPES:
+    if not re.fullmatch(r'[A-Z]{1,4}-[0-9]{4}-[0-9]{4,}|(Umsatz|Eingang|Kasse)-[0-9]+-[0-9]+',number) or filename!=number+suffix or suffix not in verbindlichkeiten.FILE_TYPES:
         with store.db: store.db.execute(f'UPDATE {table} SET attachment=NULL WHERE id=?',(rid,))
         raise ValueError(f'{number} ist erfasst, der Beleg konnte aber nicht gespeichert werden.')
     def weg(*pfade):
@@ -442,6 +444,9 @@ def vor_aenderung(store,label,aendern,token=None,nichts=None):
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def send(self,status,data,ctype='application/json; charset=utf-8',cookie=None,attachment=None,inline=None,frame=False):
+        if status>=400 and isinstance(data,dict) and self.headers.get('Sec-Fetch-Dest')=='iframe':   # Vorschaufenster (0.81): Fehler lesbar statt blockiertem Rahmen
+            data=f'<p style="font:14px Helvetica,Arial,sans-serif;padding:16px;color:#a32020">{html_escape(str(data.get("error","Fehler.")))}</p>'
+            ctype='text/html; charset=utf-8';frame=True
         if isinstance(data,(dict,list)): data=json.dumps(data,ensure_ascii=False).encode()
         if isinstance(data,str): data=data.encode('utf-8')
         encoding=None
@@ -465,9 +470,9 @@ class Handler(BaseHTTPRequestHandler):
         if frame:  # E-Mail-Vorschau im Programm: nur einbettbar von hier, ohne Skripte
             self.send_header('X-Frame-Options','SAMEORIGIN')
             self.send_header('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'")
-        else:
-            self.send_header('X-Frame-Options','DENY')
-            self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        else:   # Dokumente (inline: PDF, PNG, JPEG) zeigt das Vorschaufenster der Oberfläche im iframe – nur von hier (0.81)
+            self.send_header('X-Frame-Options','SAMEORIGIN' if inline else 'DENY')
+            self.send_header('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self'; frame-src 'self'; frame-ancestors "+("'self'" if inline else "'none'")+"; base-uri 'none'; form-action 'self'")
         if cookie: self.send_header('Set-Cookie',cookie)
         if attachment: self.send_header('Content-Disposition',f'attachment; filename="{attachment}"')
         if inline: self.send_header('Content-Disposition',f'inline; filename="{inline}"')
@@ -821,8 +826,9 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError('Beleg nicht gefunden.')
                     return self.send(200,target.read_bytes(),verbindlichkeiten.FILE_TYPES[target.suffix][1],inline=target.name)
                 if path=='/api/umsatz-akte': return self.send(200,umsatzakte.akte(store,int(query['id'][0])))
-                if path=='/api/umsatz-beleg':
-                    b=umsatzakte.beleg(store,int(query['id'][0]),DATA/'Belege')
+                if path=='/api/belege': return self.send(200,belege.alle(store,belege.traeger(query.get('art',[None])[0]),int(query['id'][0])))   # Vorschaufenster (0.81)
+                if path=='/api/beleg':
+                    b=belege.beleg(store,belege.traeger(query.get('art',[None])[0]),int(query['id'][0]),DATA/'Belege')
                     if not b['pfad']: raise ValueError('Beleg nicht gefunden.')
                     return self.send(200,b['pfad'].read_bytes(),verbindlichkeiten.FILE_TYPES[b['pfad'].suffix][1],inline=b['pfad'].name)
                 if path=='/api/bill-file':
@@ -1420,13 +1426,15 @@ class Handler(BaseHTTPRequestHandler):
             elif path=='/api/book': store.book(int(data['id']),data['parts'],actor,data.get('learn') is True,data.get('confirm_no_bill') is True)
             elif path=='/api/park': workflow.park(store,int(data['id']),data.get('reason',''),actor)
             elif path=='/api/umsatz-notiz': result={'notiz':umsatzakte.notiz(store,data.get('id'),data.get('text'),actor)}
-            elif path=='/api/umsatz-beleg':
-                f=data.get('file')
+            elif path=='/api/beleg':   # weitere Belege an Kontoumsatz, Eingangsrechnung, Kassenbeleg (0.81)
+                t=belege.traeger(data.get('art'));f=data.get('file')
                 if not isinstance(f,dict) or not isinstance(f.get('name'),str) or not isinstance(f.get('content'),str): raise ValueError('Bitte eine Datei auswählen.')
-                suffix,raw=umsatzakte.datei(f['name'],f['content'])
-                result={'id':umsatzakte.anheften(store,data.get('id'),f.get('name',''),suffix,len(raw),actor,
-                                                 lambda rid,nummer,filename: save_receipt(store,'umsatz_belege',rid,nummer,filename,suffix,raw))}
-            elif path=='/api/umsatz-beleg-entfernen': result={'bank_id':umsatzakte.entfernen(store,data.get('id'),DATA/'Belege',actor)}
+                suffix,raw=belege.datei(f['name'],f['content'])
+                result={'id':belege.anheften(store,t,data.get('id'),f.get('name',''),suffix,len(raw),actor,
+                                             lambda rid,nummer,filename: save_receipt(store,t.tabelle,rid,nummer,filename,suffix,raw))}
+            elif path=='/api/beleg-entfernen':
+                t=belege.traeger(data.get('art'))
+                result={'art':t.art,'id':belege.entfernen(store,t,data.get('id'),DATA/'Belege',actor)}
             elif path=='/api/umsatz-ungueltig': workflow.ungueltig(store,int(data['id']),data.get('reason',''),actor)   # 0.55: doppelt importierter Kontoumsatz
             elif path=='/api/umsatz-gueltig': workflow.gueltig(store,int(data['id']),actor)
             elif path=='/api/forget': workflow.forget(store,int(data['id']),actor)

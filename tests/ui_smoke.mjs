@@ -675,6 +675,12 @@ try {
   const belegAntwort = await page.request.get(origin + belegLink);
   check(belegAntwort.ok() && (await belegAntwort.body()).toString() === '%PDF-1.4 erfundene Quittung' && belegAntwort.headers()['content-disposition'].startsWith('inline')
     && await page.locator('.ku-detail .ua-belege a').getAttribute('target') === '_blank', 'Beleg ansehen: Datei im neuen Fenster, unverändert');
+  await page.click('.ku-detail .ua-belege a');
+  check(await page.locator('#preview.vs[open] iframe').waitFor({ timeout: 8000 }).then(() => true, () => false)
+    && (await page.locator('#preview iframe').getAttribute('src')).startsWith(belegLink) && (await page.locator('#preview-title').textContent()).includes('quittung.pdf'),
+    'Beleg ansehen öffnet das Vorschaufenster statt eines neuen Tabs');
+  await page.keyboard.press('Escape');
+  check(!(await page.locator('#preview').evaluate((d) => d.open)), 'Esc schließt das Vorschaufenster');
   await page.setInputFiles('.ku-detail [data-datei]', join(base, 'getarnt.pdf'));
   check((await toast()).includes('passt nicht zur Endung') && await page.locator('.ku-detail .ua-belege li').count() === 1, 'Beleg mit falschem Inhalt abgelehnt');
   await page.click('.ku-detail [data-weg]');
@@ -1554,13 +1560,40 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
   await page.fill('#cash-opening input[name=amount]', '100');
   await page.click('#cash-opening button[type=submit]');
   check((await toast()).includes('Anfangsbestand'), 'Anfangsbestand der Kasse');
+  // 0.81: Kassenbeleg mit zwei Belegen; im Buchungsplatz die Vorschau öffnen und den weiteren Beleg entfernen – die begonnene Kontierung bleibt
+  execFileSync('python3', ['-c', `from reportlab.pdfgen import canvas; c = canvas.Canvas(${JSON.stringify(join(base, 'quittung-porto.pdf'))}, pagesize=(420, 595))
+c.setFont('Helvetica-Bold', 16); c.drawString(48, 520, 'Quittung'); c.setFont('Helvetica', 12)
+for i, t in enumerate(['Porto Testbrief', 'Betrag: 12,50 EUR bar', 'Erfundener Beleg zum Testen']): c.drawString(48, 480 - 22 * i, t)
+c.save()`]);
+  writeFileSync(join(base, 'briefmarken.png'), blank);
+  writeFileSync(join(base, 'auszahlung.pdf'), '%PDF-1.4 erfundener Auszahlungsbeleg');
   await page.click('[data-new-cash]');
   await page.fill('#cash-form input[name=amount]', '12,50');
   await page.fill('#cash-form input[name=text]', 'Porto Testbrief');
+  await page.setInputFiles('#cash-form .beleg-feld input', [join(base, 'quittung-porto.pdf'), join(base, 'briefmarken.png')]);
+  check(await page.locator('#cash-form .beleg-feld li').count() === 2, 'Kassenbeleg: zwei Belege gewählt');
+  await shot('37a-kassenbeleg-belege');
   await page.click('#cash-form button[type=submit]');
-  check((await toast()).includes('jetzt verbuchen'), 'Kassenbeleg erfasst');
+  const kassenbelegErfasst = await toast();
+  check(kassenbelegErfasst.includes('jetzt verbuchen') && !kassenbelegErfasst.includes('Nicht angeheftet'), 'Kassenbeleg mit zwei Belegen erfasst');
   await page.waitForSelector('#book-form');
   await pick('.part [data-account]', '4220');
+  check((await page.locator('main .detail [data-belege]').textContent()).includes('2 Belege'), 'Buchungsplatz: Knopf „2 Belege“ am Kassenbeleg');
+  await shot('37b-kassenbeleg-buchungsplatz');
+  await page.click('main .detail [data-belege]');
+  const kasseVorschau = await page.locator('#preview.vs[open] iframe').waitFor({ timeout: 8000 }).then(() => true, () => false);
+  check(kasseVorschau && await page.locator('#preview .vs-blatt').count() === 2 && /K-\d{4}-0001/.test(await page.locator('#preview .vs-zusatz').textContent()),
+    'Vorschau zeigt beide Belege des Kassenbelegs, im Kopf die Belegnummer');
+  await shot('37c-kassenbeleg-vorschau');
+  if (kasseVorschau) {
+    await page.click('#preview [data-vs-weg="1"]');
+    await page.click('#preview [data-vs="loeschen"]');
+    check((await toast()).includes('Beleg entfernt') && await page.locator('#preview .vs-blatt').count() === 1
+      && await page.locator('#preview [data-vs-weg]').count() === 0, 'Weiteren Beleg entfernt, der erste lässt sich nicht entfernen');
+    await page.keyboard.press('Escape');
+  }
+  check((await page.locator('main .detail [data-belege]').textContent()).includes('1 Beleg') && await page.locator('.part [data-account]').first().evaluate((b) => b.value) === '4220',
+    'Buchungsplatz: danach „1 Beleg“, die begonnene Kontierung bleibt stehen');
   await page.click('#book-submit');
   check((await toast()).includes('verbucht'), 'Kassenbeleg wie Kontoumsatz verbucht');
   await page.click('[data-new-cash]');
@@ -1569,6 +1602,26 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
   await page.click('#cash-form button[type=submit]');
   check((await toast()).includes('2380'), 'Geldtransit gebucht');
   await page.waitForSelector('[data-cash-csv]');
+  const kbZeile = (nr) => page.locator('[data-custom] tbody tr').filter({ hasText: new RegExp(`K-\\d{4}-000${nr}`) });
+  check((await kbZeile(1).first().locator('[data-belege]').textContent()).includes('1 Beleg') && await kbZeile(2).locator('[data-anheften]').count() === 1,
+    'Kassenbuch: „1 Beleg“ bzw. „Beleg anheften“ je Kassenbeleg');
+  const [auswahl] = await Promise.all([page.waitForEvent('filechooser'), kbZeile(2).locator('[data-anheften]').click()]);
+  await auswahl.setFiles(join(base, 'auszahlung.pdf'));
+  const kbAngeheftet = (await toast()).includes('Beleg angeheftet');
+  const nochKassenbuch = await page.locator('[data-cash-csv]').waitFor({ timeout: 8000 }).then(() => true, () => false);   // das Kassenbuch lädt nach dem Neuzeichnen nach
+  check(kbAngeheftet && nochKassenbuch && (await kbZeile(2).locator('[data-belege]').textContent()).includes('1 Beleg'), 'Kassenbuch: Beleg angeheftet, die Zeile öffnet dabei nicht den Buchungsplatz');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await kbZeile(1).first().locator('[data-belege]').click();
+  check(await page.locator('#preview.vs[open] iframe').waitFor({ timeout: 8000 }).then(() => true, () => false)
+    && await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 0, 'Handy: Vorschau des Kassenbelegs ohne seitliches Scrollen');
+  await shot('37d-kassenbeleg-vorschau-handy');
+  await page.keyboard.press('Escape');
+  await page.click('[data-new-cash]');
+  await page.setInputFiles('#cash-form .beleg-feld input', [join(base, 'quittung-porto.pdf'), join(base, 'briefmarken.png')]);
+  check(await page.evaluate(() => document.getElementById('modal').scrollWidth - document.getElementById('modal').clientWidth) <= 0, 'Handy: Belegfeld im Formular ohne seitliches Scrollen');
+  await shot('37e-kassenbeleg-belege-handy');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1440, height: 900 });
   const cashBook = await page.locator('[data-custom]').textContent();
   check(cashBook.includes('Anfangsbestand') && cashBook.includes('137,50') && cashBook.includes('4220'), 'Kassenbuch mit Kontierung und Bestand');
   check((await page.locator('main .cards').textContent()).includes('Geldtransit'), 'Kennzahlen der Kasse');
@@ -1863,12 +1916,32 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
   await pick('.bill-line [data-key=account]', '4210');                        // Kontowechsel: Titel wieder aus dem Konto
   check(await page.inputValue('.bill-line [data-key=title]') === 'H27' && !(await page.locator('.bill-line [data-key=title]').isVisible()), 'Kontowechsel setzt den Titel zurück');
   writeFileSync(join(base, 'beleg.pdf'), '%PDF-1.4 fiktiver Beleg');
-  await page.setInputFiles('#bill-form input[name=file]', join(base, 'beleg.pdf'));
+  writeFileSync(join(base, 'lieferschein.png'), blank);
+  writeFileSync(join(base, 'nachtrag.pdf'), '%PDF-1.4 fiktiver Nachtrag');
+  await page.setInputFiles('#bill-form .beleg-feld input', [join(base, 'beleg.pdf'), join(base, 'lieferschein.png')]);
+  check(await page.locator('#bill-form .beleg-feld li').count() === 2, 'Eingangsrechnung: zwei Belege gewählt');
   await page.click('#bill-form button[type=submit]');
-  check((await toast()).includes(`${billNo} erfasst`), 'Eingangsrechnung erfassen und buchen');
-  const belegHref = await page.locator('main a:has-text("Beleg")').getAttribute('href');
-  const beleg = await page.request.get(`http://127.0.0.1:${port}${belegHref}`);
-  check(beleg.ok() && (await beleg.body()).subarray(0, 4).toString() === '%PDF', 'Beleg abrufbar');
+  const erfasst = await toast();
+  check(erfasst.includes(`${billNo} erfasst`) && !erfasst.includes('Nicht angeheftet'), 'Eingangsrechnung mit zwei Belegen erfassen und buchen');
+  const belegeKnopf = await page.locator('main [data-belege]').textContent({ timeout: 8000 }).catch(() => '');
+  check(belegeKnopf.includes('2 Belege'), 'Liste: Knopf „2 Belege“');
+  if (belegeKnopf) await page.click('main [data-belege]');
+  const belegeOffen = await page.locator('#preview.vs[open] iframe').waitFor({ timeout: 8000 }).then(() => true, () => false);
+  const beleg = belegeOffen ? await page.request.get(origin + (await page.locator('#preview iframe').getAttribute('src')).split('#')[0]) : null;
+  check(belegeOffen && beleg.ok() && (await beleg.body()).subarray(0, 4).toString() === '%PDF' && beleg.headers()['x-frame-options'] === 'SAMEORIGIN'
+    && await page.locator('#preview .vs-blatt').count() === 2, 'Vorschau zeigt den ersten Beleg (einbettbar) und beide Belege in der Leiste');
+  if (belegeOffen) {
+    await page.setInputFiles('#preview [data-vs-datei]', join(base, 'nachtrag.pdf'));
+    check((await toast()).includes('Beleg angeheftet') && await page.locator('#preview .vs-blatt').count() === 3
+      && (await page.locator('#preview .vs-zaehler').textContent()) === '3 von 3', 'Beleg in der Vorschau hinzugefügt und gleich gezeigt');
+    await shot('19b-belege-vorschau');
+    await page.click('#preview [data-vs-weg="2"]');
+    check((await page.locator('#preview .vs-frage').textContent()).includes('endgültig gelöscht'), 'Entfernen fragt nach');
+    await page.click('#preview [data-vs="loeschen"]');
+    check((await toast()).includes('Beleg entfernt') && await page.locator('#preview .vs-blatt').count() === 2, 'Weiteren Beleg entfernt');
+    check(await page.locator('#preview .vs-blatt').first().locator('[data-vs-weg]').count() === 0, 'Erster Beleg (Rechnung) lässt sich nicht entfernen');
+    await page.keyboard.press('Escape');
+  }
   await shot('19-eingangsrechnungen');
   // Dieselbe Rechnung noch einmal → Warnung statt doppelter Buchung
   await page.click('[data-new-bill]');
@@ -1984,8 +2057,13 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
   await page.click('#bill-form button[type=submit]');
   check((await toast()).includes('erfasst'), 'E-Rechnung als Eingangsrechnung erfasst');
   await page.click('[data-filter=all]');
-  const view = await page.request.get(`http://127.0.0.1:${port}` + await page.locator('main a:has-text("E-Rechnung")').first().getAttribute('href'));
-  check(view.ok() && (await view.body()).subarray(0, 4).toString() === '%PDF', 'Sichtfassung der E-Rechnung');
+  await page.locator('main tbody tr', { hasText: 'Saalvermietung Muster' }).locator('[data-belege]').click({ timeout: 8000 }).catch(() => {});
+  const sichtOffen = await page.locator('#preview.vs[open] iframe').waitFor({ timeout: 8000 }).then(() => true, () => false);
+  const view = sichtOffen ? await page.request.get(origin + (await page.locator('#preview iframe').getAttribute('src')).split('#')[0]) : null;
+  const xml = sichtOffen ? await page.request.get(origin + await page.locator('#preview a[download]').getAttribute('href')) : null;
+  check(sichtOffen && view.ok() && (await view.body()).subarray(0, 4).toString() === '%PDF' && xml.ok() && (await xml.body()).toString().includes('<'),
+    'E-Rechnung: Sichtfassung in der Vorschau, Herunterladen liefert die XML');
+  await page.keyboard.press('Escape');
   await page.click('[data-new-bill]');
   await page.selectOption('#bill-form select[name=kind]', 'refund');
   check(await page.locator('#refund-fields').isVisible() && (await page.textContent('#issued-label')).includes('Ausgabe'), 'Erstattungsfelder sichtbar');
@@ -1998,7 +2076,7 @@ open(${JSON.stringify(join(base, 'begleitzettel.pdf'))}, 'wb').write(t.begleitze
   await page.fill('.bill-line [data-key=amount]', '23,40');
   await pick('.bill-line [data-key=account]', '4210');
   writeFileSync(join(base, 'kassenbon.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0]));
-  await page.setInputFiles('#bill-form input[name=file]', join(base, 'kassenbon.jpg'));
+  await page.setInputFiles('#bill-form .beleg-feld input', join(base, 'kassenbon.jpg'));
   await page.click('#bill-form button[type=submit]');
   check((await toast()).includes('unterschrieben'), 'Erstattung ohne Bestätigungen abgelehnt');
   for (const name of ['signed', 'complete', 'authorized', 'no_other']) await page.check(`#bill-form input[name=${name}]`);

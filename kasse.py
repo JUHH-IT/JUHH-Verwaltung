@@ -77,6 +77,10 @@ def init(db):
         db.execute('ALTER TABLE bank ADD COLUMN kasse INTEGER NOT NULL DEFAULT 0')
         changed = True
     db.execute('CREATE INDEX IF NOT EXISTS bank_ledger ON bank(ledger,booked)')
+    # additiv (0.81): weitere Belege eines Kassenbelegs neben bank.attachment (belege.KASSE)
+    db.execute('CREATE TABLE IF NOT EXISTS kasse_belege(id INTEGER PRIMARY KEY AUTOINCREMENT,bank_id INTEGER NOT NULL REFERENCES bank(id),'
+               'name TEXT NOT NULL,attachment TEXT,size INTEGER NOT NULL,von TEXT,am TEXT)')
+    db.execute('CREATE INDEX IF NOT EXISTS kasse_belege_bank ON kasse_belege(bank_id)')
     db.execute('CREATE TABLE IF NOT EXISTS kassen(id INTEGER PRIMARY KEY AUTOINCREMENT,name TEXT NOT NULL UNIQUE,account TEXT NOT NULL UNIQUE,'
                "prefix TEXT NOT NULL UNIQUE,start TEXT NOT NULL,art TEXT NOT NULL DEFAULT 'bar',aktiv INTEGER NOT NULL DEFAULT 1)")
     have = [c[1] for c in db.execute('PRAGMA table_info(kassen)')]
@@ -526,6 +530,12 @@ def _round(source):
     return int(tail.split('/')[1]) if '/' in tail else 0
 
 
+def belegzahl(store):
+    """Zahl der Belege je Kassenbeleg: Hauptbeleg (`bank.attachment`) und weitere (`kasse_belege`, belege.KASSE). → {Kennung: Zahl}"""
+    return dict(store.db.execute("SELECT b.id,(b.attachment IS NOT NULL)+(SELECT COUNT(*) FROM kasse_belege g WHERE g.bank_id=b.id) "
+                                 "FROM bank b WHERE b.ledger='cash'").fetchall())
+
+
 def book(store, year, kasse=0):
     """Kassenbuch einer Kasse für ein Jahr: Übertrag, Bewegungen mit Beleg, Kontierung und Bestand; ungültige Belege nur zur
     Information. Reihenfolge nach Tag und Buchung (ein Storno steht unter seiner Buchung); Summen netto je Beleg, Anfangsbestand eigens."""
@@ -534,6 +544,7 @@ def book(store, year, kasse=0):
     year = int(year)
     first, last = f'{year}-01-01', f'{year}-12-31'
     rows = {b['id']: b for b in store.rows("SELECT * FROM bank WHERE ledger='cash' AND kasse=?", (k['id'],))}
+    zahl = belegzahl(store)
     by_source = {}
     for b in rows.values():
         for r in range(b['reversals'] + 1):
@@ -580,7 +591,8 @@ def book(store, year, kasse=0):
         lines.append({'day': m['day'], 'amount': m['amount'], 'balance': balance, 'kind': kind, 'label': label,
                       'number': b['bank_ref'] if b is not None else None, 'bank_id': b['id'] if b is not None else None,
                       'name': b['name'] if b is not None else None, 'text': (b['reference'] if b is not None else m['text']),
-                      'state': state, 'attachment': b['attachment'] if b is not None else None, 'journal': m.get('journal'), 'source': source,
+                      'state': state, 'attachment': b['attachment'] if b is not None else None, 'belege': zahl[b['id']] if b is not None else 0,
+                      'journal': m.get('journal'), 'source': source,
                       'posted': [{'account': e['account'], 'kv': e['kv'], 'title': e['title'], 'amount': e['amount']} for e in posted],
                       'storno': storno})
     voided = [b for b in rows.values() if b['state'] == 'void' and b['booked'][:4] == str(year)]
@@ -590,7 +602,7 @@ def book(store, year, kasse=0):
             'void': sorted(voided, key=lambda b: b['booked']), 'today': balance_today(store, k),
             'transit': transit(store, min(last, date.today().isoformat()))['kassen'].get(k['id'], []),   # offene Posten dieser Kasse
             'open': sum(1 for b in in_year if b['state'] == 'open'), 'parked': sum(1 for b in in_year if b['state'] == 'parked'),
-            'missing_receipt': sum(1 for b in in_year if b['state'] != 'void' and not b['attachment'] and b['amount'] < 0 and not is_transit(b))}
+            'missing_receipt': sum(1 for b in in_year if b['state'] != 'void' and not zahl[b['id']] and b['amount'] < 0 and not is_transit(b))}
 
 
 def balance_today(store, kasse=0):

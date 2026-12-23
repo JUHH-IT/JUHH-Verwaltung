@@ -10,6 +10,7 @@ import { pageHead, icon, empty, badge, confirmAction, dialog, safe, toast } from
 import { bookingEditor } from './booking.js';
 import { importDialog, masterDialog, learningDialog } from './imports.js';
 import { reconcileDialog } from './reconcile.js';
+import { belegeKnopf, bindBelegeKnoepfe } from '../belege.js';
 
 const FILTERS = [
   ['open', 'Offen'],
@@ -92,7 +93,7 @@ function detail(b) {
     <dl class="facts">
       ${iban ? html`<div><dt>IBAN</dt><dd class="mono">${iban}</dd></div>` : ''}
       <div><dt>Quelle</dt><dd>${b.source || '—'}${b.row_no ? ` · Zeile ${b.row_no}` : ''}</dd></div>
-      ${b.ledger === 'cash' ? html`<div><dt>${b.kasse ? 'Beleg' : 'Kassenbeleg'}</dt><dd>${b.bank_ref}${b.attachment ? html` · <a href="/api/kasse-datei?id=${b.id}" target="_blank" rel="noopener">Beleg ansehen</a>` : html` · <span class="muted">ohne Belegdatei</span>`}</dd></div>`
+      ${b.ledger === 'cash' ? html`<div><dt>${b.kasse ? 'Beleg' : 'Kassenbeleg'}</dt><dd class="kasse-beleg">${b.bank_ref}${belegeKnopf('kasse', b.id, b.belege, b.kasse ? 'Beleg' : 'Kassenbeleg')}</dd></div>`
         : html`<div><dt>Bankumsatz</dt><dd>#${b.id}</dd></div>`}
     </dl>
     <p class="reference">${b.reference || '—'}</p>
@@ -224,6 +225,8 @@ function renderBank(main, { keepScroll = false } = {}) {
       onPark: () => parkForm(current, main.querySelector('#park-box')),
     });
   }
+  // Belege am Kassenbeleg: ohne refresh(), sonst ginge die begonnene Kontierung verloren – der Knopf zeigt die neue Zahl selbst
+  if (current) bindBelegeKnoepfe(main.querySelector('.detail'), (n) => { current.belege = n; });
   main.querySelector('[data-void]')?.addEventListener('click', () => L.voidDialog?.(current));
   main.querySelector('[data-unvoid]')?.addEventListener('click', () => confirmAction('Umsatz wieder gültig',
     'Der Umsatz ist danach wieder offen und kann verbucht werden.', async () => { await api('/api/umsatz-gueltig', { id: current.id }); L.state.filter = 'open'; L.state.selected = current.id; },

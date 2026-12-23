@@ -282,6 +282,8 @@ html.compact[data-design="glas"] .main { padding: 20px 20px 56px; }
 [data-design="glas"] .ku-menu button:hover, [data-design="glas"] .ku-monat button:hover:not(:disabled), [data-design="glas"] .ua-weg:hover { background: var(--g-hover); }
 [data-design="glas"] .ua-teil textarea { background: var(--g-knopf); }
 [data-design="glas"] .ua-ablage:hover, [data-design="glas"] .ua-ablage.ist-ziel { background: var(--g-hover); }
+[data-design="glas"] .kasse-beleg .belege-knopf .btn { box-shadow: none; }
+[data-design="glas"] .kasse-beleg .belege-knopf .btn:hover { background: var(--g-hover); }
 [data-design="glas"] .ku-titel h2, [data-design="glas"] .ku-titel .ku-betrag, [data-design="glas"] .vb-kopf h2, [data-design="glas"] .vb-kopf .vb-betrag, [data-design="glas"] .vb-stand h2 { font-family: var(--g-titel); }
 [data-design="glas"] .vb-maske .suggestion { background: none; border-color: var(--line); }
 [data-design="glas"] .search input:focus-visible { box-shadow: none !important; }   /* den Ring zeigt das Suchfeld selbst (:focus-within) */

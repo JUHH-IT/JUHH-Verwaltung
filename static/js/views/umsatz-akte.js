@@ -1,16 +1,16 @@
 // Notiz und Belege am Kontoumsatz (0.58, REGELN Nr. 40, Wunsch Lennert Gust 23.11.2026): ein Baustein für die Liste der
 // Kontoumsätze (views/umsaetze.js) und für die Buchungsmaske (views/verbuchen.js). Server: umsatzakte.py – lesen mit
-// „Buchhaltung lesen“ (/api/umsatz-akte, /api/umsatz-beleg), ändern mit „Buchhaltung ändern“.
-import { api, fileToBase64 } from '../api.js';
+// „Buchhaltung lesen“ (/api/umsatz-akte, Belege über belege.js), ändern mit „Buchhaltung ändern“.
+import { api } from '../api.js';
 import { html, mount } from '../html.js';
 import { can } from '../store.js';
 import { icon, safe, toast, dialog } from '../ui.js';
 import { wann } from './kenntnis.js';
-import { bookingKind } from '../format.js';
+import { bookingKind, groesse } from '../format.js';
+import { anheften, angeheftet } from '../belege.js';
 
 /** Name des Zahlungspartners, wie ihn Liste und Maske zeigen. */
 export const umsatzName = (b) => b.name || bookingKind(b.reference) || 'Ohne Zahlungspartner';
-const groesse = (bytes) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 const notizStand = (n) => (n ? `Gespeichert von ${n.von}, ${wann(n.am)}` : 'Die Notiz speichert sich beim Verlassen des Feldes.');
 
 /** Notiz und Belege des Umsatzes b in box zeigen und pflegen. Der Baustein lädt und aktualisiert sich selbst; die Seite
@@ -37,9 +37,9 @@ export function akteFeld(box, b, { geaendert = () => {}, nachBeleg = async () =>
         <h3 class="ua-titel">Belege</h3>
         ${a.verknuepft.length || a.belege.length ? html`<ul class="ua-belege">${a.verknuepft.map((x) => html`<li>${icon('file', 16)}
           <span class="ua-name" title="${x.titel}, zugeordnet beim Verbuchen">${x.titel}</span><span class="ua-gr">aus dem Programm</span>
-          <a class="blatt-link" href="${x.url}" target="_blank" rel="noopener" aria-label="${x.titel} ansehen">Ansehen</a></li>`)}${a.belege.map((x) => html`<li>${icon('file', 16)}
+          <a class="blatt-link" href="${x.url}" target="_blank" rel="noopener" data-vorschau="umsatz-${b.id}" data-name="${x.titel}" data-art="${/\.(png|jpe?g)$/i.test(x.attachment || '') ? 'bild' : 'pdf'}" aria-label="${x.titel} ansehen">Ansehen</a></li>`)}${a.belege.map((x) => html`<li>${icon('file', 16)}
           <span class="ua-name" title="${x.name}, angeheftet von ${x.von}, ${wann(x.am)}">${x.name}</span><span class="ua-gr">${groesse(x.size)}</span>
-          <a class="blatt-link" href="/api/umsatz-beleg?id=${x.id}" target="_blank" rel="noopener" aria-label="${x.name} ansehen">Ansehen</a>
+          <a class="blatt-link" href="/api/beleg?art=umsatz&id=${x.id}" target="_blank" rel="noopener" data-vorschau="umsatz-${b.id}" data-name="${x.name}" aria-label="${x.name} ansehen">Ansehen</a>
           ${darf ? html`<button type="button" class="ua-weg" data-weg="${x.id}" aria-label="${x.name} entfernen">${icon('trash', 16)}</button>` : ''}</li>`)}</ul>`
           : darf ? '' : html`<p class="ua-stand">Kein Beleg angeheftet.</p>`}
         ${darf ? html`<button type="button" class="ua-ablage" data-anheften>${icon('clip', 16)}<span>Beleg anheften: PDF, PNG oder JPG hierher ziehen oder auswählen</span></button>
@@ -63,31 +63,23 @@ export function akteFeld(box, b, { geaendert = () => {}, nachBeleg = async () =>
       }
     });
 
-    const anheften = (dateien) => safe(async () => {
-      if (!dateien.length) return;
-      const ablage = box.querySelector('[data-anheften]');
-      ablage.disabled = true;
-      let n = 0;
-      try {
-        for (const f of dateien) {
-          await api('/api/umsatz-beleg', { id: b.id, file: { name: f.name, content: await fileToBase64(f) } });
-          n += 1;
-        }
-      } finally {
-        if (n) {
-          const neu = await laden();
-          geaendert({ belege: neu.belege.length + neu.verknuepft.length });
-          await nachBeleg();
-          toast(n === 1 ? 'Beleg angeheftet.' : `${n} Belege angeheftet.`);
-        } else if (lebt()) ablage.disabled = false;
-      }
-    });
     const datei = box.querySelector('[data-datei]'), ablage = box.querySelector('[data-anheften]');
+    const dazu = (dateien) => safe(async () => {
+      if (!dateien.length) return;
+      ablage.disabled = true;
+      const fehlt = await anheften('umsatz', b.id, dateien);
+      if (fehlt.length < dateien.length) {
+        const neu = await laden();
+        geaendert({ belege: neu.belege.length + neu.verknuepft.length });
+        await nachBeleg();
+      } else if (lebt()) ablage.disabled = false;
+      angeheftet(dateien.length - fehlt.length, fehlt);
+    });
     ablage.onclick = () => datei.click();
-    datei.onchange = () => anheften([...datei.files]);
+    datei.onchange = () => dazu([...datei.files]);
     ablage.ondragover = (e) => { e.preventDefault(); ablage.classList.add('ist-ziel'); };
     ablage.ondragleave = () => ablage.classList.remove('ist-ziel');
-    ablage.ondrop = (e) => { e.preventDefault(); ablage.classList.remove('ist-ziel'); anheften([...e.dataTransfer.files]); };
+    ablage.ondrop = (e) => { e.preventDefault(); ablage.classList.remove('ist-ziel'); dazu([...e.dataTransfer.files]); };
 
     box.querySelectorAll('[data-weg]').forEach((knopf) => (knopf.onclick = () => {
       const x = a.belege.find((y) => String(y.id) === knopf.dataset.weg);
@@ -96,7 +88,7 @@ export function akteFeld(box, b, { geaendert = () => {}, nachBeleg = async () =>
           <button type="button" class="btn danger" data-ok>Beleg entfernen</button></div>`);
       el.querySelector('[data-cancel]').onclick = () => el.close();
       el.querySelector('[data-ok]').onclick = () => safe(async () => {
-        await api('/api/umsatz-beleg-entfernen', { id: x.id });
+        await api('/api/beleg-entfernen', { art: 'umsatz', id: x.id });
         el.close();
         const neu = await laden();
         geaendert({ belege: neu.belege.length + neu.verknuepft.length });
