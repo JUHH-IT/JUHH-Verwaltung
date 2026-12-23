@@ -502,6 +502,10 @@ Rechnungen sind nach Festschreibung unveränderlich. Storno nur ohne Zahlungszuo
 Rechnungen ohne E-Mail-Adresse gehen per Post raus. Unter **Druck & Post** (im Menü direkt nach Start) stehen sie gesammelt:
 drucken, kuvertieren, als versendet vermerken. Die Zahl im Menü nennt, wie viele zu drucken sind.
 
+- **Vor dem ersten Einsatz:** Der Schatzmeister sieht die Liste durch, bevor andere das Recht bekommen. Briefe, die schon von
+  Hand verschickt wurden, vermerkt er mit ihrem echten Datum als versendet (Rückdatieren geht). Sonst druckt und verschickt
+  sie die Person mit dem Recht ein zweites Mal.
+
 - **Recht zuweisen:** Verwaltung → Benutzer & Rollen → Rolle bearbeiten → Bereich **Druck & Post**. „lesen“ zeigt die Liste
   (Empfänger, Anschrift, Betrag) und erlaubt das Drucken, „ändern“ zusätzlich Vermerken und Zurücknehmen. Für eine Person,
   die nur den Postversand macht, eine eigene Rolle mit nur diesem Bereich anlegen (z. B. „Postversand“): Sie sieht dann nur
@@ -509,20 +513,25 @@ drucken, kuvertieren, als versendet vermerken. Die Zahl im Menü nennt, wie viel
   bestehenden trägt die Verwaltung das Recht selbst ein.
 - **Was dort steht:** festgeschriebene, unbezahlte Rechnungen über 0 €, die noch nicht versendet sind und deren Empfänger
   keine E-Mail-Adresse hat. **Gesperrt** (sichtbar, nicht wählbar) sind Rechnungen an Mitglieder mit Postausschluss und
-  Rechnungen, deren Anschrift keine Zeile mit Postleitzahl und Ort hat. Die Anschrift ändert die Buchhaltung über
-  **Rechnungen → Korrigieren**.
+  Rechnungen, deren Anschrift keine Zeile mit Postleitzahl und Ort hat (vier- oder fünfstellig, auch mit Länderkürzel wie
+  „A-1010 Wien“ oder „CH-8001 Zürich“). Die Anschrift ändert die Buchhaltung über **Rechnungen → Korrigieren**.
 - **Drucken:** Alle druckbaren sind ausgewählt, einzelne lassen sich abwählen. **Drucken (n)** öffnet die gewählten als eine
   PDF im Vorschaufenster; gedruckt wird über das Drucker-Symbol der PDF-Ansicht oder über **In neuem Tab**. Einseitig
   drucken und in einen **Fensterumschlag DIN lang** stecken: Die Anschrift steht im Fenster. **Ansehen** zeigt eine einzelne
   Rechnung, die Pfeiltasten blättern durch alle.
 - **Als versendet vermerken (n) …:** nach dem Kuvertieren. Im Dialog den Tag eintragen, an dem die Briefe zur Post gingen
-  (heute oder früher, nicht vor dem Rechnungsdatum). Danach gelten die Rechnungen überall als versendet: Sie stehen nicht
-  mehr unter „Nicht versendet“, die Rechnungsliste zeigt „Per Post versendet“ mit Datum, und bei Lastschrift zählt der Tag
-  als Vorabankündigung. Im E-Mail-Protokoll des Kassenprüfer-Pakets steht der Weg „Post“.
-- **Versendet:** die Rechnungen der letzten 90 Tage, die per Post rausgingen, mit Tag und Person. **Zurücknehmen** (mit
-  Rückfrage) stellt eine Rechnung zurück unter „Offen“, etwa wenn ein Brief doch liegen blieb. Das geht nur, solange für sie
-  keine Lastschriftdatei erstellt und keine Zahlungserinnerung versendet ist.
-- Unter **Rechnungen → Nicht versendet** steht, wie viele Rechnungen ohne E-Mail-Adresse auf den Postversand warten.
+  (heute oder früher, nicht vor dem Rechnungsdatum). Sind Briefe dabei, die in diesem Fenster nicht über **Drucken**
+  geöffnet wurden, nennt der Dialog ihre Zahl und verlangt das Häkchen „Ja, diese Briefe sind zur Post gegeben“. Danach
+  gelten die Rechnungen überall als versendet: Sie stehen nicht mehr unter „Nicht versendet“, die Rechnungsliste zeigt
+  „Per Post versendet“ mit Datum, und bei Lastschrift zählt der Tag als Vorabankündigung. Im Kassenprüfer-Paket steht der
+  Weg „Post“ im E-Mail-Protokoll und in der Liste der Ausgangsrechnungen (Spalten „Versendet“ und „Weg“).
+- **Versendet:** die neuesten 200 Eintragungen, auch rückdatierte, mit Tag und Person. **Zurücknehmen** (mit Rückfrage)
+  stellt eine Rechnung zurück unter „Offen“, etwa wenn ein Brief doch liegen blieb. Das geht nur, solange für sie keine
+  Lastschriftdatei erstellt und keine Zahlungserinnerung versendet ist; sonst steht dort der Grund.
+- **Postversand eintragen** im Dialog Lastschriften trägt dasselbe ein wie Druck & Post. Was dort bis 0.81 eingetragen
+  wurde, übernimmt das Programm beim ersten Start von 0.82 einmal (vorher sichert es die Datenbank).
+- Unter **Rechnungen → Nicht versendet** steht, wie viele Briefe unter „Druck & Post“ auf den Postversand warten – dieselbe
+  Zahl wie im Menü. Die Buchhaltung sieht sie auch ohne das Recht „Druck & Post“.
 
 ## Eingangsrechnungen, Zahlungsvorschlag und Abgleich
 
@@ -549,7 +558,7 @@ Voraussetzungen: Gläubiger-Identifikationsnummer (kostenlos bei der Deutschen B
 
 1. **Mandat:** Im Mitgliedskonto **Mandatsformular** drucken und unterschreiben lassen, dann **Unterschriebenes Mandat erfassen** (Kontoinhaber in lateinischer Schrift, IBAN, Datum der Unterschrift; Referenz wird vergeben, z. B. `JUHH-T-2-1`, oder die Referenz eines vorhandenen Papiermandats eintragen – bei einem übernommenen Papiermandat auch „Zuletzt eingezogen“, falls bekannt). Ein aktives Mandat je Mitglied; bei Kontowechsel das alte widerrufen und ein neues erfassen. Nur Konten im EWR. Ein Mandat verfällt, wenn 36 Monate nichts eingezogen wurde; das Mitgliedskonto zeigt, bis wann es gilt.
 2. **Beitragslauf:** Für Mitglieder mit Mandat steht „per Lastschrift“. Ihre Beitragsrechnung enthält die Vorabankündigung (Einzugsdatum frühestens 14 Tage nach Rechnungsdatum und nicht vor der Fälligkeit, auf einen Bankarbeitstag gelegt; Mandatsreferenz, Gläubiger-ID, gekürzte IBAN) statt einer Zahlungsaufforderung und ohne GiroCode; die E-Mail nutzt den Text „E-Mail-Text bei SEPA-Lastschrift“.
-3. **Rechnung versenden:** Eingezogen wird erst, wenn die Vorabankündigung nachweislich raus ist – per E-Mail-Versand oder, bei Mitgliedern ohne E-Mail, über **Postversand eintragen** im Dialog Lastschriften. Wurde sie später als geplant versendet, verschiebt sich der Einzug, bis die volle Frist ab Versand eingehalten ist.
+3. **Rechnung versenden:** Eingezogen wird erst, wenn die Vorabankündigung nachweislich raus ist – per E-Mail-Versand oder, bei Mitgliedern ohne E-Mail, über **Druck & Post** oder **Postversand eintragen** im Dialog Lastschriften. Wurde sie später als geplant versendet, verschiebt sich der Einzug, bis die volle Frist ab Versand eingehalten ist.
 4. **Lastschriften** (Rechnungen): Rechnungen zum Einzug auswählen (vorausgewählt sind die mit Einzug in den nächsten 14 Tagen; viele Banken nehmen Dateien nicht früher an) → **Lastschriftdatei erstellen** → **Datei** herunterladen (Format pain.008.001.08, ab November 2026 Pflicht) → im Online-Banking hochladen, spätestens einen Bankarbeitstag vor dem Einzugsdatum → **Als eingereicht markieren**. Eine eingereichte Datei lässt sich nicht noch einmal herunterladen. Wer „Sichern unter“ abbricht, kann die Datei bis zum Einreichen erneut speichern – sie gilt aber schon als heruntergeladen (siehe Herausnehmen).
 5. **Erneute Prüfung:** Bis zum Einreichen prüft das Programm jede Datei erneut (Mandat widerrufen oder verfallen, Rechnung bezahlt oder Zahlung im Kontoauszug, Einzugsdatum zu nah). Betroffene Lastschriften stehen rot unter der Datei. Solange die Datei nie heruntergeladen wurde: **Herausnehmen**, dann herunterladen. Eine heruntergeladene Datei bleibt, wie sie ist (sie liegt vielleicht schon bei der Bank): hochgeladen → **Als eingereicht markieren**; nicht hochgeladen → verwerfen und neu erstellen. „Eingereicht“ geht erst nach dem Herunterladen. Eine Rechnung in einer Lastschriftdatei lässt sich nicht stornieren.
 6. **Verwerfen und Ablehnungen:** Eine heruntergeladene oder eingereichte Datei nur mit Grund verwerfen (von der Bank abgelehnt, nie hochgeladen). Ist für eine ihrer Rechnungen schon Geld eingegangen (eingereicht: seit Erstellung; heruntergeladen: ab dem Einzugsdatum), ist Verwerfen gesperrt – die Datei wurde ausgeführt. Lehnt die Bank in einer eingereichten Datei einzelne Lastschriften ab, ohne dass Geld fließt: unter „Lastschriften der Datei“ **Nicht ausgeführt** mit Grund – die Rechnung fällt auf Überweisung zurück.
