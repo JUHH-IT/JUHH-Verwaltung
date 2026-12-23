@@ -1133,7 +1133,7 @@ Tests: test_druck.py
 - `anzahl(store)` – Offene Posten ohne Sperre über alle Druckarten (Gesamtdaten `druck.offen`, Zahl im Menü und unter „Nicht versendet“).
 - `pdf(a, store, ids)` – GET /api/druck.pdf: Sammel-PDF einer Art – nur Posten, die dort offen oder versendet dastehen, doppelte einmal.
 - `postzeile(db, inv, zeit, actor)` – Postversand einer Rechnung als Zeile in `mailings` (kanal 'post') – Druck & Post und Lastschrift-Dialog schreiben dieselbe.
-- `init(db)` – Einmalig (Merker in settings): Postversand aus dem Lastschrift-Dialog bis 0.81 (`debit_notices`) als Postzeile übernehmen.
+- `init(db)` – Postversand aus dem Lastschrift-Dialog bis 0.81 (`debit_notices`) als Postzeile übernehmen – jede Zeile einmal: nur Zeilen,
 
 ## Verband
 

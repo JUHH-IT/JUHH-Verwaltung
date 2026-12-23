@@ -526,8 +526,8 @@ drucken, kuvertieren, als versendet vermerken. Die Zahl im Menü nennt, wie viel
   „Per Post versendet“ mit Datum, und bei Lastschrift zählt der Tag als Vorabankündigung. Im Kassenprüfer-Paket steht der
   Weg „Post“ im E-Mail-Protokoll und in der Liste der Ausgangsrechnungen (Spalten „Versendet“ und „Weg“).
 - **Versendet:** die neuesten 200 Eintragungen, auch rückdatierte, mit Tag und Person. **Zurücknehmen** (mit Rückfrage)
-  stellt eine Rechnung zurück unter „Offen“, etwa wenn ein Brief doch liegen blieb. Das geht nur, solange für sie keine
-  Lastschriftdatei erstellt und keine Zahlungserinnerung versendet ist; sonst steht dort der Grund.
+  stellt eine Rechnung zurück unter „Offen“, etwa wenn ein Brief doch liegen blieb. Das geht nur, solange sie nicht storniert
+  ist, für sie keine Lastschriftdatei erstellt und keine Zahlungserinnerung versendet ist; sonst steht dort der Grund.
 - **Postversand eintragen** im Dialog Lastschriften trägt dasselbe ein wie Druck & Post. Was dort bis 0.81 eingetragen
   wurde, übernimmt das Programm beim ersten Start von 0.82 einmal (vorher sichert es die Datenbank).
 - Unter **Rechnungen → Nicht versendet** steht, wie viele Briefe unter „Druck & Post“ auf den Postversand warten – dieselbe

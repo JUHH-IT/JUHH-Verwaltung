@@ -74,21 +74,25 @@ def postzeile(db, inv, zeit, actor):
                (inv['id'], zeit, f"Post: {inv['recipient']}, {', '.join(_anschrift(inv))}", f"Rechnung {inv['number']} per Post", actor))
 
 
-UEBERNOMMEN = 'druck_debit_notices_uebernommen'   # Merker in settings
+UEBERNOMMEN = 'druck_debit_notices_uebernommen'   # Merker in settings: Zeitpunkt der letzten Übernahme
+_NEUE_NOTIZEN = ("SELECT i.id,i.number,i.recipient,i.address,n.sent_on,n.actor FROM debit_notices n JOIN invoices i ON i.id=n.invoice_id "
+                 "WHERE n.created>? AND NOT EXISTS (SELECT 1 FROM mailings ml WHERE ml.invoice_id=i.id AND ml.kind='invoice' AND ml.kanal='post') "
+                 "ORDER BY n.sent_on,i.id")
 
 
 def init(db):
-    """Einmalig (Merker in settings): Postversand aus dem Lastschrift-Dialog bis 0.81 (`debit_notices`) als Postzeile übernehmen.
-    Danach liest niemand mehr `debit_notices` (Tabelle bleibt); ein später zurückgenommener Postversand kommt nicht wieder."""
-    if db.execute('SELECT 1 FROM settings WHERE key=?', (UEBERNOMMEN,)).fetchone():
+    """Postversand aus dem Lastschrift-Dialog bis 0.81 (`debit_notices`) als Postzeile übernehmen – jede Zeile einmal: nur Zeilen,
+    die nach der letzten Übernahme (Merker) eingetragen wurden. Ein später zurückgenommener Postversand kommt nicht wieder; nach
+    einem Zurückgehen auf 0.81 dort eingetragene kommen beim nächsten Start dazu. Seit 0.82 schreibt niemand mehr `debit_notices`."""
+    merker = db.execute('SELECT value FROM settings WHERE key=?', (UEBERNOMMEN,)).fetchone()
+    if merker and not db.execute(_NEUE_NOTIZEN, (merker[0],)).fetchone():
         return
     jetzt = datetime.now().isoformat(timespec='seconds')
     with db:
-        if not db.execute('INSERT OR IGNORE INTO settings VALUES(?,?)', (UEBERNOMMEN, jetzt)).rowcount:
-            return                                    # gleichzeitiger Start war schneller
-        rows = db.execute("SELECT i.id,i.number,i.recipient,i.address,n.sent_on,n.actor FROM debit_notices n JOIN invoices i ON i.id=n.invoice_id "
-                          "WHERE NOT EXISTS (SELECT 1 FROM mailings ml WHERE ml.invoice_id=i.id AND ml.kind='invoice' AND ml.kanal='post') "
-                          "ORDER BY n.sent_on,i.id").fetchall()
+        db.execute('BEGIN IMMEDIATE')
+        merker = db.execute('SELECT value FROM settings WHERE key=?', (UEBERNOMMEN,)).fetchone()   # gleichzeitiger Start
+        rows = db.execute(_NEUE_NOTIZEN, (merker[0] if merker else '',)).fetchall()
+        db.execute('INSERT OR REPLACE INTO settings VALUES(?,?)', (UEBERNOMMEN, jetzt))
         for r in rows:
             postzeile(db, r, r['sent_on'] + 'T12:00:00', r['actor'])
         if rows:
@@ -103,7 +107,8 @@ _VON = 'FROM invoices i LEFT JOIN members m ON m.id=i.member_id'
 OFFEN = (f"i.status='issued' AND NOT {PILOT_SQL} AND i.total>0 AND {BEZAHLT_SQL}=0 AND {MAIL_TO_SQL}='' "
          "AND NOT EXISTS (SELECT 1 FROM mailings ml WHERE ml.invoice_id=i.id AND ml.kind='invoice' AND ml.status IN ('sent','unknown'))")
 # Zurücknehmen nur, solange nichts auf dem Versanddatum aufbaut – sonst der Grund
-NICHT_ZURUECKNEHMBAR = ("CASE WHEN EXISTS (SELECT 1 FROM debits d WHERE d.invoice_id=i.id AND d.status!='cancelled') THEN 'Lastschrift in einer Datei' "
+NICHT_ZURUECKNEHMBAR = ("CASE WHEN i.status!='issued' THEN 'Rechnung storniert' "
+                        "WHEN EXISTS (SELECT 1 FROM debits d WHERE d.invoice_id=i.id AND d.status!='cancelled') THEN 'Lastschrift in einer Datei' "
                         "WHEN EXISTS (SELECT 1 FROM mailings r WHERE r.invoice_id=i.id AND r.kind='reminder' AND r.status IN ('sent','unknown')) "
                         "THEN 'Zahlungserinnerung versendet' END")
 _SPALTEN = (f"i.id,i.number,i.kind,i.year,i.recipient,i.address,i.total,i.issued,i.due,COALESCE(m.no_mail,0) no_mail,{JAHRE_SQL} jahre,"

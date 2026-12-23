@@ -69,6 +69,8 @@ class Store:
         CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,time TEXT,actor TEXT,action TEXT,detail TEXT);
         CREATE TABLE IF NOT EXISTS mailings(id INTEGER PRIMARY KEY,invoice_id INTEGER NOT NULL REFERENCES invoices(id),time TEXT NOT NULL,recipient TEXT NOT NULL,subject TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('sent','failed','unknown')),error TEXT,message_id TEXT,actor TEXT);
         CREATE INDEX IF NOT EXISTS mailings_invoice ON mailings(invoice_id);
+        CREATE INDEX IF NOT EXISTS payments_invoice ON payments(invoice_id);   -- 0.82: Summen je Rechnung ohne vollen Durchlauf
+        CREATE INDEX IF NOT EXISTS lines_invoice ON lines(invoice_id);
         ''')
         ensure_rows(self.db,'kv',KVS)                 # nur fehlende Zeilen schreiben: keine Schreibsperre je Anfrage
         ensure_rows(self.db,'accounts',ACCOUNTS)
@@ -528,8 +530,8 @@ class Store:
             (SELECT MAX(time) FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent') sent_at,
             (SELECT erechnung FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent' ORDER BY time DESC,id DESC LIMIT 1) sent_erechnung,
             (SELECT kanal FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent' ORDER BY time DESC,id DESC LIMIT 1) sent_kanal,
-            (SELECT error FROM mailings WHERE invoice_id=i.id AND kind='invoice' ORDER BY id DESC LIMIT 1) last_error,
-            (SELECT status FROM mailings WHERE invoice_id=i.id AND kind='invoice' ORDER BY id DESC LIMIT 1) last_status,
+            (SELECT error FROM mailings WHERE invoice_id=i.id AND kind='invoice' ORDER BY time DESC,id DESC LIMIT 1) last_error,
+            (SELECT status FROM mailings WHERE invoice_id=i.id AND kind='invoice' ORDER BY time DESC,id DESC LIMIT 1) last_status,
             (SELECT COUNT(*) FROM mailings WHERE invoice_id=i.id AND kind='reminder' AND status='sent') reminders,
             (SELECT MAX(time) FROM mailings WHERE invoice_id=i.id AND kind='reminder' AND status='sent') reminded_at,
             (SELECT status FROM mailings WHERE invoice_id=i.id AND kind='reminder' ORDER BY id DESC LIMIT 1) reminder_status,

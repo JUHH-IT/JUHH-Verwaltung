@@ -420,7 +420,7 @@ def plan(store, ids, resend=False):
             invalid = False
         except ValueError:
             to, invalid = '', True
-        last = store.db.execute("SELECT status FROM mailings WHERE invoice_id=? AND kind='invoice' ORDER BY id DESC LIMIT 1", (iid,)).fetchone()
+        last = store.db.execute("SELECT status FROM mailings WHERE invoice_id=? AND kind='invoice' ORDER BY time DESC,id DESC LIMIT 1", (iid,)).fetchone()
         sent = store.db.execute("SELECT 1 FROM mailings WHERE invoice_id=? AND kind='invoice' AND status='sent'", (iid,)).fetchone()
         pilot = json.loads(inv['snapshot']).get('pilot')
         paid = paid_amount(store, iid)

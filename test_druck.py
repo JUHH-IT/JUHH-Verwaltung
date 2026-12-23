@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import urllib.request
 from contextlib import closing, redirect_stdout
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -241,7 +241,7 @@ class LastschriftDialogTests(Basis):
         druck.art('rechnung').vermerken(self.s, [c], None, 'Test')
         with self.s.db:                                                                # Stand einer Datenbank aus 0.81
             for iid in (a, c):
-                self.s.db.execute("INSERT INTO debit_notices(invoice_id,sent_on,actor,created) VALUES(?,?,'Lena','x')", (iid, vor(5)))
+                self.s.db.execute("INSERT INTO debit_notices(invoice_id,sent_on,actor,created) VALUES(?,?,'Lena',?)", (iid, vor(5), vor(5) + 'T09:00:00'))
             self.s.db.execute('DELETE FROM settings WHERE key=?', (druck.UEBERNOMMEN,))
         self.neu_oeffnen()
         self.assertEqual([tuple(r) for r in self.s.db.execute("SELECT invoice_id,actor FROM mailings WHERE kanal='post' ORDER BY id")], [(c, 'Test'), (a, 'Lena')])
@@ -252,6 +252,11 @@ class LastschriftDialogTests(Basis):
         self.neu_oeffnen()
         self.assertEqual(([p['id'] for p in self.offen()], self.protokoll(aktion)), ([a, b], [{'anzahl': 1}]))
         self.assertEqual(self.s.db.execute('SELECT COUNT(*) FROM debit_notices').fetchone()[0], 2)   # Tabelle bleibt
+        spaeter = (datetime.now() + timedelta(minutes=1)).isoformat(timespec='seconds')   # zurück auf 0.81, dort eingetragen
+        with self.s.db:
+            self.s.db.execute("INSERT INTO debit_notices(invoice_id,sent_on,actor,created) VALUES(?,?,'Lena',?)", (b, vor(1), spaeter))
+        self.neu_oeffnen()
+        self.assertEqual(([p['id'] for p in self.offen()], self.protokoll(aktion)), ([a], [{'anzahl': 1}, {'anzahl': 1}]))
 
     def neu_oeffnen(self):
         self.s = Store(Path(self.tmp.name) / 't.db')
@@ -307,6 +312,14 @@ class ZuruecknehmenTests(Basis):
         with self.assertRaisesRegex(ValueError, 'nicht mehr zurücknehmbar – Zahlungserinnerung versendet'):
             self.r.zuruecknehmen(self.s, a, 'Test')
         self.assertEqual(self.s.db.execute("SELECT COUNT(*) FROM mailings WHERE kanal='post'").fetchone()[0], 1)
+
+    def test_storniert_nicht_mehr(self):
+        a = beitrag(self.s, 'M1')
+        self.r.vermerken(self.s, [a], None, 'Test')
+        self.s.reverse_invoice(a, 'Test')
+        self.assertEqual(self.erledigt()[0]['nicht_zuruecknehmbar'], 'Rechnung storniert')
+        with self.assertRaisesRegex(ValueError, 'nicht mehr zurücknehmbar – Rechnung storniert'):
+            self.r.zuruecknehmen(self.s, a, 'Test')
 
     def test_nur_die_postzeile_geht(self):
         a = beitrag(self.s, 'M1')

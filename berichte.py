@@ -858,7 +858,7 @@ def _audit_entries(store, year, data_dir, notes):
         if rep['ended'] and rep['count'] and not rep['reviews']:
             notes.append(f"Quartalsprüfung {rep['label']} nicht protokolliert (FO § 7 Abs. 3)")
 
-    mailings = store.rows('SELECT m.*,i.number FROM mailings m JOIN invoices i ON i.id=m.invoice_id WHERE substr(m.time,1,4)=? ORDER BY m.id', (y,))
+    mailings = store.rows('SELECT m.*,i.number FROM mailings m JOIN invoices i ON i.id=m.invoice_id WHERE substr(m.time,1,4)=? ORDER BY m.time,m.id', (y,))
     yield f'E-Mail-Protokoll-{y}.csv', _csv([[m['number'], 'Erinnerung' if m['kind'] == 'reminder' else 'Rechnung', 'Post' if m['kanal'] == 'post' else 'E-Mail',
                                               m['time'], m['recipient'], m['subject'], m['status'], m['error'],
                                               '' if m['erechnung'] is None else 'nein: ' + m['erechnung'] if m['erechnung'] else 'ja']

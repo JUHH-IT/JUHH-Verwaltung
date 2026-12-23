@@ -332,6 +332,9 @@ def record_notice(store, invoice_id, sent_on, actor):
     if not inv['issued'] <= day <= date.today().isoformat():
         raise ValueError('Versanddatum: ab Rechnungsdatum und nicht in der Zukunft.')
     with store.db:
+        store.db.execute('BEGIN IMMEDIATE')
+        if info(store, inv)['state'] != 'unnotified':   # in der Schreibsperre erneut: doppeltes Absenden, Druck & Post zur selben Zeit
+            raise ValueError('Die Vorabankündigung ist schon versendet – Postversand nicht mehr eintragbar.')
         druck.postzeile(store.db, inv, day + 'T12:00:00', actor)
         store.audit(actor, 'Vorabankündigung per Post eingetragen', {'invoice': inv['number'], 'sent_on': day})
 
