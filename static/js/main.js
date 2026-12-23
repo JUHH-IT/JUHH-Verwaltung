@@ -6,6 +6,7 @@ import { overlay, icon, safe, toast, closeTop } from './ui.js';
 import { dateTime } from './format.js';
 import './vorschau.js';   // Beleg-Links mit data-vorschau öffnen das Vorschaufenster
 import { overview } from './views/overview.js';
+import { druck } from './views/druck.js';
 import { bankKeys } from './views/bank.js';
 import { kontoumsaetze, umsatzKeys } from './views/umsaetze.js';
 import { cash } from './views/cash.js';
@@ -37,6 +38,7 @@ const root = document.getElementById('root');
 const PAGES = [
   // area: Bereich, für den die Person mindestens „lesen“ braucht (rollen.py); ohne Angabe für alle Angemeldeten
   { id: 'overview', label: 'Start', icon: 'home', view: overview, group: '' },
+  { id: 'druck', label: 'Druck & Post', icon: 'print', view: druck, group: '', area: 'druck' },
   { id: 'mv-overview', label: 'Cockpit', icon: 'layers', view: mitgliederUeberblick, group: 'Mitgliederverwaltung', area: 'mitglieder' },
   { id: 'kenntnis', label: 'Zur Kenntnis', icon: 'inbox', view: kenntnis, group: 'Mitgliederverwaltung', area: 'mitglieder' },   // ab 0.54
   { id: 'members', label: 'Mitglieder', icon: 'users', view: members, group: 'Mitgliederverwaltung', area: 'mitglieder' },
@@ -98,7 +100,7 @@ function renderShell() {
   const cashOpen = store.data?.cash?.open || 0;
   const rpjOpen = store.data?.rpj?.open || 0;
   const counts = { bank: [openCount, 'nicht verbucht'], cash: [cashOpen, 'offen'], rpj: [rpjOpen, 'ohne Zuordnung'], cases: [store.data?.cases?.active || 0, 'zu klären'], kenntnis: [store.data?.kenntnis?.punkte || 0, 'zur Kenntnis'],
-    dues: [store.data?.dues_open_all || 0, 'ohne Mitglied'] };
+    dues: [store.data?.dues_open_all || 0, 'ohne Mitglied'], druck: [store.data?.druck?.offen || 0, 'zu drucken'] };
   mount(root, html`<div class="shell">
     <header class="topbar">
       <button type="button" class="btn ghost icon-btn" id="menu-toggle" aria-label="Menü" aria-controls="sidebar" aria-expanded="false">${icon('menu', 22)}</button>
