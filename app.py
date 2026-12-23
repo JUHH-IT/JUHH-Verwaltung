@@ -22,6 +22,7 @@ import sepahinweis
 import verbindlichkeiten
 import umsatzakte
 import belege
+import druck
 import freigabe
 import lastschrift
 import kvbudget
@@ -46,7 +47,7 @@ import geheimnis
 import zugang
 import keycloak
 
-VERSION='0.81'
+VERSION='0.82'
 APP_NAME='JU Hamburg Finanzen'
 ROOT=Path(__file__).resolve().parent
 # Datenordner: --data, Umgebungsvariable JU_FINANZEN_DATEN oder (Altbestand) Daten neben dem Programm.
@@ -790,6 +791,10 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/invoices.pdf':
                     ids=[int(x) for x in query['ids'][0].split(',') if x.strip()]
                     return self.send(200,rechnung_pdf.sammel(store,ids),'application/pdf',inline='Rechnungen.pdf')
+                if path=='/api/druck': return self.send(200,druck.liste(store))   # Druck & Post (0.82)
+                if path=='/api/druck.pdf':
+                    ids=[int(x) for x in query['ids'][0].split(',') if x.strip()]
+                    return self.send(200,druck.art(query.get('art',[None])[0]).pdf(store,ids),'application/pdf',inline='Druck.pdf')
                 if path=='/api/preview.pdf':
                     inv=preview_invoice(store,query,self.session()['actor']);return self.send(200,zugferd.pdf(inv)[0],'application/pdf',inline=rechnung_pdf.filename(inv))
                 if path=='/api/mail-preview':
@@ -1165,6 +1170,8 @@ class Handler(BaseHTTPRequestHandler):
                     saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-zusammenfuehren')
                     doppelte.zusammenfuehren(store,data.get('keep'),data.get('drop'),actor,bh);result={'backup':saved.name}
                 else: result={k:v for k,v in doppelte.vorschau(store,data.get('keep'),data.get('drop'),bh).items() if k!='neu'}
+            elif path=='/api/druck-versendet': result=druck.art(data.get('art')).vermerken(store,data.get('ids'),data.get('am'),actor)   # 0.82
+            elif path=='/api/druck-zuruecknehmen': druck.art(data.get('art')).zuruecknehmen(store,data.get('id'),actor)
             elif path=='/api/kenntnis-abhaken': result=__import__('kenntnis').abhaken(store,data.get('punkte'),data.get('bis'),actor)   # 0.54
             elif path=='/api/ov-gebiet': result={'stadtteile':__import__('ovabgleich').gebiet_speichern(store,DATA,data.get('id'),data.get('stadtteile'),actor)}
             elif path=='/api/ov-abgleich':   # ausgewählte Vorschläge übernehmen – vorher sichern (viele Mitglieder auf einmal)

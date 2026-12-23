@@ -25,6 +25,7 @@ AREAS = (
     ('buchhaltung', 'Buchhaltung', 'Kontoauszüge, Beitragseingänge, Kasse, Rechnungen, Offene Posten, Journal, Lastschrift, Beträge je Mitglied'),
     ('verband', 'Verband', 'Haushalt, Budgets der Kreisverbände, RPJ-Mittel'),
     ('auswertung', 'Auswertung', 'Mitgliederstatistik in Zahlen; Beitragsbeträge nur mit Buchhaltung, Listen mit Namen nur mit Mitgliederverwaltung'),
+    ('druck', 'Druck & Post', 'lesen: Rechnungen ohne E-Mail-Adresse sehen und drucken (Name, Anschrift, Betrag); schreiben: zusätzlich als per Post versendet vermerken und zurücknehmen'),
     ('einstellungen', 'Einstellungen', 'Stammdaten des Verbands, Schalter, E-Mail-Konto'),
     ('sicherung', 'Sicherung', 'lesen: Stand der Sicherung; schreiben: Sicherung herunterladen (enthält alle Daten)'),
     ('verwaltung', 'Benutzer und Rollen', 'Personen anlegen, Rollen und Rechte ändern'),
@@ -39,7 +40,7 @@ LEITUNG = {**READ_ALL, 'sicherheit': 'lesen'}   # sieht die Sicherheitslage und 
 # bestehender Rollen um „sicherheit“; bei einer späteren Rechte-Erweiterung mit bestehenden Rollen eine einmalige Übernahme bauen
 DEFAULT_ROLES = (   # Entscheidung Lennert Gust 12.11.2026; in der Verwaltung änderbar
     ('Schatzmeister', {'mitglieder': 'lesen', 'buchhaltung': 'schreiben', 'verband': 'schreiben', 'auswertung': 'lesen',
-                       'einstellungen': 'schreiben', 'sicherung': 'schreiben', 'sicherheit': 'lesen'}),
+                       'einstellungen': 'schreiben', 'sicherung': 'schreiben', 'sicherheit': 'lesen', 'druck': 'schreiben'}),
     ('Landesmitgliederbeauftragter', {'mitglieder': 'schreiben', 'auswertung': 'lesen'}),
     ('Landesgeschäftsführer', LEITUNG),
     ('Landesvorsitzender', LEITUNG),
@@ -93,6 +94,7 @@ GET = {
     '/api/beitrag-nach-alter': _r(_M, _B),
     '/api/adressen-status': _r(_M, 'einstellungen', 'verwaltung'),
     **{path: _r('auswertung') for path in ('/api/auswertung', '/api/auswertung.pdf', '/api/auswertung.csv')},
+    **{path: _r('druck') for path in ('/api/druck', '/api/druck.pdf')},   # Druck & Post (0.82): Rechnungen ohne E-Mail-Adresse
     '/api/backup': _w('sicherung'),
     # Lastschriftdatei: enthält die IBANs im Klartext und vermerkt den Abruf – das ist kein Lesen
     '/api/sepa.xml': _w(_B),
@@ -120,6 +122,7 @@ POST = {
     '/api/adresse-pruefen': _r(_M), '/api/strassen-suche': _r(_M), '/api/mitglieder-liste': _r(_M), '/api/zusammenfuehren-vorschau': _r(_M),
     '/api/ov-gebiet': _w(_M), '/api/ov-abgleich': _w(_M),   # Ortsverband nach Adresse (0.52)
     '/api/kenntnis-abhaken': _w(_M),   # Änderungen zur Kenntnis nehmen (0.54)
+    **{path: _w('druck') for path in ('/api/druck-versendet', '/api/druck-zuruecknehmen')},
     '/api/adressen-laden': _w(_M, 'verwaltung'),
     **{path: _w(_B) for path in (
         '/api/sepa-vorschau', '/api/sepa-begleitzettel', '/api/sepa-mandat-vergessen', '/api/sepa-aufteilen', '/api/beitrag-zuordnen',
@@ -151,6 +154,7 @@ SNAPSHOT = {
     'sepa_ready': _B, 'sepa_check': _B, 'cash': _B, 'cash_overdue': _B, 'reminders_ready': _B, 'next_numbers': _B,
     'journal': _B, 'unallocated_dues': _B, 'dues_book': _B, 'audit': _B,
     'rpj': _V, 'budgets': _V, 'kv_closing_due': _V, 'kv_transfers': _V,
+    'druck': 'druck',
 }
 MEMBER_AMOUNTS = ('paid', 'dues_soll', 'dues_basis', 'balance', 'dues_issues')   # Beträge aus der Buchhaltung je Mitglied
 # Wer keinen fachlichen Bereich lesen darf (nur Verwaltung/Sicherung oder gar keine Rolle), bekommt von den Stammdaten
