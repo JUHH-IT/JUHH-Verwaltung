@@ -199,6 +199,7 @@ Tests: test_austritte.py, test_belege.py, test_doppelte.py, test_druck.py, test_
   - `Handler.do_GET()`
   - `Handler.do_POST()`
 - `write_private(name, text)` – Datei im Datenordner anlegen, die nur der Benutzer lesen kann.
+- `id_list(query)` – Kennungen aus ?ids=1,2,3 – eine Stelle für alle Wege mit einer Auswahl.
 - `env_list(name)`
 - `run_backups(backups)` – Tägliche Sicherung der Datenbank und neue Belege spiegeln (beim Start und im Servermodus stündlich geprüft).
 - `schutz_stuendlich()` – Abwehr im Hintergrundlauf: Stundenstatistik schreiben, Bedrohungsliste täglich auffrischen – Fehler nur protokollieren.
@@ -738,7 +739,7 @@ Tests: test_core.py, test_druck.py, test_lastschrift.py, test_mitgliedbank.py, t
 - `debit_snapshot(store, cfg, member, due, issued)` – Vorabankündigung für die Rechnung (wird mit der Rechnung festgeschrieben) oder None ohne aktives Mandat.
 - `debit_state(store, invoice_id)` – 'pending' (in einer Lastschriftdatei), 'returned' (zuletzt zurückgegeben) oder None.
 - `earliest(today=…)` – Frühestes Einzugsdatum für eine heute erstellte Datei (Vorlage bis einen Bankarbeitstag vorher).
-- `notified_on(store, invoice_id)` – Versand der Vorabankündigung: erster Versand der Rechnung (E-Mail oder ab 0.82 Druck & Post) oder eingetragener Postversand.
+- `notified_on(store, invoice_id)` – Versand der Vorabankündigung: erster Versand der Rechnung – per E-Mail oder per Post (ab 0.82 eine Zeile in `mailings`).
 - `info(store, inv, today=…)` – Lastschriftstand einer Rechnung mit Vorabankündigung – oder None ohne Lastschrift.
 - `payable_by(inv)` – Zahlungsfrist für PDF und E-Mail: Fälligkeit – oder die feste neue Frist, wenn die Lastschrift entfallen ist
 - `record_notice(store, invoice_id, sent_on, actor)` – Postversand der Rechnung mit Vorabankündigung eintragen (für Mitglieder ohne E-Mail) – nur solange sie noch
@@ -1126,10 +1127,13 @@ Druck & Post (ab 0.82, REGELN Nr. 57): was per Post hinausgeht – drucken, als 
 
 Tests: test_druck.py
 
-- Klasse `Art` – Eine Druckart: Name in Anfragen, Titel, Einheit (Einzahl, Mehrzahl) und was sie kann.
+- Klasse `Art` – Eine Druckart: Name in Anfragen, Titel, Einheit (Einzahl, Mehrzahl), Texte für die Seite und was sie kann.
 - `art(name)` – Druckart zum Namen einer Anfrage ('rechnung') – die einzige Übersetzung; jede andere Angabe: ValueError.
-- `liste(store)` – GET /api/druck: je Druckart offene Posten (mit Sperre) und die zuletzt per Post versendeten.
-- `anzahl(store)` – Offene Posten ohne Sperre über alle Druckarten (Gesamtdaten `druck.offen`, Zahl im Menü).
+- `liste(store)` – GET /api/druck: je Druckart ihre Texte, offene Posten (mit Sperre) und die zuletzt per Post versendeten.
+- `anzahl(store)` – Offene Posten ohne Sperre über alle Druckarten (Gesamtdaten `druck.offen`, Zahl im Menü und unter „Nicht versendet“).
+- `pdf(a, store, ids)` – GET /api/druck.pdf: Sammel-PDF einer Art – nur Posten, die dort offen oder versendet dastehen, doppelte einmal.
+- `postzeile(db, inv, zeit, actor)` – Postversand einer Rechnung als Zeile in `mailings` (kanal 'post') – Druck & Post und Lastschrift-Dialog schreiben dieselbe.
+- `init(db)` – Einmalig (Merker in settings): Postversand aus dem Lastschrift-Dialog bis 0.81 (`debit_notices`) als Postzeile übernehmen.
 
 ## Verband
 
