@@ -789,8 +789,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(200,pdf,'application/pdf',inline=name)
                 if path=='/api/invoices.pdf':
                     ids=[int(x) for x in query['ids'][0].split(',') if x.strip()]
-                    if not 0<len(ids)<=2000: raise ValueError('Bitte 1 bis 2000 Rechnungen auswählen.')
-                    return self.send(200,rechnung_pdf.render([rechnung_pdf.invoice_data(store,i) for i in ids]),'application/pdf',inline='Rechnungen.pdf')
+                    return self.send(200,rechnung_pdf.sammel(store,ids),'application/pdf',inline='Rechnungen.pdf')
                 if path=='/api/preview.pdf':
                     inv=preview_invoice(store,query,self.session()['actor']);return self.send(200,zugferd.pdf(inv)[0],'application/pdf',inline=rechnung_pdf.filename(inv))
                 if path=='/api/mail-preview':

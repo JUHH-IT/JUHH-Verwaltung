@@ -413,5 +413,15 @@ def render(invoices):
     return buf.getvalue()
 
 
+SAMMEL_MAX = 2000
+
+
+def sammel(store, ids):
+    """Sammel-PDF festgeschriebener Rechnungen in dieser Reihenfolge (/api/invoices.pdf, /api/druck.pdf)."""
+    if not 0 < len(ids) <= SAMMEL_MAX:
+        raise ValueError(f'Bitte 1 bis {SAMMEL_MAX} Rechnungen auswählen.')
+    return render([invoice_data(store, i) for i in ids])
+
+
 def filename(inv):
     return f"{inv['number']}.pdf" if not inv.get('preview') else 'Vorschau.pdf'

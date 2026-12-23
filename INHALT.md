@@ -1030,6 +1030,7 @@ Tests: test_beitragsjahre.py, test_core.py, test_korrektur.py, test_lastschrift.
   - `Letterhead.wrap(availWidth, availHeight)`
   - `Letterhead.draw()`
 - `render(invoices)` – Eine oder mehrere Rechnungen (dicts) als ein PDF; jede beginnt auf einer neuen Seite.
+- `sammel(store, ids)` – Sammel-PDF festgeschriebener Rechnungen in dieser Reihenfolge (/api/invoices.pdf, /api/druck.pdf).
 - `filename(inv)`
 
 ### zugferd.py
