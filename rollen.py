@@ -36,8 +36,8 @@ ALL = {area: 'schreiben' for area in AREA_IDS}
 
 READ_ALL = {'mitglieder': 'lesen', 'buchhaltung': 'lesen', 'verband': 'lesen', 'auswertung': 'lesen'}
 LEITUNG = {**READ_ALL, 'sicherheit': 'lesen'}   # sieht die Sicherheitslage und darf im Ernstfall den Notfall auslösen
-# shortcut: der Anfangsbestand gilt nur für eine Datenbank ohne Rollen – 0.34 lief nirgends produktiv, deshalb keine Ergänzung
-# bestehender Rollen um „sicherheit“; bei einer späteren Rechte-Erweiterung mit bestehenden Rollen eine einmalige Übernahme bauen
+# Der Anfangsbestand gilt nur für eine Datenbank ohne Rollen. Neue Bereiche (sicherheit 0.35, druck 0.82) ändern bestehende Rollen
+# nicht – die Verwaltung weist das Recht in „Benutzer & Rollen“ zu
 DEFAULT_ROLES = (   # Entscheidung Lennert Gust 12.11.2026; in der Verwaltung änderbar
     ('Schatzmeister', {'mitglieder': 'lesen', 'buchhaltung': 'schreiben', 'verband': 'schreiben', 'auswertung': 'lesen',
                        'einstellungen': 'schreiben', 'sicherung': 'schreiben', 'sicherheit': 'lesen', 'druck': 'schreiben'}),
@@ -147,14 +147,14 @@ POST = {
 # ohne Sitzung; Keycloak (0.36): Anmeldung beginnen und Rückkehr – geschützt über Vorgang (Cookie + state, PKCE)
 OUTSIDE = ('/api/status', '/api/login', '/api/keycloak/start', '/api/keycloak/rueckkehr')
 
-# Gesamtdaten: welcher Schlüssel gehört zu welchem Bereich (alles andere sehen alle Angemeldeten)
+# Gesamtdaten: welcher Schlüssel gehört zu welchem Bereich – oder welchen Bereichen (alles andere sehen alle Angemeldeten)
 SNAPSHOT = {
     'members': _M, 'ovs': _M, 'cases': _M, 'kenntnis': _M, 'amtszeiten': _M, 'amtsende': _M,   # Ämter der Mitglieder (0.71)
     'invoices': _B, 'bank': _B, 'bank_stand': _B, 'dues_open': _B, 'dues_open_all': _B, 'bills': _B, 'reviews_due': _B, 'mandates': _B,
     'sepa_ready': _B, 'sepa_check': _B, 'cash': _B, 'cash_overdue': _B, 'reminders_ready': _B, 'next_numbers': _B,
     'journal': _B, 'unallocated_dues': _B, 'dues_book': _B, 'audit': _B,
     'rpj': _V, 'budgets': _V, 'kv_closing_due': _V, 'kv_transfers': _V,
-    'druck': 'druck',
+    'druck': ('druck', _B),   # nur die Zahl: Menü und Hinweis unter „Nicht versendet“ (Rechnungen)
 }
 MEMBER_AMOUNTS = ('paid', 'dues_soll', 'dues_basis', 'balance', 'dues_issues')   # Beträge aus der Buchhaltung je Mitglied
 # Wer keinen fachlichen Bereich lesen darf (nur Verwaltung/Sicherung oder gar keine Rolle), bekommt von den Stammdaten
@@ -194,8 +194,9 @@ def blank(value):
 def filter_snapshot(snapshot, rights):
     result = {}
     for key, value in snapshot.items():
-        area = SNAPSHOT.get(key)
-        result[key] = value if area is None or can(rights, area) else blank(value)
+        areas = SNAPSHOT.get(key)
+        areas = (areas,) if isinstance(areas, str) else areas
+        result[key] = value if areas is None or any(can(rights, area) for area in areas) else blank(value)
     if can(rights, _M) and not can(rights, _B):
         result['members'] = [{**m, **{key: blank(m.get(key)) for key in MEMBER_AMOUNTS}} for m in result['members']]
     if isinstance(result.get('settings'), dict) and not any(can(rights, area) for area in FACHLICH):

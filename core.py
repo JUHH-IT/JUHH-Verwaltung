@@ -17,6 +17,12 @@ def bank_source(kind,b):
     return f"{kind}:{b['id']}"+(f"/{b['reversals']}" if b['reversals'] else '')
 
 BANK_SOURCE_SQL="'bank:'||b.id||CASE WHEN b.reversals>0 THEN '/'||b.reversals ELSE '' END"
+# Bausteine je Rechnung i – Store.invoices und druck.py lesen dieselben
+BEZAHLT_SQL="COALESCE((SELECT SUM(p.amount) FROM payments p JOIN bank b ON b.id=p.bank_id WHERE p.invoice_id=i.id AND b.state='booked'),0)"
+MAIL_TO_SQL="COALESCE(NULLIF(i.email,''),(SELECT m.email FROM members m WHERE m.id=i.member_id),'')"
+PILOT_SQL="COALESCE(json_extract(i.snapshot,'$.pilot'),0)"
+JAHRE_SQL=("COALESCE((SELECT group_concat(year,'/') FROM (SELECT DISTINCT year FROM lines WHERE invoice_id=i.id AND year IS NOT NULL ORDER BY year)),"
+           "CAST(i.released_year AS TEXT))")
 
 def ensure_rows(db,table,rows):
     """Grunddaten (Bereiche, Konten) anlegen, falls sie fehlen. Erst lesen: Store() entsteht je Anfrage, ein INSERT OR IGNORE
@@ -518,8 +524,7 @@ class Store:
 
     def invoices(self):
         # sent_erechnung und sent_kanal aus derselben Zeile wie sent_at (übernommener Postversand kann eine ältere Zeit tragen)
-        return self.rows("""SELECT i.*,COALESCE((SELECT SUM(p.amount) FROM payments p JOIN bank b ON b.id=p.bank_id WHERE p.invoice_id=i.id AND b.state='booked'),0) paid,
-            COALESCE(NULLIF(i.email,''),(SELECT m.email FROM members m WHERE m.id=i.member_id),'') mail_to,
+        return self.rows(f"""SELECT i.*,{BEZAHLT_SQL} paid,{MAIL_TO_SQL} mail_to,
             (SELECT MAX(time) FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent') sent_at,
             (SELECT erechnung FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent' ORDER BY time DESC,id DESC LIMIT 1) sent_erechnung,
             (SELECT kanal FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent' ORDER BY time DESC,id DESC LIMIT 1) sent_kanal,
@@ -528,9 +533,7 @@ class Store:
             (SELECT COUNT(*) FROM mailings WHERE invoice_id=i.id AND kind='reminder' AND status='sent') reminders,
             (SELECT MAX(time) FROM mailings WHERE invoice_id=i.id AND kind='reminder' AND status='sent') reminded_at,
             (SELECT status FROM mailings WHERE invoice_id=i.id AND kind='reminder' ORDER BY id DESC LIMIT 1) reminder_status,
-            COALESCE(json_extract(i.snapshot,'$.pilot'),0) pilot,
-            COALESCE((SELECT group_concat(year,'/') FROM (SELECT DISTINCT year FROM lines WHERE invoice_id=i.id AND year IS NOT NULL ORDER BY year)),
-                     CAST(i.released_year AS TEXT)) jahre
+            {PILOT_SQL} pilot,{JAHRE_SQL} jahre
             FROM invoices i ORDER BY i.id DESC""")
 
     def reverse_invoice(self,iid,actor):

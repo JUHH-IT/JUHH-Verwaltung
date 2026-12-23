@@ -276,7 +276,7 @@ class RollenTests(unittest.TestCase):
             for path, need in table.items():
                 if need != rollen.FREE:
                     self.assertTrue(need and all(area in rollen.AREA_IDS and level in ('lesen', 'schreiben') for area, level in need), path)
-        self.assertEqual(set(rollen.SNAPSHOT.values()) - set(rollen.AREA_IDS), set())
+        self.assertEqual({a for v in rollen.SNAPSHOT.values() for a in ((v,) if isinstance(v, str) else v)} - set(rollen.AREA_IDS), set())
 
 
 class RollenHttpTests(unittest.TestCase):

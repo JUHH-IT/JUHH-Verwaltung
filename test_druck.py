@@ -13,6 +13,7 @@ from unittest import mock
 import app
 import berichte
 import druck
+import pypdf
 import lastschrift
 import test_rollen   # Anmeldung und Aufrufe am laufenden Server (Hilfen ohne dessen Tests)
 import test_server
@@ -42,12 +43,13 @@ class Basis(unittest.TestCase):
         self.s = Store(Path(self.tmp.name) / 't.db')
         self.addCleanup(self.s.db.close)
         self.s.save_settings(EINSTELLUNGEN, 'Test')
+        self.r = druck.art('rechnung')
 
     def offen(self):
-        return druck.RECHNUNG.offen(self.s)
+        return self.r.offen(self.s)
 
     def erledigt(self):
-        return druck.RECHNUNG.erledigt(self.s)
+        return self.r.erledigt(self.s)
 
     def nummer(self, iid):
         return self.s.db.execute('SELECT number FROM invoices WHERE id=?', (iid,)).fetchone()[0]
@@ -88,7 +90,7 @@ class PostausgangTests(Basis):
         inv = self.s.db.execute('SELECT * FROM invoices WHERE id=?', (ohne,)).fetchone()
         posten = {p['id']: p for p in self.offen()}
         self.assertEqual(posten[ohne], {'id': ohne, 'nummer': inv['number'], 'was': 'Beitrag 2026', 'empfaenger': 'Erika M1',
-                                        'anschrift': ['Musterweg 1', '20095 Hamburg'], 'betrag': 3000, 'datum': inv['issued'],
+                                        'anschrift': ['Musterweg 1', '20095 Hamburg'], 'ort': '20095 Hamburg', 'betrag': 3000, 'datum': inv['issued'],
                                         'faellig': inv['due'], 'sperre': None})
         self.assertEqual(posten[gesperrt]['sperre'], 'Postausschluss')
         self.assertEqual((posten[frei]['was'], posten[frei]['sperre']), ('Sommerfest', 'Anschrift unvollständig'))
@@ -96,11 +98,21 @@ class PostausgangTests(Basis):
         mehrjahr = self.s.issue_dues('2026,2027', [mitglied(self.s, 'M3')], 'Test')[0]
         self.assertEqual({p['id']: p['was'] for p in self.offen()}[mehrjahr], 'Beitrag 2026/2027')
 
+    def test_anschrift_mit_plz_und_ort(self):
+        anschriften = ('Ring 1\n1010 Wien', 'Ring 1\nA-1010 Wien', 'Weg 2\nD-20095 Hamburg', 'Gasse 3\nCH-8001 Zürich', 'Weg 1', 'Weg 1\nHamburg')
+        ids = self.s.issue_series({'kv': 'LV', 'due': '', 'member_ids': [], 'lines': [{'description': 'Sommerfest', 'amount': '10', 'account': '8504'}],
+                                   'recipients': [{'name': f'Gast {n}', 'address': a, 'email': ''} for n, a in enumerate(anschriften)]}, 'Test')
+        posten = {p['id']: p for p in self.offen()}
+        self.assertEqual([(posten[i]['ort'], posten[i]['sperre']) for i in ids],
+                         [('1010 Wien', None), ('A-1010 Wien', None), ('D-20095 Hamburg', None), ('CH-8001 Zürich', None),
+                          ('Weg 1', 'Anschrift unvollständig'), ('Hamburg', 'Anschrift unvollständig')])
+
     def test_liste_je_druckart(self):
         beitrag(self.s, 'M1')
         art, = druck.liste(self.s)['arten']
         self.assertEqual((art['art'], art['titel'], art['einheit'], len(art['offen']), art['erledigt']),
                          ('rechnung', 'Rechnungen ohne E-Mail', ['Rechnung', 'Rechnungen'], 1, []))
+        self.assertTrue(all(art[text] for text in ('hinweis', 'sperre_hinweis', 'folge')))   # die Seite hat keine eigenen Texte je Art
         for falsch in (None, 'brief', ['rechnung'], 1):
             with self.subTest(art=falsch), self.assertRaisesRegex(ValueError, 'Unbekannte Druckart'):
                 druck.art(falsch)
@@ -108,69 +120,86 @@ class PostausgangTests(Basis):
     def test_pdf_nur_aus_dem_postausgang(self):
         a, b = beitrag(self.s, 'M1'), beitrag(self.s, 'M2')
         mit_mail = beitrag(self.s, 'M3', email='erika@example.org')
-        self.assertTrue(druck.RECHNUNG.pdf(self.s, [b, a]).startswith(b'%PDF'))
-        with self.assertRaisesRegex(ValueError, f'Nicht im Postausgang: {self.nummer(mit_mail)}\\.'):
-            druck.RECHNUNG.pdf(self.s, [a, mit_mail])
-        with self.assertRaisesRegex(ValueError, 'Nicht im Postausgang: 999\\.'):
-            druck.RECHNUNG.pdf(self.s, [999])
+        pdf = lambda ids: druck.pdf(self.r, self.s, ids)
+        seiten = lambda ids: len(pypdf.PdfReader(io.BytesIO(pdf(ids))).pages)
+        self.assertEqual((seiten([b, a, b]), seiten([a])), (2, 1))                     # doppelte einmal
+        for fremd in ([a, mit_mail], [999]):                                           # ohne Rechnungsnummer: keine Auskunft über fremde Kennungen
+            with self.subTest(ids=fremd), self.assertRaisesRegex(ValueError, '^Nicht im Postausgang\\.$'):
+                pdf(fremd)
         with self.assertRaisesRegex(ValueError, 'Bitte 1 bis 2000'):
-            druck.RECHNUNG.pdf(self.s, [])
-        druck.RECHNUNG.vermerken(self.s, [a], None, 'Test')
-        self.assertTrue(druck.RECHNUNG.pdf(self.s, [a]).startswith(b'%PDF'))           # versendet: weiter ansehen
+            pdf([])
+        self.r.vermerken(self.s, [a], None, 'Test')
+        self.assertTrue(pdf([a]).startswith(b'%PDF'))                                  # versendet: weiter ansehen
 
 
 class VermerkenTests(Basis):
     def test_per_post_versendet_gilt_ueberall_als_versendet(self):
         a, b = beitrag(self.s, 'M1'), beitrag(self.s, 'M2')
-        self.assertEqual(druck.RECHNUNG.vermerken(self.s, [a, a], None, 'Lena'), {'vermerkt': 1})
+        mit_mail = beitrag(self.s, 'M3', email='erika@example.org')
+        self.versandzeile(mit_mail)
+        self.assertEqual(self.r.vermerken(self.s, [a, a], None, 'Lena'), {'vermerkt': 1})
         self.assertEqual([p['id'] for p in self.offen()], [b])
         rechnung = next(i for i in self.s.invoices() if i['id'] == a)
         self.assertEqual((rechnung['sent_at'][:10], rechnung['sent_kanal'], rechnung['last_status']), (heute, 'post', 'sent'))
         zeile = self.s.db.execute('SELECT recipient,subject,status,kind,kanal,actor FROM mailings WHERE invoice_id=?', (a,)).fetchone()
         self.assertEqual(tuple(zeile), ('Post: Erika M1, Musterweg 1, 20095 Hamburg', f'Rechnung {self.nummer(a)} per Post', 'sent', 'invoice', 'post', 'Lena'))
         erledigt, = self.erledigt()
-        self.assertEqual((erledigt['id'], erledigt['versendet_am'], erledigt['von'], erledigt['kann_zuruecknehmen']), (a, heute, 'Lena', True))
+        self.assertEqual((erledigt['id'], erledigt['versendet_am'], erledigt['von'], erledigt['nicht_zuruecknehmbar']), (a, heute, 'Lena', None))
         self.assertEqual(self.protokoll('Per Post versendet'), [{'art': 'rechnung', 'anzahl': 1, 'am': heute, 'nummern': [self.nummer(a)]}])
         self.assertEqual(druck.anzahl(self.s), 1)
         with self.s.db:                                                                # E-Mail-Adresse kommt später dazu: keine zweite Zusendung
             self.s.db.execute("UPDATE members SET email='neu@example.org' WHERE number='M1'")
         self.assertEqual(versand.plan(self.s, [a])[1][0]['reason'], 'bereits versendet')
         jahr = date.today().year
-        csv = berichte.audit_files(self.s, jahr, Path(self.tmp.name))[0][f'E-Mail-Protokoll-{jahr}.csv'].decode('utf-8-sig').splitlines()
-        self.assertTrue(csv[0].startswith('Rechnung;Art;Weg;Zeit;') and csv[1].startswith(f'{self.nummer(a)};Rechnung;Post;'), csv)
+        dateien = berichte.audit_files(self.s, jahr, Path(self.tmp.name))[0]
+        csv = dateien[f'E-Mail-Protokoll-{jahr}.csv'].decode('utf-8-sig').splitlines()
+        self.assertTrue(csv[0].startswith('Rechnung;Art;Weg;Zeit;') and csv[2].startswith(f'{self.nummer(a)};Rechnung;Post;'), csv)
+        csv = {z.split(';')[0]: z for z in dateien[f'Ausgangsrechnungen-{jahr}.csv'].decode('utf-8-sig').splitlines()}
+        self.assertTrue(csv['Nummer'].endswith(';Fällig;Versendet;Weg;Erinnerungen'), csv['Nummer'])
+        self.assertEqual([csv[self.nummer(i)].split(';')[-3:] for i in (a, b, mit_mail)], [[heute, 'Post', '0'], ['', '', '0'], [heute, 'E-Mail', '0']])
 
     def test_datum(self):
         a = beitrag(self.s, 'M1')
         with self.s.db:
             self.s.db.execute('UPDATE invoices SET issued=? WHERE id=?', (vor(10), a))     # ältere Rechnung
         with self.assertRaisesRegex(ValueError, 'nicht in der Zukunft'):
-            druck.RECHNUNG.vermerken(self.s, [a], (date.today() + timedelta(days=1)).isoformat(), 'Test')
+            self.r.vermerken(self.s, [a], (date.today() + timedelta(days=1)).isoformat(), 'Test')
         with self.assertRaisesRegex(ValueError, 'vor dem Rechnungsdatum'):
-            druck.RECHNUNG.vermerken(self.s, [a], vor(11), 'Test')
-        druck.RECHNUNG.vermerken(self.s, [a], vor(3), 'Test')
+            self.r.vermerken(self.s, [a], vor(11), 'Test')
+        self.r.vermerken(self.s, [a], vor(3), 'Test')
         self.assertEqual(self.s.db.execute('SELECT time FROM mailings WHERE invoice_id=?', (a,)).fetchone()[0], vor(3) + 'T12:00:00')
         self.assertEqual(self.erledigt()[0]['versendet_am'], vor(3))
+
+    def test_versendet_ohne_zeitfenster(self):
+        alt, neu = beitrag(self.s, 'M1'), beitrag(self.s, 'M2')
+        with self.s.db:
+            self.s.db.execute('UPDATE invoices SET issued=? WHERE id=?', (vor(400), alt))
+        self.r.vermerken(self.s, [neu], None, 'Test')
+        self.r.vermerken(self.s, [alt], vor(300), 'Test')                              # zuletzt eingetragen, weit rückdatiert
+        self.assertEqual([(p['id'], p['versendet_am']) for p in self.erledigt()], [(alt, vor(300)), (neu, heute)])
+        with mock.patch.object(druck, 'ERLEDIGT_MAX', 1):                               # die neuesten Eintragungen, nicht die jüngsten Tage
+            self.assertEqual([p['id'] for p in self.erledigt()], [alt])
 
     def test_alles_oder_nichts_und_erneute_pruefung(self):
         a, gesperrt = beitrag(self.s, 'M1'), beitrag(self.s, 'M2', no_mail=True)
         mit_mail = beitrag(self.s, 'M3', email='erika@example.org')
         with self.assertRaisesRegex(ValueError, f'{self.nummer(gesperrt)}: Postausschluss'):
-            druck.RECHNUNG.vermerken(self.s, [a, gesperrt], None, 'Test')
-        with self.assertRaisesRegex(ValueError, f'Nicht im Postausgang: {self.nummer(mit_mail)}\\.'):
-            druck.RECHNUNG.vermerken(self.s, [a, mit_mail], None, 'Test')
+            self.r.vermerken(self.s, [a, gesperrt], None, 'Test')
+        with self.assertRaisesRegex(ValueError, '^Nicht im Postausgang\\.$'):
+            self.r.vermerken(self.s, [a, mit_mail], None, 'Test')
         for falsch in ([], 'x', [True], ['1'], [0], list(range(1, 2002)), None):
             with self.subTest(ids=str(falsch)[:20]), self.assertRaisesRegex(ValueError, 'Bitte 1 bis 2000'):
-                druck.RECHNUNG.vermerken(self.s, falsch, None, 'Test')
+                self.r.vermerken(self.s, falsch, None, 'Test')
         self.assertEqual(self.s.db.execute('SELECT COUNT(*) FROM mailings').fetchone()[0], 0)
         self.assertEqual(self.protokoll('Per Post versendet'), [])
-        druck.RECHNUNG.vermerken(self.s, [a], None, 'Test')
+        self.r.vermerken(self.s, [a], None, 'Test')
         with self.assertRaisesRegex(ValueError, 'Nicht im Postausgang'):              # zweites Fenster mit altem Stand
-            druck.RECHNUNG.vermerken(self.s, [a], None, 'Test')
+            self.r.vermerken(self.s, [a], None, 'Test')
         b = beitrag(self.s, 'M4')
         with self.s.db:                                                                # inzwischen E-Mail-Adresse eingetragen
             self.s.db.execute("UPDATE members SET email='neu@example.org' WHERE number='M4'")
         with self.assertRaisesRegex(ValueError, 'Nicht im Postausgang'):
-            druck.RECHNUNG.vermerken(self.s, [b], None, 'Test')
+            self.r.vermerken(self.s, [b], None, 'Test')
         self.assertEqual(self.s.db.execute("SELECT COUNT(*) FROM mailings WHERE kanal='post'").fetchone()[0], 1)
 
     def test_vorabankuendigung_der_lastschrift(self):
@@ -179,15 +208,15 @@ class VermerkenTests(Basis):
         iid = self.s.issue_dues(2027, [mid], 'Test')[0]
         self.assertEqual([p['id'] for p in self.offen()], [iid])
         self.assertEqual(lastschrift.collectable(self.s)[0]['state'], 'unnotified')
-        druck.RECHNUNG.vermerken(self.s, [iid], None, 'Test')
+        self.r.vermerken(self.s, [iid], None, 'Test')
         self.assertEqual(lastschrift.notified_on(self.s, iid), heute)
         self.assertEqual(lastschrift.collectable(self.s)[0]['reason'], None)
         with self.assertRaisesRegex(ValueError, 'schon versendet'):                   # kein zweiter Postversand im Lastschriftdialog
             lastschrift.record_notice(self.s, iid, heute, 'Test')
         lastschrift.create_batch(self.s, [iid], 'Test')
-        self.assertFalse(self.erledigt()[0]['kann_zuruecknehmen'])
-        with self.assertRaisesRegex(ValueError, 'nicht mehr zurücknehmbar'):
-            druck.RECHNUNG.zuruecknehmen(self.s, iid, 'Test')
+        self.assertEqual(self.erledigt()[0]['nicht_zuruecknehmbar'], 'Lastschrift in einer Datei')
+        with self.assertRaisesRegex(ValueError, 'nicht mehr zurücknehmbar – Lastschrift in einer Datei'):
+            self.r.zuruecknehmen(self.s, iid, 'Test')
         self.assertEqual(lastschrift.notified_on(self.s, iid), heute)
 
 
@@ -261,29 +290,29 @@ class VersionswechselTests(unittest.TestCase):
 class ZuruecknehmenTests(Basis):
     def test_postversand_zuruecknehmen(self):
         a = beitrag(self.s, 'M1')
-        druck.RECHNUNG.vermerken(self.s, [a], None, 'Test')
-        druck.RECHNUNG.zuruecknehmen(self.s, a, 'Lena')
+        self.r.vermerken(self.s, [a], None, 'Test')
+        self.r.zuruecknehmen(self.s, a, 'Lena')
         self.assertEqual(([p['id'] for p in self.offen()], self.erledigt()), ([a], []))
         self.assertIsNone(next(i for i in self.s.invoices() if i['id'] == a)['sent_at'])
         self.assertEqual(self.protokoll('Postversand zurückgenommen'), [{'art': 'rechnung', 'nummer': self.nummer(a)}])
         for falsch, meldung in ((a, 'Kein Postversand vermerkt'), (999, 'Kein Postversand vermerkt'), ('1', 'Ungültige Angaben'), (True, 'Ungültige Angaben')):
             with self.subTest(id=falsch), self.assertRaisesRegex(ValueError, meldung):
-                druck.RECHNUNG.zuruecknehmen(self.s, falsch, 'Test')
+                self.r.zuruecknehmen(self.s, falsch, 'Test')
 
     def test_nach_zahlungserinnerung_nicht_mehr(self):
         a = beitrag(self.s, 'M1')
-        druck.RECHNUNG.vermerken(self.s, [a], None, 'Test')
+        self.r.vermerken(self.s, [a], None, 'Test')
         self.versandzeile(a, 'sent', 'reminder')
-        self.assertFalse(self.erledigt()[0]['kann_zuruecknehmen'])
-        with self.assertRaisesRegex(ValueError, 'nicht mehr zurücknehmbar'):
-            druck.RECHNUNG.zuruecknehmen(self.s, a, 'Test')
+        self.assertEqual(self.erledigt()[0]['nicht_zuruecknehmbar'], 'Zahlungserinnerung versendet')
+        with self.assertRaisesRegex(ValueError, 'nicht mehr zurücknehmbar – Zahlungserinnerung versendet'):
+            self.r.zuruecknehmen(self.s, a, 'Test')
         self.assertEqual(self.s.db.execute("SELECT COUNT(*) FROM mailings WHERE kanal='post'").fetchone()[0], 1)
 
     def test_nur_die_postzeile_geht(self):
         a = beitrag(self.s, 'M1')
-        druck.RECHNUNG.vermerken(self.s, [a], None, 'Test')
+        self.r.vermerken(self.s, [a], None, 'Test')
         self.versandzeile(a, 'failed')                                                 # späterer E-Mail-Versuch bleibt im Protokoll
-        druck.RECHNUNG.zuruecknehmen(self.s, a, 'Test')
+        self.r.zuruecknehmen(self.s, a, 'Test')
         self.assertEqual([tuple(r) for r in self.s.db.execute('SELECT status,kanal FROM mailings')], [('failed', 'mail')])
 
 
@@ -316,7 +345,7 @@ class DruckHttpTests(unittest.TestCase):
         status, body = self.get(post, '/api/druck')
         self.assertEqual((status, [p['id'] for p in body['arten'][0]['offen']]), (200, [self.rechnung]))
         self.assertTrue(self.pdf(post, f'/api/druck.pdf?art=rechnung&ids={self.rechnung}').startswith(b'%PDF'))
-        self.assertEqual(self.get(post, f'/api/druck.pdf?art=rechnung&ids={self.mit_mail}')[0], 400)   # nicht im Postausgang
+        self.assertEqual(self.get(post, f'/api/druck.pdf?art=rechnung&ids={self.mit_mail}'), (400, {'error': 'Nicht im Postausgang.'}))
         for path in (f'/api/invoice.pdf?id={self.rechnung}', f'/api/invoices.pdf?ids={self.rechnung}', f'/api/invoices.pdf?ids={self.mit_mail}'):
             self.assertEqual(self.get(post, path)[0], 403, path)
         for path, data in (('/api/druck-versendet', {'art': 'rechnung', 'ids': [self.rechnung]}), ('/api/druck-zuruecknehmen', {'art': 'rechnung', 'id': self.rechnung})):
@@ -337,6 +366,12 @@ class DruckHttpTests(unittest.TestCase):
         self.assertEqual((status, body['error']), (400, 'Unbekannte Druckart.'))
         self.assertEqual(self.post(stelle, '/api/druck-zuruecknehmen', {'art': 'rechnung', 'id': self.rechnung})[0], 200)
         self.assertEqual(self.get(stelle, '/api/data?year=2026')[1]['druck'], {'offen': 1})
+
+    def test_buchhaltung_sieht_nur_die_zahl(self):
+        self.rolle('Buch', {'buchhaltung': 'lesen'})
+        buch = self.person('Buch.Person', 'Buch')
+        self.assertEqual(self.get(buch, '/api/data?year=2026')[1]['druck'], {'offen': 1})   # Hinweis unter „Nicht versendet“
+        self.assertEqual(self.get(buch, '/api/druck')[0], 403)
 
     def test_schatzmeister_hat_druck(self):
         schatz = self.person('Schatz.Person', 'Schatzmeister')

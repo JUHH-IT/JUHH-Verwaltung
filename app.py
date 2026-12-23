@@ -788,13 +788,10 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/invoice.pdf':
                     pdf,name=versand.rechnung_datei(store,int(query['id'][0]))   # ab 0.59 als E-Rechnung, wenn vollständig; offener Betrag wie Versand und Vorschau
                     return self.send(200,pdf,'application/pdf',inline=name)
-                if path=='/api/invoices.pdf':
-                    ids=[int(x) for x in query['ids'][0].split(',') if x.strip()]
-                    return self.send(200,rechnung_pdf.sammel(store,ids),'application/pdf',inline='Rechnungen.pdf')
+                if path=='/api/invoices.pdf': return self.send(200,rechnung_pdf.sammel(store,id_list(query)),'application/pdf',inline='Rechnungen.pdf')
                 if path=='/api/druck': return self.send(200,druck.liste(store))   # Druck & Post (0.82)
                 if path=='/api/druck.pdf':
-                    ids=[int(x) for x in query['ids'][0].split(',') if x.strip()]
-                    return self.send(200,druck.art(query.get('art',[None])[0]).pdf(store,ids),'application/pdf',inline='Druck.pdf')
+                    return self.send(200,druck.pdf(druck.art(query.get('art',[None])[0]),store,id_list(query)),'application/pdf',inline='Druck.pdf')
                 if path=='/api/preview.pdf':
                     inv=preview_invoice(store,query,self.session()['actor']);return self.send(200,zugferd.pdf(inv)[0],'application/pdf',inline=rechnung_pdf.filename(inv))
                 if path=='/api/mail-preview':
@@ -847,9 +844,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/refund-form.pdf':
                     mid=int(query['member'][0]) if query.get('member') else None
                     return self.send(200,erstattung.form_pdf(store,mid),'application/pdf',inline='Antrag-Erstattung.pdf')
-                if path=='/api/bill-transfers':
-                    ids=[int(x) for x in query['ids'][0].split(',') if x.strip()]
-                    return self.send(200,[verbindlichkeiten.transfer(store,i) for i in ids])
+                if path=='/api/bill-transfers': return self.send(200,[verbindlichkeiten.transfer(store,i) for i in id_list(query)])
                 if path=='/api/bill-qr.svg':
                     t=verbindlichkeiten.transfer(store,int(query['id'][0]))
                     return self.send(200,rechnung_pdf.qr_svg(rechnung_pdf.epc(t['name'],t['iban_compact'],t['bic'],t['amount'],t['reference'])),'image/svg+xml')
@@ -1469,6 +1464,10 @@ def write_private(name,text):
     fd=os.open(target,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
     with os.fdopen(fd,'w',encoding='utf-8') as f: f.write(text)
     os.chmod(target,0o600)
+
+def id_list(query):
+    """Kennungen aus ?ids=1,2,3 – eine Stelle für alle Wege mit einer Auswahl."""
+    return [int(x) for x in query['ids'][0].split(',') if x.strip()]
 
 def env_list(name): return [x.strip() for x in os.environ.get(name,'').replace(';',',').split(',') if x.strip()]
 

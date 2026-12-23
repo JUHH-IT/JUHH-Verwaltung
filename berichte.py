@@ -800,9 +800,10 @@ def _audit_entries(store, year, data_dir, notes):
     invoices = sorted((i for i in store.invoices() if i['issued'][:4] == y), key=lambda i: i['number'])
     yield f'Ausgangsrechnungen-{y}.csv', _csv([[i['number'], i['issued'], 'Beitrag' if i['kind'] == 'dues' else 'Rechnung', i['jahre'] or i['year'], i['recipient'],
                                                 i['kv'], _eur(i['total']), _eur(i['paid']), 'storniert' if i['status'] == 'cancelled' else 'gestellt',
-                                                i['due'], (i['sent_at'] or '')[:10], i['reminders']] for i in invoices],
+                                                i['due'], (i['sent_at'] or '')[:10], {'post': 'Post', 'mail': 'E-Mail'}.get(i['sent_kanal'], ''),
+                                                i['reminders']] for i in invoices],
                                               ['Nummer', 'Datum', 'Art', 'Beitragsjahr', 'Empfänger', 'Bereich', 'Betrag', 'Bezahlt', 'Status', 'Fällig',
-                                               'Per E-Mail versendet', 'Erinnerungen'])
+                                               'Versendet', 'Weg', 'Erinnerungen'])
     parts = [invoices[i:i + INVOICES_PER_PDF] for i in range(0, len(invoices), INVOICES_PER_PDF)]
     for n, part in enumerate(parts, 1):
         yield (f'Ausgangsrechnungen-{y}.pdf' if len(parts) == 1 else f'Ausgangsrechnungen-{y}-Teil{n}.pdf'), \
