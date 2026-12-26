@@ -2,7 +2,7 @@
 import { api } from '../api.js';
 import { html } from '../html.js';
 import { eur, shortDate, date, dateTime } from '../format.js';
-import { store, refresh, go } from '../store.js';
+import { store, refresh, go, can } from '../store.js';
 import { dialog, table, badge, safe, toast, icon, mailPreview, empty } from '../ui.js';
 
 /** Sinnvoll per E-Mail zu senden (Vorauswahl): offen, unbezahlt, nicht versendet, Adresse vorhanden. */
@@ -16,7 +16,7 @@ export function mailBadge(i) {
   if (i.status !== 'issued') return '';
   if (i.pilot) return badge('Vorversion – nicht versenden');
   if (i.last_status === 'unknown') return html`<span class="badge danger" title="${i.last_error || ''}">Zustellung unklar</span>`;
-  if (i.sent_at) return html`${badge('Versendet ' + shortDate(i.sent_at.slice(0, 10)), 'ok')}${versandArt(i)}`;
+  if (i.sent_at) return html`${badge(`${i.sent_kanal === 'post' ? 'Per Post versendet' : 'Versendet'} ${shortDate(i.sent_at.slice(0, 10))}`, 'ok')}${versandArt(i)}`;
   if (i.last_error) return html`<span class="badge danger" title="${i.last_error}">Fehler beim Versand</span>`;
   if (!i.mail_to) return badge('Keine E-Mail');
   if (i.total > 0 && i.paid >= i.total) return badge('Nicht versendet');   // schon bezahlt: kein Handlungsbedarf
@@ -42,19 +42,22 @@ export function erechnungFehlt(kinds = ['dues', 'normal']) {
 export const erechnungHinweis = (kind) => (erechnungFehlt([kind]).length ? html`<p class="notice warn" data-erechnung>E-Rechnung (ZUGFeRD): ${erechnungFehlt([kind])[0]}
   Erst unter Einstellungen → „Verein &amp; Bank“ eintragen, dann festschreiben.</p>` : '');
 
-/** Sammel-PDF zum Drucken (z. B. für Mitglieder ohne E-Mail). */
+/** Sammel-PDF der gewählten Rechnungen; was per Post rausgeht, druckt und vermerkt „Druck & Post“. */
 export const printLink = (ids, label = 'PDF zum Drucken') => html`<a class="btn" href="/api/invoices.pdf?ids=${ids.join(',')}" target="_blank" rel="noopener">${icon('print', 16)} ${label}</a>`;
 
-/** Ergebnis nach dem Festschreiben: direkt versenden oder drucken. */
+/** Ergebnis nach dem Festschreiben: per E-Mail versenden, die übrigen über „Druck & Post“ (ohne dieses Recht: Sammel-PDF). */
 export function afterIssue(ids, what) {
   const invoices = store.data.invoices.filter((i) => ids.includes(i.id));
   const withMail = invoices.filter((i) => i.mail_to && i.total > 0).length;
-  const free = invoices.filter((i) => i.total === 0).length;
+  const free = invoices.filter((i) => i.total === 0).length, post = ids.length - withMail - free;
   const el = dialog(`${ids.length} ${what} erstellt`, html`
-    <p>Die Rechnungen sind festgeschrieben und gebucht. ${withMail} von ${ids.length} können per E-Mail versendet werden${ids.length - withMail - free ? '; die übrigen bitte drucken und per Post schicken' : ''}.${free ? ` ${free} beitragsfreie Rechnung(en) werden nicht verschickt.` : ''}</p>
-    <div class="form-actions"><button type="button" class="btn ghost" data-close-result>Später</button>${printLink(ids)}
+    <p>Die Rechnungen sind festgeschrieben und gebucht. ${withMail} von ${ids.length} können per E-Mail versendet werden${post ? '; die übrigen stehen unter „Druck & Post“ bereit' : ''}.${free ? ` ${free} beitragsfreie Rechnung(en) werden nicht verschickt.` : ''}</p>
+    <div class="form-actions"><button type="button" class="btn ghost" data-close-result>Später</button>
+      ${!can('druck') ? printLink(ids) : post ? html`<button type="button" class="btn" data-zu-druck>${icon('print', 16)} Zu Druck &amp; Post</button>` : ''}
       ${withMail ? html`<button type="button" class="btn primary" data-send>${icon('mail', 16)} Per E-Mail versenden …</button>` : ''}</div>`);
   el.querySelector('[data-close-result]').onclick = () => el.close();
+  const druck = el.querySelector('[data-zu-druck]');
+  if (druck) druck.onclick = () => { el.close(); go('druck'); };
   const send = el.querySelector('[data-send]');
   if (send) send.onclick = () => safe(() => sendDialog(ids));
 }
@@ -85,7 +88,7 @@ export async function sendDialog(preselect = null) {
       ${list.length ? table([html`<input type="checkbox" data-all aria-label="Alle auswählen" ${list.every((i) => chosen.has(i.id)) ? 'checked' : ''}>`, 'Rechnung', 'Empfänger', { label: 'Betrag', className: 'num' }, 'Versand', ''],
         list.map((i) => html`<tr><td><input type="checkbox" data-pick="${i.id}" ${chosen.has(i.id) ? 'checked' : ''} aria-label="${i.number} auswählen"></td>
           <td><strong style="font-weight:600">${i.number}</strong><span class="sub">${i.kind === 'dues' ? 'Beitrag ' + (i.jahre || i.year) : 'Rechnung'}</span></td>
-          <td>${i.recipient}<span class="sub">${i.mail_to || 'keine E-Mail – nur Druck'}</span></td><td class="num">${eur(i.total)}</td><td>${mailBadge(i)}</td>
+          <td>${i.recipient}<span class="sub">${i.mail_to || 'keine E-Mail – per Post über Druck & Post'}</span></td><td class="num">${eur(i.total)}</td><td>${mailBadge(i)}</td>
           <td><button type="button" class="btn small ghost" data-look="${i.id}">${icon('eye', 14)} Vorschau</button></td></tr>`))
         : empty('Nichts zu versenden', 'Alle offenen Rechnungen wurden bereits versendet.')}
       ${already ? html`<label class="check"><input type="checkbox" data-resend ${resend ? 'checked' : ''}> ${already} bereits versendete oder unklar zugestellte Rechnung(en) erneut senden</label>` : ''}
@@ -163,7 +166,7 @@ export async function reminderDialog(resend = false, keep = null) {
           <td><strong style="font-weight:600">${r.number}</strong><span class="sub">${r.kind === 'dues' ? 'Beitrag' : 'Rechnung'}</span></td>
           <td>${r.recipient}<span class="sub">${r.to || 'keine E-Mail'}</span></td>
           <td>${date(r.due)}<span class="sub">seit ${r.overdue} Tagen</span></td><td class="num">${eur(r.open)}</td>
-          <td>${r.level > 1 ? `${r.level - 1}× erinnert · ${shortDate(r.last_reminder)}` : '—'}<span class="sub">${r.mailed ? `Rechnung per E-Mail ${shortDate(r.mailed)}` : 'Rechnung nicht per E-Mail'}</span></td>
+          <td>${r.level > 1 ? `${r.level - 1}× erinnert · ${shortDate(r.last_reminder)}` : '—'}<span class="sub">${r.mailed ? `Rechnung versendet ${shortDate(r.mailed)}` : 'Rechnung nicht versendet'}</span></td>
           <td>${r.reason ? html`<span class="small muted">${r.reason}</span>` : badge(`${r.level}. Erinnerung bereit`, 'ok')}</td>
           <td><button type="button" class="btn small ghost" data-look="${r.id}">${icon('eye', 14)} Vorschau</button></td></tr>`))
         : empty('Keine überfälligen Rechnungen', 'Alle fälligen Rechnungen sind bezahlt.')}

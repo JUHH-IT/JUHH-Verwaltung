@@ -10,7 +10,7 @@ import { pageHead, icon, safe, toast, dialog, closeDialog, table } from '../ui.j
 let data = null;   // /api/benutzer: users, roles, kreisverbaende, areas, levels
 const LEVEL = { '': 'kein Zugriff', lesen: 'lesen', schreiben: 'lesen und ändern' };
 const SHORT = { '': '–', lesen: 'lesen', schreiben: 'ändern' };
-const COLUMN = { mitglieder: 'Mitglieder', verwaltung: 'Benutzer' };   // kurze Spaltenköpfe, damit die Tabelle auch auf dem Laptop passt
+const COLUMN = { mitglieder: 'Mitglieder', verwaltung: 'Benutzer', druck: 'Druck' };   // kurze Spaltenköpfe, damit die Tabelle auch auf dem Laptop passt
 
 const roleName = (id) => data.roles.find((r) => r.id === id)?.name || '?';
 

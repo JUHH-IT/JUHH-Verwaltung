@@ -91,7 +91,7 @@ class ReminderTests(unittest.TestCase):
         self.assertEqual(r[nomail], 'keine E-Mail-Adresse – Erinnerung per Post')
         self.assertIn('(Kontoauszug oder Kasse) – erst zuordnen', r[in_bank])
         self.assertIn('Betrag und Name passen', r[similar])
-        self.assertEqual(r[never], 'Rechnung wurde nie per E-Mail versendet – erst die Rechnung senden')
+        self.assertEqual(r[never], 'Rechnung wurde nie versendet – erst die Rechnung senden')
         self.assertIsNone(self.reasons([never], resend=True)[never])                              # ausdrücklich übergehbar
         self.assertIn('noch nicht lange genug', r[late])
         self.assertEqual(self.reasons([paid])[paid], 'bereits bezahlt')

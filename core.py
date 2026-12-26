@@ -17,6 +17,12 @@ def bank_source(kind,b):
     return f"{kind}:{b['id']}"+(f"/{b['reversals']}" if b['reversals'] else '')
 
 BANK_SOURCE_SQL="'bank:'||b.id||CASE WHEN b.reversals>0 THEN '/'||b.reversals ELSE '' END"
+# Bausteine je Rechnung i – Store.invoices und druck.py lesen dieselben
+BEZAHLT_SQL="COALESCE((SELECT SUM(p.amount) FROM payments p JOIN bank b ON b.id=p.bank_id WHERE p.invoice_id=i.id AND b.state='booked'),0)"
+MAIL_TO_SQL="COALESCE(NULLIF(i.email,''),(SELECT m.email FROM members m WHERE m.id=i.member_id),'')"
+PILOT_SQL="COALESCE(json_extract(i.snapshot,'$.pilot'),0)"
+JAHRE_SQL=("COALESCE((SELECT group_concat(year,'/') FROM (SELECT DISTINCT year FROM lines WHERE invoice_id=i.id AND year IS NOT NULL ORDER BY year)),"
+           "CAST(i.released_year AS TEXT))")
 
 def ensure_rows(db,table,rows):
     """Grunddaten (Bereiche, Konten) anlegen, falls sie fehlen. Erst lesen: Store() entsteht je Anfrage, ein INSERT OR IGNORE
@@ -63,6 +69,8 @@ class Store:
         CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,time TEXT,actor TEXT,action TEXT,detail TEXT);
         CREATE TABLE IF NOT EXISTS mailings(id INTEGER PRIMARY KEY,invoice_id INTEGER NOT NULL REFERENCES invoices(id),time TEXT NOT NULL,recipient TEXT NOT NULL,subject TEXT NOT NULL,status TEXT NOT NULL CHECK(status IN ('sent','failed','unknown')),error TEXT,message_id TEXT,actor TEXT);
         CREATE INDEX IF NOT EXISTS mailings_invoice ON mailings(invoice_id);
+        CREATE INDEX IF NOT EXISTS payments_invoice ON payments(invoice_id);   -- 0.82: Summen je Rechnung ohne vollen Durchlauf
+        CREATE INDEX IF NOT EXISTS lines_invoice ON lines(invoice_id);
         ''')
         ensure_rows(self.db,'kv',KVS)                 # nur fehlende Zeilen schreiben: keine Schreibsperre je Anfrage
         ensure_rows(self.db,'accounts',ACCOUNTS)
@@ -79,6 +87,9 @@ class Store:
         if 'erechnung' not in cols('mailings'):
             # ab 0.59: leer ('') = die Rechnung ging als E-Rechnung hinaus, sonst der Grund für die normale PDF; NULL = nicht erfasst (vor 0.59, Erinnerung, keine PDF erstellt)
             self.db.execute('ALTER TABLE mailings ADD COLUMN erechnung TEXT');self.db.commit()
+        if 'kanal' not in cols('mailings'):
+            # ab 0.82: Weg des Versands – E-Mail oder Post (als per Post versendet vermerkt, druck.py)
+            self.db.execute("ALTER TABLE mailings ADD COLUMN kanal TEXT NOT NULL DEFAULT 'mail' CHECK(kanal IN ('mail','post'))");self.db.commit()
         import gliederung
         gliederung.init(self.db)   # Ortsverbände und Nummer der Mitgliederverwaltung je Kreisverband (0.27)
         import mitglieder
@@ -108,6 +119,7 @@ class Store:
         freigabe.init(self.db)
         import lastschrift
         lastschrift.init(self.db)
+        __import__('druck').init(self.db)   # Postversand aus dem Lastschrift-Dialog einmalig nach mailings (0.82; nach lastschrift.init)
         import kvbudget
         kvbudget.init(self.db)
         import erstattung
@@ -513,18 +525,17 @@ class Store:
         return self.issue_series(payload,actor)[0]
 
     def invoices(self):
-        return self.rows("""SELECT i.*,COALESCE((SELECT SUM(p.amount) FROM payments p JOIN bank b ON b.id=p.bank_id WHERE p.invoice_id=i.id AND b.state='booked'),0) paid,
-            COALESCE(NULLIF(i.email,''),(SELECT m.email FROM members m WHERE m.id=i.member_id),'') mail_to,
+        # sent_erechnung und sent_kanal aus derselben Zeile wie sent_at (übernommener Postversand kann eine ältere Zeit tragen)
+        return self.rows(f"""SELECT i.*,{BEZAHLT_SQL} paid,{MAIL_TO_SQL} mail_to,
             (SELECT MAX(time) FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent') sent_at,
-            (SELECT erechnung FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent' ORDER BY id DESC LIMIT 1) sent_erechnung,
-            (SELECT error FROM mailings WHERE invoice_id=i.id AND kind='invoice' ORDER BY id DESC LIMIT 1) last_error,
-            (SELECT status FROM mailings WHERE invoice_id=i.id AND kind='invoice' ORDER BY id DESC LIMIT 1) last_status,
+            (SELECT erechnung FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent' ORDER BY time DESC,id DESC LIMIT 1) sent_erechnung,
+            (SELECT kanal FROM mailings WHERE invoice_id=i.id AND kind='invoice' AND status='sent' ORDER BY time DESC,id DESC LIMIT 1) sent_kanal,
+            (SELECT error FROM mailings WHERE invoice_id=i.id AND kind='invoice' ORDER BY time DESC,id DESC LIMIT 1) last_error,
+            (SELECT status FROM mailings WHERE invoice_id=i.id AND kind='invoice' ORDER BY time DESC,id DESC LIMIT 1) last_status,
             (SELECT COUNT(*) FROM mailings WHERE invoice_id=i.id AND kind='reminder' AND status='sent') reminders,
             (SELECT MAX(time) FROM mailings WHERE invoice_id=i.id AND kind='reminder' AND status='sent') reminded_at,
             (SELECT status FROM mailings WHERE invoice_id=i.id AND kind='reminder' ORDER BY id DESC LIMIT 1) reminder_status,
-            COALESCE(json_extract(i.snapshot,'$.pilot'),0) pilot,
-            COALESCE((SELECT group_concat(year,'/') FROM (SELECT DISTINCT year FROM lines WHERE invoice_id=i.id AND year IS NOT NULL ORDER BY year)),
-                     CAST(i.released_year AS TEXT)) jahre
+            {PILOT_SQL} pilot,{JAHRE_SQL} jahre
             FROM invoices i ORDER BY i.id DESC""")
 
     def reverse_invoice(self,iid,actor):
@@ -821,7 +832,7 @@ class Store:
                    'dues_book':{'year':0,'soll':0,'paid':0,'arrears':0,'arrears_count':0,'credit':0,'issues':0,'issues_all':0,'reconciliation':{'year':0,'total':0,'assigned':0,'external':0,'open':0,'open_count':0,'in_case':0,'case_count':0,'invoice_paid':0}},
                    'bank_stand':{'am':'','bis':''},'cases':{'active':0,'offen':0,'rueckfrage':0,'unassigned':0,'sum':0,'solved_30':0,'by_result':{}},
                    'kenntnis':{'an':False,'offen':[],'punkte':0},'next_numbers':{'dues':'','normal':''},'erechnung':{'an':False,'dues':[],'normal':[]},
-                   'settings':{},'data_start':None,'dues_open':0,'dues_open_all':0,'sepa_ready':0,'sepa_check':0,'cash_overdue':0,'reminders_ready':0}
+                   'druck':{'offen':0},'settings':{},'data_start':None,'dues_open':0,'dues_open_all':0,'sepa_ready':0,'sepa_check':0,'cash_overdue':0,'reminders_ready':0}
 
     def snapshot(self,year):
         """Gesamtdaten (/api/data); ein Abschnitt, der scheitert, kommt leer (SNAPSHOT_LEER) und steht mit Namen in `fehler`."""
@@ -834,7 +845,7 @@ class Store:
             wahl=wahlrecht.laufend(self,book)   # Status je Mitglied (ab 0.37); leer vor „Wahlberechtigung auswerten ab“
             mandat=__import__('lastschrift').mandat_gueltig(self,rows=mandate())   # ab 0.53: Liste „IBAN ohne Mandat“ – nur Ja/Nein, keine Bankdaten in der Gesamtliste
             return [{**{k:v for k,v in m.items() if k not in private},'paid':book[m['id']]['paid'],'dues_soll':book[m['id']]['soll'],'dues_basis':book[m['id']]['basis'],'balance':book[m['id']]['balance'],'dues_issues':book[m['id']]['issues'],'dues_state':mitgliederkonto.jahr_stand(book[m['id']]),'dues_open_years':book[m['id']]['arrear_years'],'wahl':wahl.get(m['id']),'hat_iban':bool(m['iban']),'sepa_mandat':m['id'] in mandat,'iban_abweichend':bool(m['iban']) and m['id'] in mandat and mandat[m['id']]!=m['iban']} for m in self.rows("SELECT * FROM members ORDER BY COALESCE(NULLIF(last_name,''),name) COLLATE NOCASE,first_name COLLATE NOCASE")]
-        teile={'wahl':lambda: wahlrecht.stichtage(self.config()),'rpj':lambda: __import__('rpj').summary(self,year),'cash':lambda: __import__('kasse').summary(self),'dues_book':lambda: mitgliederkonto.summary(self,year,rows=konten()),'members':mitglieder_liste,'invoices':self.invoices,'bank':lambda: self.bank_rows(),'bank_stand':lambda: __import__('umsatzakte').stand(self),'kv':lambda: __import__('gliederung').kvs(self),'ovs':lambda: __import__('gliederung').ovs(self),'aemter':lambda: __import__('aemter').liste(self),'amtszeiten':lambda: __import__('aemter').laufend(self),'amtsende':lambda: __import__('aemter').abgelaufen(self),'accounts':lambda: kontenrahmen.catalog(self),'dues_open':lambda: len(beitraege.entries(self,year,only_open=True)),'dues_open_all':lambda: len(beitraege.entries(self,only_open=True)),'cases':lambda: __import__('klaerfaelle').counts(self),'kenntnis':lambda: __import__('kenntnis').kurz(self.db),'kenntnis_felder':lambda: __import__('kenntnis').felder(),'invoice_accounts':lambda: self.invoice_accounts(),'bills':lambda: __import__('verbindlichkeiten').bills(self),'reviews_due':lambda: __import__('freigabe').due(self),'mandates':lambda: [{**m,'iban':__import__('lastschrift').masked(m['iban'])} for m in mandate()],'sepa_ready':lambda: sum(1 for c in __import__('lastschrift').collectable(self) if not c['reason'] and c['soon']),'sepa_check':lambda: sum(1 for b in __import__('lastschrift').batches(self) if b['issues']),'kv_closing_due':lambda: __import__('kvbudget').closing_due(self),'kv_transfers':lambda: __import__('kvbudget').transfers(self,year),'data_start':lambda: self.data_start(),'cash_overdue':lambda: sum(1 for c in __import__('kvbudget').cash_list(self) if c['overdue']),'reminders_ready':lambda: sum(1 for r in __import__('versand').reminders(self) if not r['reason']),'settings':lambda: self.config(),'next_numbers':lambda: {'dues':self.next_numbers('dues',1)[0],'normal':self.next_numbers('normal',1)[0]},'erechnung':lambda: __import__('zugferd').stand(self.config()),'budgets':lambda: self.budget_view(year),'audit':lambda: self.rows('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),'year':lambda: year,'journal':lambda: self.rows('SELECT j.id,j.day,COALESCE(j.year,CAST(substr(j.day,1,4) AS INTEGER)) year,j.source,j.description,e.account,e.kv,e.debit,e.credit,e.title FROM journals j JOIN entries e ON e.journal_id=j.id ORDER BY j.id DESC'),'unallocated_dues':lambda: self.rows(f"SELECT i.number,b.booked,z.amount FROM {__import__('beitragsjahre').ZAHLUNGEN} z JOIN invoices i ON i.id=z.invoice_id JOIN bank b ON b.id=z.bank_id WHERE b.state='booked' AND substr(b.booked,1,4)>CAST(z.year AS TEXT)")+[{'number':f"Zahlung auf 8100 (Mitglied {r['number']}, Beitragsjahr {r['year']})",'booked':r['booked'],'amount':r['amount']} for r in beitraege.year_mismatch(self)]}
+        teile={'wahl':lambda: wahlrecht.stichtage(self.config()),'rpj':lambda: __import__('rpj').summary(self,year),'cash':lambda: __import__('kasse').summary(self),'dues_book':lambda: mitgliederkonto.summary(self,year,rows=konten()),'members':mitglieder_liste,'invoices':self.invoices,'bank':lambda: self.bank_rows(),'bank_stand':lambda: __import__('umsatzakte').stand(self),'kv':lambda: __import__('gliederung').kvs(self),'ovs':lambda: __import__('gliederung').ovs(self),'aemter':lambda: __import__('aemter').liste(self),'amtszeiten':lambda: __import__('aemter').laufend(self),'amtsende':lambda: __import__('aemter').abgelaufen(self),'accounts':lambda: kontenrahmen.catalog(self),'dues_open':lambda: len(beitraege.entries(self,year,only_open=True)),'dues_open_all':lambda: len(beitraege.entries(self,only_open=True)),'cases':lambda: __import__('klaerfaelle').counts(self),'kenntnis':lambda: __import__('kenntnis').kurz(self.db),'kenntnis_felder':lambda: __import__('kenntnis').felder(),'invoice_accounts':lambda: self.invoice_accounts(),'bills':lambda: __import__('verbindlichkeiten').bills(self),'reviews_due':lambda: __import__('freigabe').due(self),'mandates':lambda: [{**m,'iban':__import__('lastschrift').masked(m['iban'])} for m in mandate()],'sepa_ready':lambda: sum(1 for c in __import__('lastschrift').collectable(self) if not c['reason'] and c['soon']),'sepa_check':lambda: sum(1 for b in __import__('lastschrift').batches(self) if b['issues']),'kv_closing_due':lambda: __import__('kvbudget').closing_due(self),'kv_transfers':lambda: __import__('kvbudget').transfers(self,year),'data_start':lambda: self.data_start(),'cash_overdue':lambda: sum(1 for c in __import__('kvbudget').cash_list(self) if c['overdue']),'reminders_ready':lambda: sum(1 for r in __import__('versand').reminders(self) if not r['reason']),'druck':lambda: {'offen':__import__('druck').anzahl(self)},'settings':lambda: self.config(),'next_numbers':lambda: {'dues':self.next_numbers('dues',1)[0],'normal':self.next_numbers('normal',1)[0]},'erechnung':lambda: __import__('zugferd').stand(self.config()),'budgets':lambda: self.budget_view(year),'audit':lambda: self.rows('SELECT * FROM audit ORDER BY id DESC LIMIT 100'),'year':lambda: year,'journal':lambda: self.rows('SELECT j.id,j.day,COALESCE(j.year,CAST(substr(j.day,1,4) AS INTEGER)) year,j.source,j.description,e.account,e.kv,e.debit,e.credit,e.title FROM journals j JOIN entries e ON e.journal_id=j.id ORDER BY j.id DESC'),'unallocated_dues':lambda: self.rows(f"SELECT i.number,b.booked,z.amount FROM {__import__('beitragsjahre').ZAHLUNGEN} z JOIN invoices i ON i.id=z.invoice_id JOIN bank b ON b.id=z.bank_id WHERE b.state='booked' AND substr(b.booked,1,4)>CAST(z.year AS TEXT)")+[{'number':f"Zahlung auf 8100 (Mitglied {r['number']}, Beitragsjahr {r['year']})",'booked':r['booked'],'amount':r['amount']} for r in beitraege.year_mismatch(self)]}
         out,fehler={},[]
         for key,teil in teile.items():
             try: out[key]=teil()

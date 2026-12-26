@@ -800,9 +800,10 @@ def _audit_entries(store, year, data_dir, notes):
     invoices = sorted((i for i in store.invoices() if i['issued'][:4] == y), key=lambda i: i['number'])
     yield f'Ausgangsrechnungen-{y}.csv', _csv([[i['number'], i['issued'], 'Beitrag' if i['kind'] == 'dues' else 'Rechnung', i['jahre'] or i['year'], i['recipient'],
                                                 i['kv'], _eur(i['total']), _eur(i['paid']), 'storniert' if i['status'] == 'cancelled' else 'gestellt',
-                                                i['due'], (i['sent_at'] or '')[:10], i['reminders']] for i in invoices],
+                                                i['due'], (i['sent_at'] or '')[:10], {'post': 'Post', 'mail': 'E-Mail'}.get(i['sent_kanal'], ''),
+                                                i['reminders']] for i in invoices],
                                               ['Nummer', 'Datum', 'Art', 'Beitragsjahr', 'Empfänger', 'Bereich', 'Betrag', 'Bezahlt', 'Status', 'Fällig',
-                                               'Per E-Mail versendet', 'Erinnerungen'])
+                                               'Versendet', 'Weg', 'Erinnerungen'])
     parts = [invoices[i:i + INVOICES_PER_PDF] for i in range(0, len(invoices), INVOICES_PER_PDF)]
     for n, part in enumerate(parts, 1):
         yield (f'Ausgangsrechnungen-{y}.pdf' if len(parts) == 1 else f'Ausgangsrechnungen-{y}-Teil{n}.pdf'), \
@@ -857,11 +858,12 @@ def _audit_entries(store, year, data_dir, notes):
         if rep['ended'] and rep['count'] and not rep['reviews']:
             notes.append(f"Quartalsprüfung {rep['label']} nicht protokolliert (FO § 7 Abs. 3)")
 
-    mailings = store.rows('SELECT m.*,i.number FROM mailings m JOIN invoices i ON i.id=m.invoice_id WHERE substr(m.time,1,4)=? ORDER BY m.id', (y,))
-    yield f'E-Mail-Protokoll-{y}.csv', _csv([[m['number'], 'Erinnerung' if m['kind'] == 'reminder' else 'Rechnung', m['time'], m['recipient'], m['subject'],
-                                              m['status'], m['error'], '' if m['erechnung'] is None else 'nein: ' + m['erechnung'] if m['erechnung'] else 'ja']
+    mailings = store.rows('SELECT m.*,i.number FROM mailings m JOIN invoices i ON i.id=m.invoice_id WHERE substr(m.time,1,4)=? ORDER BY m.time,m.id', (y,))
+    yield f'E-Mail-Protokoll-{y}.csv', _csv([[m['number'], 'Erinnerung' if m['kind'] == 'reminder' else 'Rechnung', 'Post' if m['kanal'] == 'post' else 'E-Mail',
+                                              m['time'], m['recipient'], m['subject'], m['status'], m['error'],
+                                              '' if m['erechnung'] is None else 'nein: ' + m['erechnung'] if m['erechnung'] else 'ja']
                                              for m in mailings],
-                                            ['Rechnung', 'Art', 'Zeit', 'Empfänger', 'Betreff', 'Status', 'Fehler', 'E-Rechnung'])
+                                            ['Rechnung', 'Art', 'Weg', 'Zeit', 'Empfänger', 'Betreff', 'Status', 'Fehler', 'E-Rechnung'])
 
     # Lastschriften nur als Liste mit gekürzter IBAN – keine hochladbare Datei im Paket (Festschreibung aus 0.15)
     batches = [b for b in lastschrift.batches(store) if b['created'][:4] == y]

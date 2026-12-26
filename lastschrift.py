@@ -46,6 +46,7 @@ def init(db):
     CREATE TABLE IF NOT EXISTS debit_batches(id INTEGER PRIMARY KEY,msg_id TEXT UNIQUE NOT NULL,created TEXT NOT NULL,
         count INTEGER NOT NULL,total INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'created' CHECK(status IN ('created','submitted','cancelled')),
         submitted_on TEXT,downloaded_on TEXT,cancel_reason TEXT,actor TEXT);
+    -- bis 0.81: Postversand aus dem Lastschrift-Dialog; ab 0.82 eine Postzeile in mailings, einmalig übernommen (druck.init), nicht mehr gelesen
     CREATE TABLE IF NOT EXISTS debit_notices(invoice_id INTEGER PRIMARY KEY REFERENCES invoices(id),sent_on TEXT NOT NULL,
         actor TEXT,created TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS debits(id INTEGER PRIMARY KEY,batch_id INTEGER NOT NULL REFERENCES debit_batches(id),
@@ -249,11 +250,9 @@ def earliest(today=None):
 
 
 def notified_on(store, invoice_id):
-    """Versand der Vorabankündigung: erste erfolgreich versendete Rechnungs-E-Mail oder eingetragener Postversand."""
-    mail = store.db.execute("SELECT MIN(substr(time,1,10)) FROM mailings WHERE invoice_id=? AND kind='invoice' AND status='sent'",
+    """Versand der Vorabankündigung: erster Versand der Rechnung – per E-Mail oder per Post (ab 0.82 eine Zeile in `mailings`)."""
+    return store.db.execute("SELECT MIN(substr(time,1,10)) FROM mailings WHERE invoice_id=? AND kind='invoice' AND status='sent'",
                             (invoice_id,)).fetchone()[0]
-    post = store.db.execute('SELECT sent_on FROM debit_notices WHERE invoice_id=?', (invoice_id,)).fetchone()
-    return min(d for d in (mail, post and post[0]) if d) if mail or post else None
 
 
 def info(store, inv, today=None):
@@ -300,7 +299,7 @@ def info(store, inv, today=None):
                 'reason': f'Mandat seit {MANDATE_MONTHS} Monaten ungenutzt und verfallen – diese Rechnung per Überweisung, für künftige Einzüge neues Mandat einholen'}
     if not notified:
         return {**out, 'state': 'unnotified', 'active': True,
-                'reason': 'Vorabankündigung nicht versendet – Rechnung per E-Mail senden oder den Postversand eintragen'}
+                'reason': 'Vorabankündigung nicht versendet – Rechnung per E-Mail senden oder den Postversand eintragen (Druck & Post oder Lastschrift-Dialog)'}
     return {**out, 'state': 'ready', 'active': True, 'reason': None}
 
 
@@ -321,7 +320,8 @@ def payable_by(inv):
 
 def record_notice(store, invoice_id, sent_on, actor):
     """Postversand der Rechnung mit Vorabankündigung eintragen (für Mitglieder ohne E-Mail) – nur solange sie noch
-    nicht versendet ist; eine entfallene Lastschrift wird dadurch nie wieder einziehbar."""
+    nicht versendet ist; eine entfallene Lastschrift wird dadurch nie wieder einziehbar. Ab 0.82 dieselbe Zeile wie Druck & Post."""
+    import druck
     inv = store.db.execute('SELECT * FROM invoices WHERE id=?', (invoice_id,)).fetchone()
     d = info(store, inv) if inv and inv['status'] == 'issued' else None
     if not d:
@@ -332,8 +332,10 @@ def record_notice(store, invoice_id, sent_on, actor):
     if not inv['issued'] <= day <= date.today().isoformat():
         raise ValueError('Versanddatum: ab Rechnungsdatum und nicht in der Zukunft.')
     with store.db:
-        store.db.execute('INSERT INTO debit_notices(invoice_id,sent_on,actor,created) VALUES(?,?,?,?)',
-                         (invoice_id, day, actor, datetime.now().isoformat(timespec='seconds')))
+        store.db.execute('BEGIN IMMEDIATE')
+        if info(store, inv)['state'] != 'unnotified':   # in der Schreibsperre erneut: doppeltes Absenden, Druck & Post zur selben Zeit
+            raise ValueError('Die Vorabankündigung ist schon versendet – Postversand nicht mehr eintragbar.')
+        druck.postzeile(store.db, inv, day + 'T12:00:00', actor)
         store.audit(actor, 'Vorabankündigung per Post eingetragen', {'invoice': inv['number'], 'sent_on': day})
 
 

@@ -66,7 +66,7 @@ function lapseText() {
     : 'Nicht genutzte Mittel gehen an den Landesverband (Finanzordnung § 6)';
 }
 
-const AREAS = { mv: 'Mitgliederverwaltung', bh: 'Buchhaltung', vb: 'Kreisverbände und Haushalt', vw: 'Verwaltung' };
+const AREAS = { dr: 'Druck & Post', mv: 'Mitgliederverwaltung', bh: 'Buchhaltung', vb: 'Kreisverbände und Haushalt', vw: 'Verwaltung' };
 
 /** Aufgaben je Bereich: {area, title, text, count (Zahl bzw. kurzer Text), kind ('warn' | 'danger' = offen bzw. dringend, 'ok' | ''), go, then,
  * am (Tag eines festen Termins – steht dann unter „Termine“ statt bei den Aufgaben)}. */
@@ -75,6 +75,8 @@ function tasks() {
   const add = (area, title, text, count, kind, go, then, am = '') => out.push({ area, title, text, count, kind, go, then, am });
   const today = todayIso();
   const active = d.members.filter((m) => !m.left_on || m.left_on > today);
+
+  if (d.druck.offen) add('dr', 'Briefe per Post', 'drucken, kuvertieren und als versendet vermerken', d.druck.offen, 'warn', ['druck']);
 
   // ---- Mitgliederverwaltung
   const c = d.cases;
@@ -153,11 +155,11 @@ export function overview(main) {
   const plan = (ist, soll) => (soll ? `${Math.round((ist || 0) / soll * 100)} % von ${eur(soll)} Plan` : 'Plan unvollständig');
 
   // mit Rollen (ab 0.34) sieht jede Person nur die Bereiche, für die sie ein Recht hat
-  const SHOWN = { mv: can('mitglieder'), bh: can('buchhaltung'), vb: can('verband'), vw: can('einstellungen') || can('sicherung') || can('verwaltung') };
+  const SHOWN = { dr: can('druck'), mv: can('mitglieder'), bh: can('buchhaltung'), vb: can('verband'), vw: can('einstellungen') || can('sicherung') || can('verwaltung') };
   const mine = all.filter((x) => SHOWN[x.area]);
   const offen = mine.filter((x) => x.kind === 'warn' || x.kind === 'danger').length, dringend = mine.filter((x) => x.kind === 'danger').length;
   const termine = mine.filter((x) => x.am).sort((a, b) => a.am.localeCompare(b.am)), naechster = termine.find((x) => x.am >= today);
-  const arbeit = ['mv', 'bh', 'vb'].filter((id) => SHOWN[id]), rolle = Object.values(SHOWN).some(Boolean);   // Reihenfolge wie im Menü
+  const arbeit = ['dr', 'mv', 'bh', 'vb'].filter((id) => SHOWN[id]), rolle = Object.values(SHOWN).some(Boolean);   // Reihenfolge wie im Menü
 
   const lage = !rolle ? 'Für dich ist noch keine Rolle eingetragen.'
     : !offen ? 'Nichts ist offen.'

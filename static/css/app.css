@@ -1204,6 +1204,15 @@ table.blatt-tab tr:focus-visible { outline: 2px solid var(--teal); outline-offse
   .kn-reihe > .kn-detail { position: static; border-top: 1px solid var(--line); }
 }
 
+/* ---------- Druck & Post (0.82, views/druck.js; Auswahl und Sperre wie die Mitgliederliste: .ml-pick, .ml-check, .ml-fehlt) ---------- */
+.dr-kopf { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; padding-bottom: 20px; }
+.dr-kopf .small { margin: 6px 0 0; max-width: 720px; }
+.dr-aktionen { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-bottom: 20px; }
+.dr-aktionen .small { margin-left: 4px; }
+.dr-tun { text-align: right; white-space: nowrap; }
+.dr-tun > * + * { margin-left: 16px; }
+.dr-vermerk { display: flex; flex-direction: column; gap: 16px; }
+
 /* ---------- Cockpit der Mitgliederverwaltung (0.54, views/mitglieder-ueberblick.js) ---------- */
 .ck-page .meta, .task-page .meta { display: block; font-size: 13px; color: var(--muted); font-weight: 400; }
 .ck-page .blatt strong, .task-page .blatt strong, .ml-page .blatt strong { font-weight: 600; }

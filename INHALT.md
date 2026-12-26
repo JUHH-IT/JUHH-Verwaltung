@@ -19,6 +19,10 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 
 **Buchhaltung ändern:** `GET /api/sepa.xml` ⚠, `POST /api/abgleich`, `POST /api/beitraege-vorschlaege`, `POST /api/beitrag-zuordnen`, `POST /api/beleg-entfernen`, `POST /api/beleg`, `POST /api/bill-approval-revoke`, `POST /api/bill-approve`, `POST /api/bill-cancel`, `POST /api/bill-release`, `POST /api/bill-transferred`, `POST /api/bill-writeoff`, `POST /api/bill`, `POST /api/book`, `POST /api/cancel-invoice`, `POST /api/debit-notice`, `POST /api/dues-ausnahme`, `POST /api/dues`, `POST /api/einvoice`, `POST /api/forget`, `POST /api/import-bank`, `POST /api/import-master`, `POST /api/invoice`, `POST /api/kasse-aktiv`, `POST /api/kasse-anfang`, `POST /api/kasse-beleg`, `POST /api/kasse-loeschen` ⚠, `POST /api/kasse-neu`, `POST /api/kasse-umbenennen`, `POST /api/kasse-ungueltig`, `POST /api/klaerfall-melden`, `POST /api/mail-cancel`, `POST /api/mail-send`, `POST /api/mandate-revoke`, `POST /api/mandate`, `POST /api/member-target`, `POST /api/park`, `POST /api/preview-bank`, `POST /api/preview-master`, `POST /api/quarter-review`, `POST /api/rechnung-korrigieren`, `POST /api/reverse-bank`, `POST /api/sepa-aufteilen`, `POST /api/sepa-batch-status`, `POST /api/sepa-batch`, `POST /api/sepa-begleitzettel`, `POST /api/sepa-debit-reject`, `POST /api/sepa-debit-remove`, `POST /api/sepa-hinweis-test`, `POST /api/sepa-mandat-vergessen` ⚠, `POST /api/sepa-vorschau`, `POST /api/series-preview`, `POST /api/series`, `POST /api/umsatz-gueltig`, `POST /api/umsatz-notiz`, `POST /api/umsatz-ungueltig`
 
+**Druck & Post lesen:** `GET /api/druck.pdf`, `GET /api/druck`
+
+**Druck & Post ändern:** `POST /api/druck-versendet`, `POST /api/druck-zuruecknehmen`
+
 **Einstellungen ändern:** `POST /api/amt-loeschen`, `POST /api/amt`, `POST /api/mail-check`, `POST /api/mail-forget`, `POST /api/mail-password` ⚠, `POST /api/mail-test`, `POST /api/settings` ⚠
 
 **Mitgliederverwaltung lesen:** `GET /api/doppelte`, `GET /api/karte`, `GET /api/kenntnis`, `GET /api/klaerfaelle`, `GET /api/member-account`, `GET /api/mitgliedsnummer`, `GET /api/ov-abgleich`, `GET /api/ov-gebiete`, `GET /api/wahlrecht.csv`, `GET /api/wahlrecht.pdf`, `GET /api/wahlrecht`, `POST /api/adresse-pruefen`, `POST /api/mitglieder-liste` ⚠, `POST /api/strassen-suche`, `POST /api/zusammenfuehren-vorschau`
@@ -77,6 +81,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 - `static/js/views/budgets.js`: budgets → /api/cash-donation, /api/donations, /api/haushalt-import, /api/haushalt-plan, /api/haushalt-reference, /api/haushalt.pdf, /api/kv-close
 - `static/js/views/cash.js`: cash → /api/kasse, /api/kasse-aktiv, /api/kasse-anfang, /api/kasse-beleg, /api/kasse-loeschen, /api/kasse-neu, /api/kasse-umbenennen, /api/kasse-ungueltig, /api/kasse.csv, /api/kasse.pdf
 - `static/js/views/doppelte.js`: doppelteDialog → /api/doppelte, /api/kein-duplikat, /api/zusammenfuehren, /api/zusammenfuehren-vorschau
+- `static/js/views/druck.js`: druck → /api/druck, /api/druck-versendet, /api/druck-zuruecknehmen, /api/druck.pdf
 - `static/js/views/dues.js`: dues → /api/beitraege-offen, /api/beitraege-vorschlaege, /api/beitrag-zuordnen, /api/klaerfall-melden
 - `static/js/views/imports.js`: importDialog, learningDialog, masterDialog → /api/forget, /api/import-bank, /api/import-master, /api/preview-bank, /api/preview-master
 - `static/js/views/invoice-create.js`: createDialog → /api/preview.pdf, /api/series, /api/series-preview
@@ -112,7 +117,7 @@ Recht aus `rollen.GET`/`rollen.POST`; ⚠ = Passwortbestätigung (`app.CONFIRM`)
 
 JU Hamburg Finanzen – local authenticated pilot server.
 
-Tests: test_austritte.py, test_belege.py, test_doppelte.py, test_http.py, test_karte.py, test_keycloak_app.py, test_mitgliederverwaltung.py, test_rechnungen.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_static.py, test_uebernahme.py, test_umsatzakte.py, test_zugferd.py
+Tests: test_austritte.py, test_belege.py, test_doppelte.py, test_druck.py, test_http.py, test_karte.py, test_keycloak_app.py, test_mitgliederverwaltung.py, test_rechnungen.py, test_rollen.py, test_schutz.py, test_server.py, test_sicherheit.py, test_static.py, test_uebernahme.py, test_umsatzakte.py, test_zugferd.py
 
 - `backups_dir()`
 - `save_receipt(store, table, rid, number, filename, suffix, raw)` – Beleg (Eingangsrechnung, Kassenbeleg oder Beleg am Kontoumsatz) in Daten/Belege speichern – nie einen vorhandenen überschreiben.
@@ -194,6 +199,7 @@ Tests: test_austritte.py, test_belege.py, test_doppelte.py, test_http.py, test_k
   - `Handler.do_GET()`
   - `Handler.do_POST()`
 - `write_private(name, text)` – Datei im Datenordner anlegen, die nur der Benutzer lesen kann.
+- `id_list(query)` – Kennungen aus ?ids=1,2,3 – eine Stelle für alle Wege mit einer Auswahl.
 - `env_list(name)`
 - `run_backups(backups)` – Tägliche Sicherung der Datenbank und neue Belege spiegeln (beim Start und im Servermodus stündlich geprüft).
 - `schutz_stuendlich()` – Abwehr im Hintergrundlauf: Stundenstatistik schreiben, Bedrohungsliste täglich auffrischen – Fehler nur protokollieren.
@@ -208,7 +214,7 @@ Local JU Hamburg finance pilot. All currency values are integer cents.
 
 Tabellen: `accounts`, `audit`, `bank`, `budgets`, `entries`, `imports`, `invoices`, `journals`, `kv`, `lines`, `mailings`, `members`, `payments`, `reversed_allocations`, `settings`, `users`
 
-Tests: test_aemter.py, test_austritte.py, test_auswertung.py, test_beitraege.py, test_beitragsjahre.py, test_belege.py, test_bereinigung.py, test_berichte.py, test_core.py, test_doppelte.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_gliederung.py, test_haushaltsposten.py, test_http.py, test_import.py, test_karte.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_konten.py, test_korrektur.py, test_kvabgleich.py, test_kvbudget.py, test_lastschrift.py, test_mahnung.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_opliste.py, test_ovabgleich.py, test_pdfschrift.py, test_pruefung.py, test_rechnungen.py, test_regelwerk.py, test_rollen.py, test_rpj.py, test_schutz.py, test_sepadatei.py, test_sepahinweis.py, test_server.py, test_sicherheit.py, test_storno.py, test_uebernahme.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_verbindlichkeiten.py, test_wahlrecht.py, test_zugferd.py
+Tests: test_aemter.py, test_austritte.py, test_auswertung.py, test_beitraege.py, test_beitragsjahre.py, test_belege.py, test_bereinigung.py, test_berichte.py, test_core.py, test_doppelte.py, test_druck.py, test_erechnung.py, test_erstattung.py, test_freigabe.py, test_gliederung.py, test_haushaltsposten.py, test_http.py, test_import.py, test_karte.py, test_kasse.py, test_kenntnis.py, test_keycloak_app.py, test_konten.py, test_korrektur.py, test_kvabgleich.py, test_kvbudget.py, test_lastschrift.py, test_mahnung.py, test_mitgliedbank.py, test_mitglieder.py, test_mitgliederkonto.py, test_mitgliederverwaltung.py, test_opliste.py, test_ovabgleich.py, test_pdfschrift.py, test_pruefung.py, test_rechnungen.py, test_regelwerk.py, test_rollen.py, test_rpj.py, test_schutz.py, test_sepadatei.py, test_sepahinweis.py, test_server.py, test_sicherheit.py, test_storno.py, test_uebernahme.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_verbindlichkeiten.py, test_wahlrecht.py, test_zugferd.py
 
 - `bank_source(kind, b)` – Journal-Quelle eines Bankumsatzes je Zuordnungsrunde: bank:7, nach dem ersten Storno bank:7/1 usw.
 - `ensure_rows(db, table, rows)` – Grunddaten (Bereiche, Konten) anlegen, falls sie fehlen. Erst lesen: Store() entsteht je Anfrage, ein INSERT OR IGNORE
@@ -714,7 +720,7 @@ SEPA-Basislastschrift (CORE) für Mitgliedsbeiträge – Mandate, Vorabankündig
 
 Tabellen: `debit_batches`, `debit_notices`, `debits`, `mandates`
 
-Tests: test_core.py, test_lastschrift.py, test_mitgliedbank.py, test_sepadatei.py, test_wahlrecht.py, test_zugferd.py
+Tests: test_core.py, test_druck.py, test_lastschrift.py, test_mitgliedbank.py, test_sepadatei.py, test_wahlrecht.py, test_zugferd.py
 
 - `init(db)`
 - `creditor_id_valid(value)` – Gläubiger-Identifikationsnummer: Land, Prüfziffer (ISO 7064 Mod 97, ohne Geschäftsbereich), Geschäftsbereich, Kennung.
@@ -733,7 +739,7 @@ Tests: test_core.py, test_lastschrift.py, test_mitgliedbank.py, test_sepadatei.p
 - `debit_snapshot(store, cfg, member, due, issued)` – Vorabankündigung für die Rechnung (wird mit der Rechnung festgeschrieben) oder None ohne aktives Mandat.
 - `debit_state(store, invoice_id)` – 'pending' (in einer Lastschriftdatei), 'returned' (zuletzt zurückgegeben) oder None.
 - `earliest(today=…)` – Frühestes Einzugsdatum für eine heute erstellte Datei (Vorlage bis einen Bankarbeitstag vorher).
-- `notified_on(store, invoice_id)` – Versand der Vorabankündigung: erste erfolgreich versendete Rechnungs-E-Mail oder eingetragener Postversand.
+- `notified_on(store, invoice_id)` – Versand der Vorabankündigung: erster Versand der Rechnung – per E-Mail oder per Post (ab 0.82 eine Zeile in `mailings`).
 - `info(store, inv, today=…)` – Lastschriftstand einer Rechnung mit Vorabankündigung – oder None ohne Lastschrift.
 - `payable_by(inv)` – Zahlungsfrist für PDF und E-Mail: Fälligkeit – oder die feste neue Frist, wenn die Lastschrift entfallen ist
 - `record_notice(store, invoice_id, sent_on, actor)` – Postversand der Rechnung mit Vorabankündigung eintragen (für Mitglieder ohne E-Mail) – nur solange sie noch
@@ -987,7 +993,7 @@ Tests: test_belege.py, test_berichte.py, test_erstattung.py, test_freigabe.py
 
 Berichte: Monatsbericht für den Landesvorstand (PDF) und Kassenprüfer-Paket (ZIP, Satzung § 19 Abs. 2).
 
-Tests: test_beitraege.py, test_belege.py, test_berichte.py, test_erechnung.py, test_http.py, test_kasse.py, test_mitgliederkonto.py, test_rpj.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_zugferd.py
+Tests: test_beitraege.py, test_belege.py, test_berichte.py, test_druck.py, test_erechnung.py, test_http.py, test_kasse.py, test_mitgliederkonto.py, test_rpj.py, test_umsatz_ungueltig.py, test_umsatzakte.py, test_zugferd.py
 
 - `balance(store, account, until=…)` – Saldo Soll − Haben eines Kontos bis einschließlich until (Buchungsdatum).
 - `report_day(month=…, data_start=…, today=…)` – Stichtag des Monatsberichts: Monatsende des Monats JJJJ-MM, im laufenden Monat heute; ohne Monat heute.
@@ -1030,6 +1036,7 @@ Tests: test_beitragsjahre.py, test_core.py, test_korrektur.py, test_lastschrift.
   - `Letterhead.wrap(availWidth, availHeight)`
   - `Letterhead.draw()`
 - `render(invoices)` – Eine oder mehrere Rechnungen (dicts) als ein PDF; jede beginnt auf einer neuen Seite.
+- `sammel(store, ids)` – Sammel-PDF festgeschriebener Rechnungen in dieser Reihenfolge (/api/invoices.pdf, /api/druck.pdf).
 - `filename(inv)`
 
 ### zugferd.py
@@ -1062,7 +1069,7 @@ Tests: test_http.py, test_pdfschrift.py, test_zugferd.py
 
 E-Mail-Versand von Rechnungen über SMTP (z. B. Strato) – Nachricht, Verbindung, Versandauftrag.
 
-Tests: test_korrektur.py, test_lastschrift.py, test_mahnung.py, test_rechnungen.py, test_sepahinweis.py, test_sicherheit.py, test_zugferd.py
+Tests: test_druck.py, test_korrektur.py, test_lastschrift.py, test_mahnung.py, test_rechnungen.py, test_sepahinweis.py, test_sicherheit.py, test_zugferd.py
 
 - `texts(cfg, inv, test=…)` – Betreff und Text aus der Vorlage für die Rechnungsart (oder die Zahlungserinnerung, wenn inv['reminder']).
 - `html_body(cfg, inv, body, logo=…)` – Schlichte HTML-Fassung (Inline-Stile, ohne externe Bilder oder Skripte). Ab 0.67 feiner gesetzt, Aufbau wie bisher (Wunsch Lennert
@@ -1113,6 +1120,20 @@ Tests: test_mahnung.py, test_rechnungen.py, test_rollen.py, test_sepahinweis.py,
 - `load(account)`
 - `where(account)` – 'datei', 'sitzung' oder None – ohne das Passwort preiszugeben.
 - `forget(account)` – Entfernt das Passwort aus Arbeitsspeicher und Ablage; bleibt es in der Ablage, ValueError statt stillem Weiterverwenden.
+
+### druck.py
+
+Druck & Post (ab 0.82, REGELN Nr. 57): was per Post hinausgeht – drucken, als versendet vermerken, zurücknehmen.
+
+Tests: test_druck.py
+
+- Klasse `Art` – Eine Druckart: Name in Anfragen, Titel, Einheit (Einzahl, Mehrzahl), Texte für die Seite und was sie kann.
+- `art(name)` – Druckart zum Namen einer Anfrage ('rechnung') – die einzige Übersetzung; jede andere Angabe: ValueError.
+- `liste(store)` – GET /api/druck: je Druckart ihre Texte, offene Posten (mit Sperre) und die zuletzt per Post versendeten.
+- `anzahl(store)` – Offene Posten ohne Sperre über alle Druckarten (Gesamtdaten `druck.offen`, Zahl im Menü und unter „Nicht versendet“).
+- `pdf(a, store, ids)` – GET /api/druck.pdf: Sammel-PDF einer Art – nur Posten, die dort offen oder versendet dastehen, doppelte einmal.
+- `postzeile(db, inv, zeit, actor)` – Postversand einer Rechnung als Zeile in `mailings` (kanal 'post') – Druck & Post und Lastschrift-Dialog schreiben dieselbe.
+- `init(db)` – Postversand aus dem Lastschrift-Dialog bis 0.81 (`debit_notices`) als Postzeile übernehmen – jede Zeile einmal: nur Zeilen,
 
 ## Verband
 

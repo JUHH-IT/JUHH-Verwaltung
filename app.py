@@ -22,6 +22,7 @@ import sepahinweis
 import verbindlichkeiten
 import umsatzakte
 import belege
+import druck
 import freigabe
 import lastschrift
 import kvbudget
@@ -46,7 +47,7 @@ import geheimnis
 import zugang
 import keycloak
 
-VERSION='0.81'
+VERSION='0.82'
 APP_NAME='JU Hamburg Finanzen'
 ROOT=Path(__file__).resolve().parent
 # Datenordner: --data, Umgebungsvariable JU_FINANZEN_DATEN oder (Altbestand) Daten neben dem Programm.
@@ -787,10 +788,10 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/invoice.pdf':
                     pdf,name=versand.rechnung_datei(store,int(query['id'][0]))   # ab 0.59 als E-Rechnung, wenn vollständig; offener Betrag wie Versand und Vorschau
                     return self.send(200,pdf,'application/pdf',inline=name)
-                if path=='/api/invoices.pdf':
-                    ids=[int(x) for x in query['ids'][0].split(',') if x.strip()]
-                    if not 0<len(ids)<=2000: raise ValueError('Bitte 1 bis 2000 Rechnungen auswählen.')
-                    return self.send(200,rechnung_pdf.render([rechnung_pdf.invoice_data(store,i) for i in ids]),'application/pdf',inline='Rechnungen.pdf')
+                if path=='/api/invoices.pdf': return self.send(200,rechnung_pdf.sammel(store,id_list(query)),'application/pdf',inline='Rechnungen.pdf')
+                if path=='/api/druck': return self.send(200,druck.liste(store))   # Druck & Post (0.82)
+                if path=='/api/druck.pdf':
+                    return self.send(200,druck.pdf(druck.art(query.get('art',[None])[0]),store,id_list(query)),'application/pdf',inline='Druck.pdf')
                 if path=='/api/preview.pdf':
                     inv=preview_invoice(store,query,self.session()['actor']);return self.send(200,zugferd.pdf(inv)[0],'application/pdf',inline=rechnung_pdf.filename(inv))
                 if path=='/api/mail-preview':
@@ -843,9 +844,7 @@ class Handler(BaseHTTPRequestHandler):
                 if path=='/api/refund-form.pdf':
                     mid=int(query['member'][0]) if query.get('member') else None
                     return self.send(200,erstattung.form_pdf(store,mid),'application/pdf',inline='Antrag-Erstattung.pdf')
-                if path=='/api/bill-transfers':
-                    ids=[int(x) for x in query['ids'][0].split(',') if x.strip()]
-                    return self.send(200,[verbindlichkeiten.transfer(store,i) for i in ids])
+                if path=='/api/bill-transfers': return self.send(200,[verbindlichkeiten.transfer(store,i) for i in id_list(query)])
                 if path=='/api/bill-qr.svg':
                     t=verbindlichkeiten.transfer(store,int(query['id'][0]))
                     return self.send(200,rechnung_pdf.qr_svg(rechnung_pdf.epc(t['name'],t['iban_compact'],t['bic'],t['amount'],t['reference'])),'image/svg+xml')
@@ -1166,6 +1165,8 @@ class Handler(BaseHTTPRequestHandler):
                     saved=sicherung.named_backup(DB,backups_dir()/'Vor Änderungen','vor-zusammenfuehren')
                     doppelte.zusammenfuehren(store,data.get('keep'),data.get('drop'),actor,bh);result={'backup':saved.name}
                 else: result={k:v for k,v in doppelte.vorschau(store,data.get('keep'),data.get('drop'),bh).items() if k!='neu'}
+            elif path=='/api/druck-versendet': result=druck.art(data.get('art')).vermerken(store,data.get('ids'),data.get('am'),actor)   # 0.82
+            elif path=='/api/druck-zuruecknehmen': druck.art(data.get('art')).zuruecknehmen(store,data.get('id'),actor)
             elif path=='/api/kenntnis-abhaken': result=__import__('kenntnis').abhaken(store,data.get('punkte'),data.get('bis'),actor)   # 0.54
             elif path=='/api/ov-gebiet': result={'stadtteile':__import__('ovabgleich').gebiet_speichern(store,DATA,data.get('id'),data.get('stadtteile'),actor)}
             elif path=='/api/ov-abgleich':   # ausgewählte Vorschläge übernehmen – vorher sichern (viele Mitglieder auf einmal)
@@ -1463,6 +1464,10 @@ def write_private(name,text):
     fd=os.open(target,os.O_WRONLY|os.O_CREAT|os.O_TRUNC,0o600)
     with os.fdopen(fd,'w',encoding='utf-8') as f: f.write(text)
     os.chmod(target,0o600)
+
+def id_list(query):
+    """Kennungen aus ?ids=1,2,3 – eine Stelle für alle Wege mit einer Auswahl."""
+    return [int(x) for x in query['ids'][0].split(',') if x.strip()]
 
 def env_list(name): return [x.strip() for x in os.environ.get(name,'').replace(';',',').split(',') if x.strip()]
 

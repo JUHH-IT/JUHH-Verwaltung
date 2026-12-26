@@ -127,8 +127,8 @@ try {
   check(await page.locator('h1').textContent() === 'Start' && await page.locator('main h2#tasks-title').textContent() === 'Aufgaben', 'Einrichtung und Start (Aufgaben je Bereich)');
   check(await page.evaluate(() => { const k = document.querySelector('main .blatt .kz-band'), t = document.querySelector('main .blatt #tasks-title'); return k && t && k.getBoundingClientRect().bottom <= t.getBoundingClientRect().top; }),
     'Start: Kennzahlen stehen über den Aufgaben');
-  check(await page.locator('main [data-bereich]').count() === 4 && (await page.locator('.nav-group').allTextContents()).join('|') === 'Mitgliederverwaltung|Buchhaltung|Verband|Verwaltung',
-    'Navigation nach Bereichen');
+  check(await page.locator('main [data-bereich]').count() === 5 && (await page.locator('.nav-group').allTextContents()).join('|') === 'Mitgliederverwaltung|Buchhaltung|Verband|Verwaltung'
+    && await page.evaluate(() => document.querySelector('.nav [data-page=overview]').nextElementSibling?.dataset.page === 'druck'), 'Navigation nach Bereichen, „Druck & Post“ direkt nach Start');
   const version = readFileSync(join(repo, 'app.py'), 'utf8').match(/^VERSION='([^']+)'/m)[1];
   check((await page.locator('.sidebar-foot').textContent()).includes(`Version ${version}`), 'Version in der Seitenleiste');
 
@@ -437,6 +437,8 @@ try {
   await page.click('#modal [data-issue]');
   await page.waitForFunction(() => (document.querySelector('#modal h2')?.textContent || '').includes('erstellt'), null, { timeout: 8000 });
   check((await page.locator('#modal h2').textContent()).includes('2 Rechnungen erstellt'), 'Rechnungen festgeschrieben');
+  check(await page.locator('#modal [data-zu-druck]').count() === 1 && await page.locator('#modal a[href^="/api/invoices.pdf"]').count() === 0,
+    'Nach dem Festschreiben: „Zu Druck & Post“ statt Sammel-PDF');
   await page.click('#modal [data-close-result]');
   check((await page.locator('main tbody').textContent()).includes('Nicht versendet'), 'Versandstatus in der Liste');
   const [pdf] = await Promise.all([page.waitForEvent('popup'), page.locator('main a:has-text("PDF")').first().click()]);
@@ -479,11 +481,63 @@ try {
   await page.fill('#modal [name=address]', 'Neue Straße 2\n20000 Hamburg');
   await page.click('#modal [data-korrektur] button[type=submit]');
   await page.waitForSelector('#modal [data-jetzt]');
-  check((await page.locator('#modal').textContent()).includes(`${altNummer} ist storniert`), 'Rechnung korrigiert: alte storniert, neue erstellt');
+  check((await page.locator('#modal').textContent()).includes(`${altNummer} ist storniert`) && (await toast()).startsWith(`${altNummer} storniert`), 'Rechnung korrigiert: alte storniert, neue erstellt');
   await shot('18c-rechnung-korrigiert');
   await page.click('#modal [data-spaeter]');
   check((await page.locator(`main tbody tr:has-text("${altNummer}")`).textContent()).includes('Storniert') && mails().length === 3,
     'Korrigierte Rechnung steht als storniert in der Liste, nichts von selbst versendet');
+
+  // Druck & Post (0.82): dazu ein gesperrter Posten (Anschrift ohne PLZ und Ort) – Zahl im Menü und Hinweis zählen ihn beide nicht
+  execFileSync('python3', ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(repo)}); from core import Store
+s = Store(${JSON.stringify(join(base, 'Daten', 'finanzen.sqlite3'))})
+s.issue_series({'kv': 'LV', 'due': '', 'member_ids': [], 'recipients': [{'name': 'Gast Ohne Ort', 'address': 'Teichweg 3', 'email': ''}], 'lines': [{'description': 'Druckprobe', 'amount': '10', 'account': '8504'}]}, 'Test')
+s.db.close()`]);
+  await page.reload();
+  await page.waitForSelector('[data-page=invoices]');
+  await page.click('[data-page=invoices]');
+  await page.click('[data-filter=unsent]');
+  check((await page.locator('main [data-druck-hinweis]').textContent()).includes('1 Brief wartet')
+    && (await page.locator('.nav [data-page=druck] .count').textContent()).trim() === '1', 'Druck & Post: Hinweis unter „Nicht versendet“ und Zahl im Menü gleich, ohne den gesperrten');
+  await page.click('main [data-go-druck]');
+  await page.waitForSelector('main [data-art=rechnung] [data-wahl]');
+  const postNummer = (await page.locator('main [data-art=rechnung] tbody tr:has([data-wahl]:enabled) strong').textContent()).trim();
+  check((await page.locator('#dr-rechnung').textContent()).trim() === '1 Rechnung zu drucken, 1 gesperrt' && await page.locator('main [data-wahl]:checked').count() === 1
+    && (await page.locator('main [data-art=rechnung] tbody tr:has([data-wahl]:disabled)').textContent()).includes('Anschrift unvollständig'),
+  'Druck & Post: Rechnung ohne E-Mail-Adresse ausgewählt, gesperrte mit Grund');
+  await shot('18d-druck-post');
+  await page.click('main [data-vermerken]');
+  check((await page.locator('#modal [data-ungedruckt]').textContent()).includes('Nicht in diesem Fenster gedruckt: 1 Rechnung'), 'Druck & Post: Vermerken ohne Druck warnt');
+  await page.click('#modal [data-vermerk] button[type=submit]');
+  check(await page.locator('#modal [data-vermerk]').isVisible() && !(await page.locator('#modal [name=gegeben]').evaluate((c) => c.validity.valid)),
+    'Druck & Post: ohne Häkchen „zur Post gegeben“ kein Vermerk');
+  await shot('18e-druck-vermerken-ungedruckt');
+  await page.click('#modal [data-abbrechen]');
+  await page.click('main [data-drucken]');
+  check(await page.locator('#preview.vs[open] iframe').waitFor({ timeout: 8000 }).then(() => true, () => false)
+    && /^\/api\/druck\.pdf\?art=rechnung&ids=\d+#/.test(await page.locator('#preview iframe').getAttribute('src')), 'Druck & Post: Drucken öffnet die Sammel-PDF im Vorschaufenster');
+  const druckPdf = await page.request.get(origin + (await page.locator('#preview iframe').getAttribute('src')).split('#')[0]);
+  check(druckPdf.ok() && (await druckPdf.body()).subarray(0, 4).toString() === '%PDF', 'Druck & Post: Sammel-PDF');
+  await page.keyboard.press('Escape');
+  await page.click('main [data-vermerken]');
+  check(await page.locator('#modal [data-ungedruckt], #modal [name=gegeben]').count() === 0
+    && await page.locator('#modal input[name=am]').getAttribute('max') === await page.locator('#modal input[name=am]').inputValue(), 'Druck & Post: gedruckt – ohne Warnung, Datum heute');
+  await shot('18e-druck-vermerken');
+  await page.click('#modal [data-vermerk] button[type=submit]');
+  check((await toast()) === '1 Rechnung als per Post versendet vermerkt.' && await page.locator('.nav [data-page=druck] .count').count() === 0, 'Druck & Post: als per Post versendet vermerkt');
+  await page.click('main [data-ansicht=versendet]');
+  check((await page.locator(`main tr:has-text("${postNummer}")`).textContent()).includes(NAME), 'Druck & Post: unter „Versendet“ mit Person');
+  await shot('18f-druck-versendet');
+  await page.click('[data-page=invoices]');
+  await page.click('[data-filter=all]');
+  check((await page.locator(`main tbody tr:has-text("${postNummer}")`).textContent()).includes('Per Post versendet'), 'Rechnungen: per Post versendet');
+  await page.click('[data-page=druck]');
+  await page.click(`main tr:has-text("${postNummer}") [data-zurueck]`);
+  await page.click('#modal [data-ok]');
+  check((await toast()) === `${postNummer} steht wieder unter „Offen“.`, 'Druck & Post: Postversand zurückgenommen');
+  await page.click('main [data-ansicht=offen]');
+  check((await page.locator('main [data-art=rechnung] tbody').textContent()).includes(postNummer) && (await page.locator('.nav [data-page=druck] .count').textContent()).trim() === '1',
+    'Druck & Post: wieder offen');
+  await page.click('[data-page=invoices]');
 
   // Zahlungserinnerung für eine überfällige Rechnung (Fälligkeit und Rechnungsversand in der Testdatenbank zurückdatiert)
   execFileSync('python3', ['-c', `import sqlite3, datetime; c = sqlite3.connect(${JSON.stringify(join(base, 'Daten', 'finanzen.sqlite3'))}); c.execute('UPDATE invoices SET due=? WHERE number=?', ((datetime.date.today() - datetime.timedelta(days=30)).isoformat(), ${JSON.stringify(dueNumber)})); c.execute("UPDATE mailings SET time=? WHERE invoice_id=(SELECT id FROM invoices WHERE number=?)", ((datetime.date.today() - datetime.timedelta(days=45)).isoformat() + 'T10:00:00', ${JSON.stringify(dueNumber)})); c.commit()`]);
@@ -2182,13 +2236,13 @@ c.save()`]);
   // Start: Aufgaben je Bereich, Kennzahlen; Kreisverbandsseite über die Budgets
   await page.click('[data-page=overview]');
   check(await page.locator('main .kz-band .kz').count() === 4, 'Kennzahlen');
-  check(await page.locator('main [data-bereich]').count() === 4 && await page.locator('.task-row').count() >= 4, 'Aufgaben je Bereich');
+  check(await page.locator('main [data-bereich]').count() === 5 && await page.locator('.task-row').count() >= 4, 'Aufgaben je Bereich');
   await shot('04-start-aufgaben');
   await page.setViewportSize({ width: 390, height: 844 });
   await page.click('#menu-toggle');
   await page.click('[data-page=overview]');
   await page.waitForTimeout(400);
-  check(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 0 && await page.evaluate(() => [...document.querySelectorAll('main [data-bereich] :is(h2, h3)')].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((h) => h.textContent).join('|')) === 'Mitgliederverwaltung|Buchhaltung|Kreisverbände und Haushalt|Verwaltung', 'Start auf dem Handy: eine Spalte ohne seitliches Scrollen, Reihenfolge wie im Dokument');
+  check(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth) <= 0 && await page.evaluate(() => [...document.querySelectorAll('main [data-bereich] :is(h2, h3)')].sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((h) => h.textContent).join('|')) === 'Druck & Post|Mitgliederverwaltung|Buchhaltung|Kreisverbände und Haushalt|Verwaltung', 'Start auf dem Handy: eine Spalte ohne seitliches Scrollen, Reihenfolge wie im Dokument');
   await shot('04b-start-handy');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.locator('.task-row:has-text("KV-Budgets")').click();
@@ -2592,11 +2646,12 @@ c.save()`]);
 
   // 0.48: Darstellung „Glas“ mit den Daten dieses Durchlaufs – hell und dunkel, danach zurück zu Klassisch
   const glassShots = async (prefix) => {
-    for (const [id, name] of [['overview', 'start'], ['mv-overview', 'mitglieder-ueberblick'], ['members', 'mitglieder'], ['bank', 'kontoauszuege'],
+    for (const [id, name] of [['overview', 'start'], ['druck', 'druck-post'], ['mv-overview', 'mitglieder-ueberblick'], ['members', 'mitglieder'], ['bank', 'kontoauszuege'],
       ['budgets', 'haushalt'], ['auswertung', 'auswertung'], ['settings', 'einstellungen']]) {
       await page.click(`[data-page=${id}]`);
       await page.waitForTimeout(400);
       await shot(`${prefix}-${name}`);
+      if (id === 'druck') check(await page.locator('main [data-art=rechnung] [data-drucken]').isVisible() && await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${prefix}: Druck & Post`);
     }
     await page.click('[data-page=members]');
     await page.click('main [data-liste=aktiv]');
